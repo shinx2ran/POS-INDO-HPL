@@ -4,7 +4,9 @@
 // Account creation by users is off in Firebase Authentication, so this tool is the only way in.
 //
 //   node tools/pengguna.mjs buat --email <e> --nama <n>                 create an account with the claim; prints its uid
-//   node tools/pengguna.mjs klaim --uid <uid> [--cabut]                  set (or remove) the claim of an account
+//   node tools/pengguna.mjs klaim --uid <uid> [--cabut]                  set the claim of an account, or take it away
+//                                                                       ([rev 3.56] --cabut stores pos_anggota: false, a mark
+//                                                                       the setup tools respect: they never give it back)
 //   node tools/pengguna.mjs daftar                                       list accounts: uid, email, claim, disabled
 //   options: --proyek <project id> (default GCLOUD_PROJECT); with FIREBASE_AUTH_EMULATOR_HOST set the
 //            Admin SDK talks to the Auth emulator (tools/emu.mjs jalankan -- node tools/pengguna.mjs ...)
@@ -40,13 +42,16 @@ export async function buatPengguna(auth, { email, nama, sandi }) {
   return u.uid;
 }
 
-/** Sets or removes the claim, keeping any other custom claim. */
+/**
+ * Sets the claim or takes it away, keeping any other custom claim.
+ * [rev 3.56] Taking it away stores `false`, not nothing: every check asks for exactly `true`, so the account is shut out
+ * all the same, and the setup tools can tell "taken away on purpose" (false: left alone) from "never set, a run was cut
+ * off" (absent: repaired by perbaikiKlaim in pasang-awal.mjs).
+ */
 export async function aturKlaim(auth, uid, ada = true) {
   if (!uid) throw new Error("klaim needs --uid");
   const u = await auth.getUser(uid);
-  const klaim = { ...(u.customClaims ?? {}) };
-  if (ada) klaim[KLAIM] = true;
-  else delete klaim[KLAIM];
+  const klaim = { ...(u.customClaims ?? {}), [KLAIM]: ada === true };
   await auth.setCustomUserClaims(uid, klaim);
   // a removed claim takes effect when the device's ID token is next refreshed (at most an hour);
   // revoking the refresh tokens forces a new sign-in
@@ -60,7 +65,7 @@ export async function daftarPengguna(auth) {
     const r = await auth.listUsers(1000, halaman);
     for (const u of r.users) {
       hasil.push({ uid: u.uid, email: u.email ?? null, nama: u.displayName ?? null,
-        [KLAIM]: u.customClaims?.[KLAIM] === true, nonaktif: u.disabled });
+        [KLAIM]: u.customClaims?.[KLAIM] === true, dicabut: u.customClaims?.[KLAIM] === false, nonaktif: u.disabled });
     }
     halaman = r.pageToken;
   } while (halaman);
@@ -87,7 +92,7 @@ async function utama() {
       return 0;
     case "klaim":
       await aturKlaim(auth, arg.uid, !arg.cabut);
-      console.log(`${arg.uid}: ${KLAIM} ${arg.cabut ? "removed" : "set"}`);
+      console.log(`${arg.uid}: ${KLAIM} ${arg.cabut ? "taken away (it stays away until it is set again with this command)" : "set"}`);
       return 0;
     case "daftar":
       console.log(JSON.stringify(await daftarPengguna(auth), null, 2));

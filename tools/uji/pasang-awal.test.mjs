@@ -7,8 +7,8 @@ import { kosongkan } from "../lib/kosongkan.mjs";
 import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, aturUlang, pasang, pilihAkun } from "../pasang-awal.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
 
-/** The three Auth calls the tool makes, over an in-memory list. */
-function authPalsu(akun) {
+/** The three Auth calls the tool makes, over an in-memory list; `gagalKlaim` (a test of the uid) makes setting a claim fail. */
+function authPalsu(akun, { gagalKlaim = () => false } = {}) {
   return {
     akun,
     listUsers: async () => ({ users: akun.map((u) => ({ uid: u.uid, email: u.email, displayName: null, customClaims: u.klaim, disabled: u.nonaktif === true })) }),
@@ -18,6 +18,7 @@ function authPalsu(akun) {
       return { uid, customClaims: u.klaim };
     },
     setCustomUserClaims: async (uid, klaim) => {
+      if (gagalKlaim(uid)) throw new Error(`refused for ${uid}`);
       akun.find((x) => x.uid === uid).klaim = klaim;
     },
     revokeRefreshTokens: async () => {},
@@ -124,6 +125,26 @@ describe("pasang with --tambah-kasir", () => {
     assert.deepEqual(await hitung(k), { pengguna: 2, toko: 2, anggota: 4 });
     // the owner is still the only pemilik
     assert.equal((await k.query("SELECT count(DISTINCT pengguna_uid)::int AS n FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif")).rows[0].n, 1);
+  });
+
+  it("[rev 3.56] a cashier who was saved without the right to sign in gets it at the next practice run, which says how many", async () => {
+    const dasar = [{ uid: "u1", email: "satu@contoh.test", klaim: { pos_anggota: true } }, { uid: "k1", email: "kasir@contoh.test", klaim: { pos_anggota: true } }, { uid: "k9", email: "baru@contoh.test" }];
+    // run 1: k9 is saved as a cashier, then setting the claim fails
+    const rusak = authPalsu(dasar, { gagalKlaim: (uid) => uid === "k9" });
+    await assert.rejects(pasang({ auth: rusak, klien: k, nama: "Pemilik Uji", kasir: true }),
+      (e) => /^1 cashier\(s\) were saved, but the right to sign in could not be set for 1\. Run this again/.test(e.message) && !/k9|refused/.test(e.message));
+    assert.equal(dasar[2].klaim, undefined);
+    assert.equal((await k.query("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE pengguna_uid = 'k9' AND aktif")).rows[0].n, 2, "the member was saved");
+    // run 2: nobody is new any more, and the missing right is set
+    const h = await pasang({ auth: authPalsu(dasar), klien: k, nama: "Pemilik Uji", kasir: true });
+    assert.equal(h.kasirBaru, 0);
+    assert.equal(h.diperbaiki, 1);
+    assert.deepEqual(dasar[2].klaim, { pos_anggota: true });
+    // a right taken away on purpose stays away
+    dasar[1].klaim = { pos_anggota: false };
+    const h2 = await pasang({ auth: authPalsu(dasar), klien: k, nama: "Pemilik Uji", kasir: true });
+    assert.equal(h2.diperbaiki, 0);
+    assert.deepEqual(dasar[1].klaim, { pos_anggota: false });
   });
 });
 

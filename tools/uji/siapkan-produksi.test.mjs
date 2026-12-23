@@ -10,6 +10,7 @@ import { urlDb } from "../lib/koneksi.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { MULAI_JUAL_ASLI, MULAI_JUAL_GLADI_PALING_LAMBAT, NAMA_NOTA_GLADI, NAMA_NOTA_KOSONG } from "../lib/tahap.mjs";
 import { PERAN_ANGGOTA, PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN_BARU, PESAN_TIDAK_ADA_AKUN_PRODUKSI, aturanTahap, pasang, pesanBanyakAkunBaru, utama } from "../pasang-awal.mjs";
+import { aturKlaim, daftarPengguna } from "../pengguna.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 import { salinDb } from "./saldo-bantu.mjs";
 
@@ -17,16 +18,17 @@ const ROLE_DEPLOY = "github-deploy@kasir-toko-ih.iam"; // the IAM login of the c
 const GITHUB = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_RUN_ATTEMPT: "1" };
 const PRODUKSI = ["--cloud", "--lingkungan", "produksi", "--peran-db", PEMILIK_UJI];
 
-/** The Auth calls the tool makes, over an in-memory list; `gagalKlaim` makes setting a claim fail. */
+/** The Auth calls the tool makes, over an in-memory list; `gagalKlaim` (true, or a test of the uid) makes setting a claim fail. */
 function authPalsu(akun, { gagalKlaim = false } = {}) {
   return {
     akun,
     listUsers: async () => ({ users: akun.map((u) => ({ uid: u.uid, email: u.email, customClaims: u.klaim, disabled: u.nonaktif === true })) }),
     getUser: async (uid) => ({ uid, customClaims: akun.find((x) => x.uid === uid).klaim }),
     setCustomUserClaims: async (uid, klaim) => {
-      if (gagalKlaim) throw new Error(`refused for ${uid}`);
+      if (typeof gagalKlaim === "function" ? gagalKlaim(uid) : gagalKlaim) throw new Error(`refused for ${uid}`);
       akun.find((x) => x.uid === uid).klaim = klaim;
     },
+    revokeRefreshTokens: async () => {},
   };
 }
 const orang = (n, lain = {}) => ({ uid: `uid-uji-${n}`, email: `${n}@contoh.test`, ...lain });
@@ -337,6 +339,101 @@ describe("--tambah-anggota", () => {
     assert.equal(h2.galat, null);
     assert.match(h2.keluar, /also set for 2 member\(s\)/);
     assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: true }, { pos_anggota: true }, undefined]);
+  });
+
+  // ---- [rev 3.56] the re-check of the repair above (kA-1 .. kA-8)
+  it("the retry after a member was saved without the right adds NOBODY, even when the next person's account is already there", async () => {
+    const rusak = authPalsu([...auth.akun, orang("dua")], { gagalKlaim: true });
+    const h1 = await alat(rusak, ["--tambah-anggota", "--peran", "pemilik", "--toko", "keduanya"], { POS_NAMA: "Orang Uji Dua" });
+    assert.match(h1.galat, /member was saved, but the right to sign in could not be set\. Run this again/);
+    const sesudah1 = await potret();
+    // before the retry the next person's account was added in the console
+    auth = authPalsu([...rusak.akun, orang("tiga")]);
+    const h2 = await tambah("pemilik", "keduanya", { POS_NAMA: "Orang Uji Dua" });
+    assert.equal(h2.galat, null);
+    assert.match(h2.keluar, /right to sign in was set for 1 member\(s\)/);
+    assert.match(h2.keluar, /nobody was added in this run/i);
+    assert.match(h2.keluar, /not members yet: 1\./);
+    assert.deepEqual(await potret(), sesudah1, "the retry wrote nothing: the other account did not become an owner under this name");
+    assert.equal(auth.akun[2].klaim, undefined);
+    assert.deepEqual(await anggota("uid-uji-tiga"), []);
+    assert.doesNotMatch(h2.keluar, /uid-uji|@|Orang/);
+    // the next run, with that person's own choices, adds them
+    const h3 = await tambah("kasir", "CV", { POS_NAMA: "Orang Uji Tiga" });
+    assert.equal(h3.galat, null);
+    assert.deepEqual(await anggota("uid-uji-tiga"), [{ kode: "CV", peran: "kasir", aktif: true }]);
+  });
+
+  it("a right taken away on purpose (klaim --cabut) is not given back by a later run; setting it again by hand works", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV")).galat, null);
+    await aturKlaim(auth, "uid-uji-dua", false);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false }, "a removal leaves a mark");
+    assert.deepEqual((await daftarPengguna(auth)).map((u) => [u.pos_anggota, u.dicabut]), [[true, false], [false, true]]);
+    // the setup run and an add of somebody else both leave it alone
+    const h = await alat(auth, ["--tahap", "gladi"]);
+    assert.equal(h.galat, null);
+    assert.doesNotMatch(h.keluar, /also set for/);
+    auth.akun.push(orang("tiga"));
+    const h2 = await tambah("admin", "CV");
+    assert.equal(h2.galat, null);
+    assert.match(h2.keluar, /One member was added/);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false });
+    await aturKlaim(auth, "uid-uji-dua", true);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+  });
+
+  it("one member whose right cannot be set does not stop the others' repair; nobody is added, and the counts are told without a uid", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV")).galat, null);
+    auth.akun.push(orang("tiga"));
+    assert.equal((await tambah("kasir", "CV")).galat, null);
+    auth.akun[1].klaim = undefined;
+    auth.akun[2].klaim = undefined;
+    const sebagian = authPalsu([...auth.akun, orang("empat")], { gagalKlaim: (uid) => uid === "uid-uji-dua" });
+    const sebelum = await potret();
+    const h = await alat(sebagian, ["--tambah-anggota", "--peran", "kasir", "--toko", "CV"], { POS_NAMA: "Orang Uji Empat" });
+    assert.match(h.galat, /set for 1 member\(s\) but could not be set for 1\b.*Nobody was added/s);
+    assert.doesNotMatch(h.galat, /uid-uji|@|Orang|refused for/);
+    assert.deepEqual(sebagian.akun.map((u) => u.klaim), [{ pos_anggota: true }, undefined, { pos_anggota: true }, undefined]);
+    assert.deepEqual(await potret(), sebelum);
+    // the setup run tells the same and still repairs the rest
+    sebagian.akun[2].klaim = undefined;
+    const h2 = await alat(sebagian, ["--tahap", "gladi"]);
+    assert.match(h2.galat, /set for 1 member\(s\) but could not be set for 1\b/);
+    assert.doesNotMatch(h2.galat, /uid-uji|@|refused for/);
+    assert.deepEqual(sebagian.akun[2].klaim, { pos_anggota: true });
+  });
+
+  it("the setup run works through another full owner when the first owner's sign-in account is disabled", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("pemilik", "keduanya")).galat, null);
+    auth.akun[0].nonaktif = true;
+    auth.akun[1].klaim = undefined;
+    const h = await alat(auth, ["--tahap", "gladi"]);
+    assert.equal(h.galat, null);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    // no owner account left at all: refused, nothing changed
+    auth.akun[1].nonaktif = true;
+    assert.match((await alat(auth, ["--tahap", "gladi"])).galat, /no owner's sign-in account exists and is enabled\. Nothing was changed/);
+  });
+
+  it("when the OWNER's right cannot be set, the message says what was saved and never repeats the cause", async () => {
+    // an already set-up database
+    const h = await alat(authPalsu(auth.akun, { gagalKlaim: true }), ["--tahap", "gladi"]);
+    assert.match(h.galat, /already set up.*owner's right to sign in could not be set/s);
+    assert.doesNotMatch(h.galat, /uid-uji|@|refused for/);
+    // the first setup: the owner and the stores are saved before the right is set
+    await dbSegar();
+    const baru = authPalsu([orang("satu")], { gagalKlaim: true });
+    const h2 = await alat(baru, ["--tahap", "asli"]);
+    assert.match(h2.galat, /owner and the stores were saved, but the right to sign in could not be set\. Run this again/);
+    assert.doesNotMatch(h2.galat, /uid-uji|@|refused for/);
+    assert.equal((await q("SELECT count(*)::int AS n FROM pengguna"))[0].n, 1);
+    // the retry sets it
+    const h3 = await alat(authPalsu(baru.akun), ["--tahap", "asli"]);
+    assert.equal(h3.galat, null);
+    assert.deepEqual(baru.akun[0].klaim, { pos_anggota: true });
   });
 
   it("works on a local (practice-kind) database too, outside GitHub, through --url", async () => {

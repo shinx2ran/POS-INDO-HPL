@@ -100,6 +100,8 @@ async function utama(argv, env = process.env) {
     const p = hasil.pulih;
     if (p) {
       console.log(`  Staff put back: ${p.pengguna} users, ${p.anggota} memberships. PINs and Firebase accounts are unchanged.`);
+      // [rev 3.56] only when nobody owns every store: the stores are set up through one owner, who then has a row in a store that was not theirs
+      if (p.anggotaSisa > 0) console.log(`  ${p.anggotaSisa} switched-off membership (role kasir, no access) was made for the owner the stores were set up through, in a store that was not theirs. Leave it switched off.`);
       console.log(`  Store settings were kept. Nota header reset in ${p.judulDireset} store(s), where it held the rehearsal text.`);
       console.log(`  Tax settings (the commission rules on them included) were reset to the standard non-PKP ones from ${p.pajakMulai}. The owner adds the PKP date in the app.`);
       console.log(`  Mulai jual is now ${MULAI_JUAL_ASLI} in every store.`);

@@ -4,20 +4,21 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CV, KASIR, LUAR, kunciBaru } from "../../db/tests/isi-uji.ts";
-import { type Perangkat, TANPA_KLAIM, galat, klienPosdb, kueri, masuk, mutasi, pastikanAkun, pastikanDunia } from "./bantu.ts";
+import { KLAIM_DICABUT, type Perangkat, TANPA_KLAIM, galat, klienPosdb, kueri, masuk, mutasi, pastikanAkun, pastikanDunia } from "./bantu.ts";
 
 let k: pg.Client;
 let tanpa: Perangkat;
+let dicabut: Perangkat;
 let luar: Perangkat;
 let kasir: Perangkat;
 beforeAll(async () => {
   k = await klienPosdb();
   await pastikanDunia(k);
   await pastikanAkun();
-  [tanpa, luar, kasir] = await Promise.all([masuk(TANPA_KLAIM), masuk(LUAR), masuk(KASIR)]);
+  [tanpa, dicabut, luar, kasir] = await Promise.all([masuk(TANPA_KLAIM), masuk(KLAIM_DICABUT), masuk(LUAR), masuk(KASIR)]);
 });
 afterAll(async () => {
-  await Promise.all([tanpa, luar, kasir].map((p) => p?.tutup()));
+  await Promise.all([tanpa, dicabut, luar, kasir].map((p) => p?.tutup()));
   await k?.end();
 });
 
@@ -36,6 +37,21 @@ describe("without the claim", () => {
   });
   it.each([["JawabanAksi", { toko: CV, kunci: kunciBaru() }], ["SiapaSaya", undefined]])("the read %s is refused", async (op, vars) => {
     const e = await galat(kueri(tanpa.dc, op, vars));
+    expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
+  });
+});
+
+// [rev 3.56] tools/pengguna.mjs klaim --cabut stores pos_anggota: false (so the setup tools can tell a removal from a
+// right that was never set): every check asks for exactly true, so false must shut the account out like no claim at all.
+describe("with the claim taken away (pos_anggota: false)", () => {
+  it.each([["AksiLangsung"], ["AksiLangsungDml"], ["AjukanAksi"]])("%s is refused and writes nothing", async (op) => {
+    const sebelum = await hitung();
+    const e = await galat(mutasi(dicabut.dc, op, { ...AKSI, kunci: kunciBaru() }));
+    expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
+    expect(await hitung()).toEqual(sebelum);
+  });
+  it.each([["JawabanAksi", { toko: CV, kunci: kunciBaru() }], ["SiapaSaya", undefined]])("the read %s is refused", async (op, vars) => {
+    const e = await galat(kueri(dicabut.dc, op, vars));
     expect(`${e.code} ${e.message}`).toMatch(DITOLAK);
   });
 });

@@ -183,6 +183,36 @@ describe("kosongkan-produksi keeps the staff and the store settings", () => {
     });
   });
 
+  it("[rev 3.56] one owner per store: the owner the stores are put back through gets NO owner row in the other store, only a switched-off kasir row, and the tool says so", async () => {
+    await denganSalinan("pulih_satu_per_toko", async (d, k) => {
+      const orang = async (uid, nama, toko) => {
+        await aksiPada(k, CV, "simpan_pengguna", { versi: 1, uid, nama });
+        await aksiPada(k, toko, "ubah_keanggotaan", { versi: 1, pengguna_uid: uid, peran: "pemilik" });
+      };
+      await orang("uid-0-cv", "Pemilik Uji CV", CV);
+      await orang("uid-1-t2", "Pemilik Uji T2", TOKO2);
+      // nobody owns both stores any more: the two earlier owners become cashiers
+      for (const t of [CV, TOKO2]) await aksiPada(k, t, "ubah_keanggotaan", { versi: 1, pengguna_uid: "uid-a-pemilik-dua", peran: "kasir" });
+      await langsung(k, "keanggotaan_toko", "UPDATE keanggotaan_toko SET peran = 'kasir' WHERE pengguna_uid = $1", [UID]);
+      const awal = await lihat(k);
+      const baris = (s, uid) => s.anggota.filter((a) => a.pengguna_uid === uid).map((a) => [a.toko_id, a.peran, a.aktif]);
+      for (const kali of [1, 2]) {
+        const h = jalankan(d);
+        assert.equal(h.status, 0, h.semua);
+        const s = await lihat(k);
+        // every membership of the snapshot is back as it was
+        for (const a of awal.anggota) assert.deepEqual(s.anggota.find((x) => x.pengguna_uid === a.pengguna_uid && x.toko_id === a.toko_id), a, `emptying ${kali}`);
+        // the one extra row is harmless: role kasir, switched off (switching it on can never make an owner)
+        const lebih = s.anggota.filter((x) => !awal.anggota.some((a) => a.pengguna_uid === x.pengguna_uid && a.toko_id === x.toko_id));
+        assert.deepEqual(lebih.map((x) => [x.peran, x.aktif]), [["kasir", false]], `emptying ${kali}`);
+        assert.equal(s.anggota.filter((x) => x.peran === "pemilik" && x.aktif).length, 2, "one active owner per store, as before");
+        assert.deepEqual(baris(s, "uid-1-t2"), baris(awal, "uid-1-t2"));
+        if (kali === 1) assert.match(h.keluar, /1 switched-off membership \(role kasir, no access\) was made/);
+        assert.doesNotMatch(h.semua, /uid-0-cv|uid-1-t2|Pemilik Uji/);
+      }
+    });
+  });
+
   it("a failure during the restore rolls everything back: the December nota is still there", async () => {
     await denganSalinan("pulih_gagal", async (d, k) => {
       // a name the action does not take: the restore gets as far as this user, then is refused

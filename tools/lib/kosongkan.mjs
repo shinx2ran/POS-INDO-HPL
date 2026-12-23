@@ -130,7 +130,8 @@ export function pemilikPotret(potret) {
  * Puts the snapshot back into the emptied database (inside the caller's transaction): the same stores (ids, codes,
  * settings), every user and every membership. The rehearsal's values do not come back: mulai_jual is the real first day,
  * the rehearsal nota header becomes the "not filled in" one, and each store gets one fresh non-PKP tax row.
- * @returns {Promise<{ pengguna: number, anggota: number, judulDireset: number, pajakMulai: string } | null>} null: no active owner, nothing put back
+ * @returns {Promise<{ pengguna: number, anggota: number, anggotaSisa: number, judulDireset: number, pajakMulai: string } | null>} null: no active
+ *   owner, nothing put back; anggotaSisa: switched-off kasir rows made for the owner the stores were set up through
  */
 async function pulihkan(klien, potret) {
   const pemilik = pemilikPotret(potret);
@@ -174,12 +175,19 @@ async function pulihkan(klien, potret) {
   for (const t of potret.toko) await aksi("tambah_pengaturan_pajak", t.id, { berlaku_mulai: pajakMulai, pkp: false });
 
   // last, so no store is ever left without an owner. pasang_awal made the first owner pemilik of every store; where the
-  // snapshot had no membership at all the row stays, switched off (memberships are never deleted)
+  // snapshot had no membership at all the row stays (memberships are never deleted), switched off and
+  // [rev 3.56] with the role kasir: switching such a row on in the app must never make an owner of a store the person
+  // did not belong to. It happens only when nobody owns every store.
+  let anggotaSisa = 0;
   for (const t of potret.toko) {
-    const a = potret.anggota.find((x) => x.uid === pemilik.uid && x.kode === t.kode) ?? { peran: "pemilik", aktif: false };
+    let a = potret.anggota.find((x) => x.uid === pemilik.uid && x.kode === t.kode);
+    if (!a) {
+      a = { peran: "kasir", aktif: false };
+      anggotaSisa++;
+    }
     if (a.peran !== "pemilik" || !a.aktif) await aksi("ubah_keanggotaan", t.id, { pengguna_uid: pemilik.uid, peran: a.peran, aktif: a.aktif });
   }
-  return { pengguna: potret.pengguna.length, anggota: potret.anggota.length, judulDireset, pajakMulai };
+  return { pengguna: potret.pengguna.length, anggota: potret.anggota.length, anggotaSisa, judulDireset, pajakMulai };
 }
 
 /**

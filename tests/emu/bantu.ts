@@ -26,6 +26,8 @@ export const PROYEK = process.env.GCLOUD_PROJECT ?? "demo-pos";
 export const KONEKTOR = { connector: "kasir", service: "pos", location: "asia-southeast2" };
 /** A signed-in account without the pos_anggota claim (a stranger's self-made account, E7). */
 export const TANPA_KLAIM = "uid-tanpa-klaim";
+/** [rev 3.56] An account whose right was taken away on purpose: tools/pengguna.mjs klaim --cabut stores pos_anggota: false. */
+export const KLAIM_DICABUT = "uid-klaim-dicabut";
 const SANDI = "sandi-uji-rahasia";
 const surel = (uid: string) => `${uid}@uji.invalid`;
 
@@ -65,13 +67,13 @@ export function adminApp() {
  *  seeds itself (with the claim). */
 export async function pastikanAkun(lain: string[] = []): Promise<void> {
   const auth = getAdminAuth(adminApp());
-  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, ADMIN, TANPA_KLAIM, ...lain]) {
+  for (const uid of [PEMILIK, SENIOR, KASIR, KONSULTAN, LUAR, ADMIN, TANPA_KLAIM, KLAIM_DICABUT, ...lain]) {
     try {
       await auth.getUser(uid);
     } catch {
       await auth.createUser({ uid, email: surel(uid), password: SANDI });
     }
-    await auth.setCustomUserClaims(uid, uid === TANPA_KLAIM ? {} : { pos_anggota: true });
+    await auth.setCustomUserClaims(uid, uid === TANPA_KLAIM ? {} : { pos_anggota: uid !== KLAIM_DICABUT });
   }
 }
 
