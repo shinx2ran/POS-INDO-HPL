@@ -98,7 +98,7 @@ async function uji(a: Serentak) {
 }
 const bukti = (id: string) => screen.getByTestId(`bukti-${id}`).textContent ?? "";
 const akhir = () => screen.getByTestId("hasil-akhir").textContent;
-const ID_BUKTI = ["permintaan", "kunci", "nomor", "stok", "uang", "ulang"];
+const ID_BUKTI = ["permintaan", "kunci", "nomor", "stok", "uang", "bersamaan", "ulang"];
 /** The lines that say GAGAL. */
 const gagal = () => ID_BUKTI.filter((id) => bukti(id).startsWith("GAGAL"));
 const BANYAK = "Ada permintaan yang perlu banyak kiriman ulang: koneksi atau basis data lambat";
@@ -109,7 +109,7 @@ beforeEach(() => {
   vi.stubEnv("VITE_FIREBASE_PROJECT_ID", "proyek-latihan-contoh");
   pengaturanUji.acak = () => 0;
 });
-afterEach(() => { delete pengaturanUji.acak; vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+afterEach(() => { for (const k of Object.keys(pengaturanUji)) delete pengaturanUji[k as keyof typeof pengaturanUji]; vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const tertutup = async (a: Serentak) => {
   await screen.findByText(SAJA_LATIHAN);
@@ -226,7 +226,7 @@ it("the worked example: 13 notas, stock 40 to 21, the drawer Rp 300.000 to Rp 58
   expect(bukti("nomor")).toMatch(/13 nomor berbeda dari 13 nota, \S+-261207-001 sampai \S+-261207-013, berurutan$/);
   expect(bukti("stok")).toContain("Papan Uji: 40 lembar dikurangi 19 lembar seharusnya 21 lembar, terbaca 21 lembar");
   expect(bukti("uang")).toContain("Rp 300.000 ditambah Rp 285.000 seharusnya Rp 585.000, terbaca Rp 585.000");
-  expect(bukti("ulang")).toContain("0 dari 14 percobaan pertama gagal. 0 kiriman ulang: basis data melayani simpan bersamaan tanpa gagal");
+  expect(bukti("ulang")).toContain("0 dari 14 percobaan pertama gagal. 0 kiriman ulang: tidak ada percobaan simpan yang gagal");
   expect(within(screen.getByTestId("hasil-uji")).getByText(`07 Des 2026 10:00 WIB · ${teksVersi()}`)).toBeTruthy();
   // the same figures from the fake database itself
   expect((await a.sesiKasAktif(CV)).sesi!.uangSeharusnya).toBe(585_000);
@@ -697,3 +697,108 @@ it("a request that needs 11 resends still ends LULUS, and the line says that it 
   expect(bukti("ulang")).toContain("paling banyak 11 kali untuk satu permintaan. Jawaban SIBUK: 6 (catat untuk agen)");
   expect(bukti("ulang")).toContain(BANYAK);
 }, 20_000);
+
+// ---- [rev 3.56] what the page may say about saves that meet ----
+const ARTI_LULUS = "LULUS berarti: tidak ada nota ganda, dan nomor, stok serta uang laci tepat setelah kiriman bersamaan dari perangkat ini.";
+const BERSAMA = (n: number) => `LULUS Dikirim bersamaanRonde A: 2 kiriman berjalan bersamaan. Ronde B: paling banyak ${n} bersamaan. Diukur di perangkat ini; apakah keduanya bertemu di basis data dilihat dari catatan basis data, di luar halaman ini`;
+it("the most requests of a round on their way together are measured on this device and shown before the resends; LULUS says what it means", async () => {
+  const a = await siapkan();
+  await uji(a);
+  expect(bukti("bersamaan")).toBe(BERSAMA(10));
+  expect(within(screen.getByTestId("hasil-uji")).getAllByTestId(/^bukti-/).map((x) => x.dataset.testid)).toEqual(ID_BUKTI.map((id) => `bukti-${id}`));
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(screen.getByTestId("hasil-akhir").nextElementSibling!.textContent).toBe(ARTI_LULUS);
+});
+it("requests that did not run together on this device: that line and the result are BELUM PASTI, everything else LULUS", async () => {
+  const a = await siapkan();
+  // the page's clock, read when a request leaves and when it ends (a round: all leave, then all end, in order). Round A: each starts as the
+  // one before it ends (10 ms each); round B: the first two overlap by 5 ms, the others follow one another
+  const berurutan = (n: number) => [...Array(n).keys()].map((i) => i * 10).concat([...Array(n).keys()].map((i) => i * 10 + 10));
+  const waktu = [...berurutan(2), ...berurutan(10)];
+  waktu[4 + 10] = 15;
+  pengaturanUji.jam = () => waktu.shift() ?? 0;
+  await uji(a);
+  expect(bukti("bersamaan")).toBe("BELUM PASTI Dikirim bersamaanKiriman tidak berjalan bersamaan dari perangkat ini (ronde A: 1, ronde B: 2), jadi uji ini belum membuktikan simpan bersamaan. Ulangi uji");
+  expect(ID_BUKTI.filter((id) => !bukti(id).startsWith("LULUS"))).toEqual(["bersamaan"]);
+  expect(akhir()).toBe("HASIL: BELUM PASTI");
+  expect(screen.queryByText(ARTI_LULUS)).toBeNull();
+});
+it("a queue behind the adapter cannot be seen from the page: it does not claim that the database served saves at the same time", async () => {
+  const a = await siapkan();
+  let antre: Promise<unknown> = Promise.resolve();
+  const asli = a.aksiSekali.bind(a);
+  a.aksiSekali = (...x) => {
+    if (x[0] !== "simpan_nota") return asli(...x);
+    const p = antre.then(() => asli(...x));
+    antre = p.catch(() => undefined);
+    return p;
+  };
+  await uji(a);
+  expect(a.puncak).toBe(1);   // the saves never met
+  expect(document.body.textContent).not.toContain("basis data melayani");
+  expect(bukti("ulang")).toContain("0 kiriman ulang: tidak ada percobaan simpan yang gagal");
+  expect(bukti("bersamaan")).toContain("apakah keduanya bertemu di basis data dilihat dari catatan basis data, di luar halaman ini");
+});
+
+// ---- [rev 3.56] a try that was given up and is still on its way ----
+const MASIH_ADA = "karena masih ada kiriman uji yang belum selesai";
+/** The first try of the first request hangs until `lepas` and is given up; a faulty database then saves it as another nota. */
+let lepasSisa = () => {};
+afterEach(() => { lepasSisa(); });   // a failing test must not leave its send open for the next one
+const cobaanTertahan = (a: Serentak) => {
+  let lepas = () => {};
+  const gerbang = new Promise<void>((r) => { lepas = r; });
+  const asli = a.aksiSekali.bind(a);
+  let n = 0;
+  a.aksiSekali = async (...x) => {
+    if (x[0] !== "simpan_nota" || ++n !== 1) return asli(...x);
+    await gerbang;
+    return AdapterPalsu.prototype.aksiSekali.call(a, x[0], x[1], kunciBaru(), x[3]);
+  };
+  lepasSisa = lepas;
+  pengaturanUji.batasTry = 200;
+  return () => act(async () => { lepas(); await gerbang; });
+};
+it("a given-up try is still on its way after the wait, all requests ended ok: notas, stock and drawer are not judged, never LULUS", async () => {
+  const a = await siapkan();
+  const lepas = cobaanTertahan(a);
+  pengaturanUji.batasSelesai = 60;
+  await uji(a);
+  expect(akhir()).toBe("HASIL: BELUM PASTI");
+  expect(gagal()).toEqual([]);
+  expect(bukti("permintaan")).toBe(`BELUM PASTI Semua permintaan berhasil14 dari 14 permintaan berhasil, 13 nota berbeda (seharusnya 13). Tidak bisa dinilai, ${MASIH_ADA}`);
+  expect(bukti("stok")).toBe(`BELUM PASTI Stok turun tepatPapan Uji: tidak bisa dinilai, ${MASIH_ADA}. Terbaca 21 lembar`);
+  expect(bukti("uang")).toBe(`BELUM PASTI Uang laci naik tepattidak bisa dinilai, ${MASIH_ADA}. Terbaca Rp 585.000`);
+  expect(screen.getByText(TUNGGU)).toBeTruthy();
+  // the late save: a 14th nota, which the result never denied
+  await lepas();
+  await waitFor(() => expect(screen.queryByText(TUNGGU)).toBeNull());
+  expect(await a.riwayatHariIni(CV, 100, 0)).toHaveLength(14);
+  expect(akhir()).toBe("HASIL: BELUM PASTI");
+});
+it("a given-up try that lands within the wait is in the figures: the second nota it saved makes stock and drawer GAGAL", async () => {
+  const a = await siapkan();
+  const lepas = cobaanTertahan(a);
+  buka(a);
+  await pilihDanMulai(userEvent.setup());
+  await waitFor(() => expect(a.kirim).toHaveLength(14), { timeout: 5_000 });
+  await lepas();
+  await screen.findByTestId("hasil-akhir", undefined, { timeout: 10_000 });
+  expect(gagal()).toEqual(["stok", "uang"]);
+  expect(bukti("stok")).toContain("seharusnya 21 lembar, terbaca 20 lembar");
+  expect(bukti("uang")).toContain("seharusnya Rp 585.000, terbaca Rp 600.000");
+  expect(akhir()).toBe("HASIL: GAGAL");
+});
+it("a refusal stays GAGAL while a given-up try is still on its way", async () => {
+  const a = await siapkan();
+  const lepas = cobaanTertahan(a);
+  pengaturanUji.batasSelesai = 60;
+  // 1: the 2nd request of round A; 2: the resend of the one whose first try hangs
+  a.atur = (x) => (x.ke === 2 ? "tolak" : undefined);
+  await uji(a);
+  expect(bukti("permintaan")).toMatch(/^BELUM PASTI.*13 dari 14 permintaan berhasil/);
+  expect(bukti("stok")).toContain(MASIH_ADA);
+  expect(gagal()).toEqual(["ulang"]);
+  expect(akhir()).toBe("HASIL: GAGAL");
+  await lepas();
+});

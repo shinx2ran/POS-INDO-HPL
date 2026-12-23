@@ -51,8 +51,14 @@ const JUMLAH_SATUAN = [...RONDE_A, ...RONDE_B, RONDE_C].reduce((a, q) => a + q, 
 const OPSI: OpsiKirim = { jeda: Array<number>(11).fill(300), acak: () => Math.random() * 1.2 };
 /** From this number of resends for one request on, the result says that something was slow (a model of ten saves: about 0.3 s per save). */
 const BANYAK_ULANG = 6;
-/** Tests only: a fixed `acak` makes the waits above short and the same every time. The app never sets it. */
-export const pengaturanUji: Pick<OpsiKirim, "acak"> = {};
+/** [rev 3.56] How long the run waits, after the last round, for tries that were given up and are still on their way, and how often it looks (ms). */
+const BATAS_SELESAI = 20_000;
+const JEDA_SELESAI = 50;
+/**
+ * Tests only: a fixed `acak` makes the waits above short and the same every time, `batasTry` and `batasSelesai` shorten the time limits, and `jam`
+ * is the clock (ms) read when a request leaves and when it ends. The app never sets them.
+ */
+export const pengaturanUji: Pick<OpsiKirim, "acak" | "batasTry"> & { batasSelesai?: number; jam?: () => number } = {};
 const HALAMAN = 1000;
 
 interface BarangUji { s: BarisKatalog; stok: bigint }
@@ -104,6 +110,8 @@ interface Permintaan {
   gagal: Gagal[];
   jawaban: Jawaban<{ nota: NotaLengkap }> | null;
   akhir: "ok" | "tolak" | "tanpa_jawaban" | "masuk_ulang";
+  /** [rev 3.56] on the page's own clock (ms): its first try left, its last try ended or was given up; null: nothing was sent */
+  jalan: { mulai: number; akhir: number } | null;
   /** a call given up after its time limit is still on its way */
   masihJalan: () => boolean;
   /** only for a request that did not end ok although an attempt had no answer: the notas found under its key, null = not known */
@@ -119,6 +127,8 @@ async function kirimSatu(adapter: Adapter, toko: string, ronde: Ronde, s: BarisK
   const muatan = muatanNota(k, hitungKeranjang(k, (id) => (id === s.satuanJualId ? s : null)), { mintaCetak: false, perangkat });
   const catatan: Gagal[] = [];
   let jalan = 0;
+  const jam = pengaturanUji.jam ?? (() => performance.now());
+  let mulai: number | null = null;
   const perekam = Object.assign(Object.create(adapter) as Adapter, {
     penggunaKini: () => adapter.penggunaKini(),
     aksiSekali: async (...a: Parameters<Adapter["aksiSekali"]>) => {
@@ -127,6 +137,7 @@ async function kirimSatu(adapter: Adapter, toko: string, ronde: Ronde, s: BarisK
       // an attempt that keeps this text was given up by kirimAksi after its time limit
       const c: Gagal = { teks: "tanpa jawaban (waktu habis menunggu jawaban)", sibuk: null };
       catatan.push(c);
+      mulai ??= jam();
       jalan++;
       hitungTerbuka(1);
       try {
@@ -144,11 +155,12 @@ async function kirimSatu(adapter: Adapter, toko: string, ronde: Ronde, s: BarisK
     },
   });
   const h = await kirimAksi<{ nota: NotaLengkap }>(perekam, "simpan_nota", toko, kunci, muatan, { ...OPSI, ...pengaturanUji });
+  const rentang = mulai === null ? null : { mulai, akhir: jam() };
   const gagal = h.jenis === "jawaban" ? catatan.slice(0, -1) : catatan;
   // when the tries ran out on a SIBUK, that is the answer
   const jawaban = h.jenis === "jawaban" ? h.jawaban : h.jenis === "periksa" ? ((catatan.at(-1)?.sibuk ?? null) as Permintaan["jawaban"]) : null;
   return {
-    ronde, qty, kunci, percobaan: catatan.length, gagal, jawaban, masihJalan: () => jalan > 0,
+    ronde, qty, kunci, percobaan: catatan.length, gagal, jawaban, jalan: rentang, masihJalan: () => jalan > 0,
     akhir: jawaban ? (jawaban.ok && jawaban.data ? "ok" : "tolak") : h.jenis === "masuk_ulang" ? "masuk_ulang" : "tanpa_jawaban",
   };
 }
@@ -159,6 +171,8 @@ type Nilai = boolean | null;
 interface Bukti { id: string; nama: string; lulus: Nilai; isi: string }
 interface HasilUji { permintaan: Permintaan[]; bukti: Bukti[]; lulus: Nilai; waktu: string }
 interface Bacaan { stok: bigint | null; sesi: SesiKas | null }
+
+const MASIH_ADA = "masih ada kiriman uji yang belum selesai";
 
 const notaDari = (p: Permintaan): NotaLengkap | null => (p.akhir === "ok" ? p.jawaban!.data!.nota : null);
 
@@ -178,8 +192,18 @@ function nomorTerlewat(nomor: readonly string[]): string[] {
   return hilang;
 }
 
-/** `notaC`: how many notas the database holds under round C's key (null: could not be read). */
-function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok: bigint; sesi: SesiKas }, sesudah: Bacaan, notaC: number | null): Bukti[] {
+/** [rev 3.56] The largest number of requests of one round that were on their way at the same instant, as this device saw them (not the database). */
+function palingBersamaan(permintaan: readonly Permintaan[], ronde: Ronde): number {
+  const r = permintaan.flatMap((p) => (p.ronde === ronde && p.jalan ? [p.jalan] : []));
+  // the most are on their way at the start of one of them; one that ends at that very instant no longer counts
+  return Math.max(0, ...r.map((x) => r.filter((y) => y.mulai <= x.mulai && y.akhir > x.mulai).length));
+}
+
+/**
+ * `notaC`: how many notas the database holds under round C's key (null: could not be read). `masihAda`: a call of this run was still on its way
+ * when the figures were read, so what they hold is not known.
+ */
+function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok: bigint; sesi: SesiKas }, sesudah: Bacaan, notaC: number | null, masihAda: boolean): Bukti[] {
   const ok = permintaan.filter((p) => p.akhir === "ok");
   // what was really saved: each nota once, with the quantity sent for it and the total the database answered
   const nota = new Map(ok.map((p) => [notaDari(p)!.id, { qty: p.qty, total: notaDari(p)!.total }]));
@@ -212,14 +236,17 @@ function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok
   const salahC = bedaC || (notaC !== null && notaC > 1) || (notaC === 0 && nomorC.some((x) => x !== null));
   const lulusC = salahC ? false : nomorC.length === 2 && nomorC.every((x) => x !== null) && notaC === 1 ? true : null;
   // [rev 3.56] stock and drawer are judged only when it is known of every request whether it was saved
-  const sebabRagu = takTahu > 0 ? `${takTahu} permintaan tidak diketahui tersimpan atau tidak` : null;
+  const sebabRagu = masihAda ? MASIH_ADA : takTahu > 0 ? `${takTahu} permintaan tidak diketahui tersimpan atau tidak` : null;
   const raguStok = sebabRagu ?? (sesudah.stok === null ? "stok tidak bisa dibaca setelah uji" : null);
   const raguUang = sebabRagu ?? (sesudah.sesi === null ? "laci tidak bisa dibaca setelah uji" : gantiLaci ? "laci diganti selama uji" : null);
+  const [bersamaA, bersamaB] = [palingBersamaan(permintaan, "A"), palingBersamaan(permintaan, "B")];
+  const bersama = bersamaA >= 2 && bersamaB >= 2;
   const seharusnya = { stok: sebelum.stok - keluar, uang: sebelum.sesi.uangSeharusnya + uang };
   return [
-    { id: "permintaan", nama: "Semua permintaan berhasil", lulus: semuaOk && nota.size === JUMLAH_NOTA,
+    { id: "permintaan", nama: "Semua permintaan berhasil", lulus: masihAda ? null : semuaOk && nota.size === JUMLAH_NOTA,
       isi: `${ok.length} dari ${JUMLAH_PERMINTAAN} permintaan berhasil, ${nota.size} nota berbeda (seharusnya ${JUMLAH_NOTA})${
-        nomorTemuan.length ? `. ${nomorTemuan.length} nota tersimpan tetapi jawabannya tidak sampai` : ""}` },
+        nomorTemuan.length ? `. ${nomorTemuan.length} nota tersimpan tetapi jawabannya tidak sampai` : ""}${
+        masihAda ? `. Tidak bisa dinilai, karena ${MASIH_ADA}` : ""}` },
     { id: "kunci", nama: "Nota yang dikirim dua kali tetap satu", lulus: lulusC,
       isi: `Kedua jawaban: ${nomorC.map((x) => x ?? "tidak ada nota").join(" dan ")}. Nota tersimpan: ${notaC ?? "tidak bisa dibaca setelah uji"}. Ditandai ulangan: ${ulangan ? "ya" : "tidak"}${
         lulusC === null ? ". Tidak lengkap, jadi tidak bisa dinilai" : ""}` },
@@ -232,9 +259,13 @@ function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok
     { id: "uang", nama: "Uang laci naik tepat", lulus: raguUang ? null : sesudah.sesi!.uangSeharusnya === seharusnya.uang,
       isi: raguUang ? `tidak bisa dinilai, karena ${raguUang}${sesudah.sesi === null ? "" : `. Terbaca ${rupiah(sesudah.sesi.uangSeharusnya)}`}`
         : `${rupiah(sebelum.sesi.uangSeharusnya)} ditambah ${rupiah(uang)} seharusnya ${rupiah(seharusnya.uang)}, terbaca ${rupiah(sesudah.sesi!.uangSeharusnya)}` },
+    // [rev 3.56] never GAGAL: a device that did not send together says nothing about the database
+    { id: "bersamaan", nama: "Dikirim bersamaan", lulus: bersama ? true : null,
+      isi: bersama ? `Ronde A: ${bersamaA} kiriman berjalan bersamaan. Ronde B: paling banyak ${bersamaB} bersamaan. Diukur di perangkat ini; apakah keduanya bertemu di basis data dilihat dari catatan basis data, di luar halaman ini`
+        : `Kiriman tidak berjalan bersamaan dari perangkat ini (ronde A: ${bersamaA}, ronde B: ${bersamaB}), jadi uji ini belum membuktikan simpan bersamaan. Ulangi uji` },
     { id: "ulang", nama: "Kiriman ulang", lulus: semuaOk,
       isi: `${gagalPertama} dari ${JUMLAH_PERMINTAAN} percobaan pertama gagal. ${
-        semuaOk && ulang === 0 ? "0 kiriman ulang: basis data melayani simpan bersamaan tanpa gagal"
+        semuaOk && ulang === 0 ? "0 kiriman ulang: tidak ada percobaan simpan yang gagal"
           : `${ulang} kiriman ulang${semuaOk ? ": simpan bersamaan gagal lalu berhasil saat dikirim ulang" : ""}, paling banyak ${ulangTerbanyak} kali untuk satu permintaan${
             semuaOk ? "" : ", dan ada permintaan yang tidak berhasil"}${sibuk ? `. Jawaban SIBUK: ${sibuk}` : ""} (catat untuk agen)${
             ulangTerbanyak >= BANYAK_ULANG ? ". Ada permintaan yang perlu banyak kiriman ulang: koneksi atau basis data lambat" : ""}`}` },
@@ -360,6 +391,12 @@ function UjiToko({ anggota }: { anggota: Keanggotaan }) {
     setLangkah("Ronde C: 1 nota dikirim dua kali bersamaan");
     const kunciC = kunciBaru();
     permintaan.push(...await Promise.all([kirim("C", RONDE_C, kunciC), kirim("C", RONDE_C, kunciC)]));
+    // [rev 3.56] a try that was given up can still be saved, also when a later try of the same request was answered: the figures are read once
+    // every call has ended, or after the time limit, and then they are not judged
+    const adaJalan = () => permintaan.some((p) => p.masihJalan());
+    const batas = performance.now() + (pengaturanUji.batasSelesai ?? BATAS_SELESAI);
+    while (masih() && adaJalan() && performance.now() < batas) await new Promise((r) => setTimeout(r, JEDA_SELESAI));
+    const masihAda = adaJalan();
     if (!masih()) return;
 
     setLangkah("Membaca stok dan laci sesudah uji");
@@ -376,7 +413,7 @@ function UjiToko({ anggota }: { anggota: Keanggotaan }) {
     });
     if (!masih()) return;
     const baris = b1.ok ? b1.nilai.find((r) => r.barangId === x.s.barangId) : undefined;
-    const bukti = periksaHasil(permintaan, x.s, { stok: x.stok, sesi }, { stok: baris ? milliAman(baris.stokDasar) : null, sesi: l1.ok ? l1.nilai.sesi : null }, c.ok ? c.nilai.length : null);
+    const bukti = periksaHasil(permintaan, x.s, { stok: x.stok, sesi }, { stok: baris ? milliAman(baris.stokDasar) : null, sesi: l1.ok ? l1.nilai.sesi : null }, c.ok ? c.nilai.length : null, masihAda);
     setHasil({ permintaan, bukti, lulus: bukti.some((y) => y.lulus === false) ? false : bukti.every((y) => y.lulus) ? true : null, waktu: new Date().toISOString() });
     if (b1.ok) setBarang(barangUji(b1.nilai));
     if (l1.ok) setLaci(l1.nilai);
@@ -455,6 +492,7 @@ function TampilHasil({ h }: { h: HasilUji }) {
         ))}
       </ul>
       <p className="mt-3 text-xl font-bold" data-testid="hasil-akhir">HASIL: {teksNilai(h.lulus)}</p>
+      {h.lulus ? <p className="text-sm">LULUS berarti: tidak ada nota ganda, dan nomor, stok serta uang laci tepat setelah kiriman bersamaan dari perangkat ini.</p> : null}
       <p className="text-sm">{waktuTampil(h.waktu)} WIB · {teksVersi()}</p>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full text-left text-sm">
