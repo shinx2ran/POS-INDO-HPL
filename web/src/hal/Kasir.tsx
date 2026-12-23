@@ -69,6 +69,7 @@ import { DialogIdentitas } from "../komponen/IsiIdentitas.tsx";
 import { KabarTukangKasir } from "../komponen/KabarBayar.tsx";
 import { BarisProyekKomisi, DialogProyek, DialogTukang, pesanTanpaKomisi, TombolProyekTukang } from "../komponen/ProyekKomisi.tsx";
 import type { TukangDipilih } from "../komponen/TukangBaru.tsx";
+import { useJagaTutup } from "../komponen/useJagaTutup.ts";
 import { useLayarTerkunci } from "../komponen/useLayarTerkunci.ts";
 import { teksBelumDibayar } from "../komponen/BayarKomisi.tsx";
 import { DialogDitahan, useDaftarDitahan } from "../komponen/DaftarDitahan.tsx";
@@ -500,6 +501,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   bersihRef.current = bersih;
   useEffect(() => { onSebab?.(sebab); }, [sebab, onSebab]);
   useEffect(() => { if (!belumSelesai) setKasirPenuh(false); }, [belumSelesai]);
+  // the browser asks before a refresh or a close would lose the lines or leave a save unconfirmed. A Koreksi without a line does not count:
+  // the version banner's button (BannerVersi) is offered then, and a press on it must not be asked about a second time.
+  useJagaTutup(k.baris.length > 0 || sebab === "menunggu");
 
   // Load the copies (8.5.1) and poll KatalogKasirSejak every 60 s while visible and online (8.5.2).
   const segarkan = useCallback(async (paksa = false) => {
