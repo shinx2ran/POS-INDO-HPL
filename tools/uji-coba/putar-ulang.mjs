@@ -9,18 +9,22 @@
 //        [--dari <YYYY-MM-DD>] [--sampai <YYYY-MM-DD>]  the days to replay, by Tgl Transaksi (default: all in the file)
 //        [--siapkan]   a local database without items: makes the store ready and one item per Toqoo product sold
 //        [--coba]      reads, maps and reports; writes nothing to the database
+//        [--batas-lewati <percent>]  a day fails when more than this share of its notas was skipped because it could not
+//                      be mapped (name, unit, /Inv figures, date); a whole percentage, default 10
 //        [--instance --pengguna --peran]  as in the other tools
 //
 // The exports are the shop's private data: the terminal gets counts, dates, reasons and codes only, never a name, a
 // price or a total. Those are in the --laporan file, which must lie outside the (public) repository or under .lokal/.
-// Exit code 0 only when every replayed day is COCOK and no nota was refused, else 1.
+// Exit code 0 only when every day of the chosen notas is COCOK and no nota was refused, else 1; a chosen day the file does
+// not hold is a warning. Ctrl+C (or SIGTERM) finishes the nota under way, closes the drawer and writes the report; a second
+// one stops at once. Today's prices are safe either way.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { tanggalSah } from "../lib/angka.mjs";
 import { AKAR, FOLDER_LOKAL, adalahSkripUtama } from "../lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "../lib/lingkungan.mjs";
-import { pesanAman, putarUlang } from "../lib/putar-ulang.mjs";
+import { BATAS_LEWATI, pesanAman, putarUlang } from "../lib/putar-ulang.mjs";
 
 const diDalam = (folder, berkas) => {
   const r = path.relative(folder, berkas);
@@ -41,6 +45,7 @@ export async function utama(argv, cetak = console.log) {
       dari: { type: "string" },
       sampai: { type: "string" },
       laporan: { type: "string" },
+      "batas-lewati": { type: "string", default: String(BATAS_LEWATI) },
       siapkan: { type: "boolean", default: false },
       coba: { type: "boolean", default: false },
       url: { type: "string" },
@@ -59,6 +64,8 @@ export async function utama(argv, cetak = console.log) {
   if (!penjualan || !stokToqoo || !toko) throw new Error("--penjualan, --stok-toqoo and --toko are all needed");
   for (const k of /** @type {const} */ (["dari", "sampai"])) if (a[k] !== undefined && !tanggalSah(a[k])) throw new Error(`--${k} must be a date YYYY-MM-DD`);
   if (a.dari && a.sampai && a.dari > a.sampai) throw new Error("--dari must not be after --sampai");
+  const batas = a["batas-lewati"];
+  if (!/^\d{1,3}$/.test(batas) || Number(batas) > 100) throw new Error("--batas-lewati must be a whole percentage from 0 to 100");
   let tulis;
   if (a.laporan) {
     const tujuan = path.resolve(a.laporan);
@@ -66,8 +73,20 @@ export async function utama(argv, cetak = console.log) {
     tulis = (isi) => fs.writeFileSync(tujuan, isi, { mode: 0o600 });
     tulis("The replay has not finished.\n"); // a path that cannot be written fails now, not after the replay
   } else cetak("No --laporan file given: only counts are shown, not which notas they are.");
-  return putarUlang({ penjualan, stokToqoo, toko, dari: a.dari, sampai: a.sampai, siapkan: a.siapkan, coba: a.coba,
-    sambung: () => bukaSesuaiLingkungan(a, { wajibLatihan: true }), cetak, tulis });
+  const henti = new AbortController();
+  const lepas = () => ["SIGINT", "SIGTERM"].forEach((s) => process.off(s, saatSinyal));
+  const saatSinyal = () => {
+    lepas(); // the next one stops at once
+    henti.abort();
+    cetak("Stopping after the nota under way (once more: stop at once).");
+  };
+  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, saatSinyal);
+  try {
+    return await putarUlang({ penjualan, stokToqoo, toko, dari: a.dari, sampai: a.sampai, siapkan: a.siapkan, coba: a.coba, batasLewati: Number(batas), sinyal: henti.signal,
+      sambung: () => bukaSesuaiLingkungan(a, { wajibLatihan: true }), cetak, tulis });
+  } finally {
+    lepas();
+  }
 }
 
 if (adalahSkripUtama(import.meta.url)) {

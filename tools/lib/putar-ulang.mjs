@@ -15,9 +15,14 @@
 //     app's own way, decision 286), and the nota is listed "harga beda dalam satu nota";
 //   * two notas in the same second are put 2 ms apart, so that each can have its own price 1 ms before it;
 //   * where a replayed price would become today's price (the item's own price is older than the replayed days), the price
-//     in force before the run is put back right after the last replayed instant.
+//     in force before the run is put back right after the last planned instant. [rev 3.56] Those rows are written BEFORE
+//     the first nota, so a run that is cut off at any moment never leaves Toqoo's old prices as today's.
+//
+// [rev 3.56] A go-live decision rests on the verdict, so the run passes only when every day of it is COCOK (statusHari):
+// a day with every nota skipped, too many skipped, one refused, or cut off is none, and the last line always says how
+// many of the chosen notas were compared.
 import crypto from "node:crypto";
-import { parseQty, parseRupiah, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
+import { parseQty, parseRupiah, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
 import { LABEL_PENJUALAN, PETA_SATUAN, bacaPenjualan, bacaStokToqoo, normNama, waktuToqoo } from "./penjualan-hitung.mjs";
 import { bukaBuku } from "./xlsx.mjs";
 
@@ -30,6 +35,9 @@ export const LEWATI = {
   ganda: "nama ganda",
   satuan: "satuan tidak cocok",
 };
+/** [rev 3.56] The reasons that say this tool could not map the nota; too many of them in a day fail that day. */
+const LEWATI_PETA = new Set([LEWATI.nama, LEWATI.ganda, LEWATI.satuan, LEWATI.inv, LEWATI.tanggal]);
+export const BATAS_LEWATI = 10; // percent of a day's notas
 export const DAFTAR = {
   diskon: "diskon tidak konsisten",
   telat: "diinput belakangan",
@@ -58,19 +66,24 @@ const tambahHitung = (peta, kunci, n = 1) => peta.set(kunci, (peta.get(kunci) ??
 const KOLOM_DASAR = ["tgl input", "tgl transaksi", "no invoice", "nama sku", "qty", "kode retur/inv"];
 const KOLOM_UANG = { harga: "harga jual", gross: "gross price", diskon: "total diskon/sku", grand: "grand diskon/inv", biaya: "total biaya tambahan/inv", total: "total price/inv", faktur: "faktur pajak" };
 
-/** The first visible sheet (and its heading row) that carries `wajib`: the rule penjualan-hitung.mjs uses. */
-function cariLembar(berkas, wajib) {
+/** The visible sheets (each with its heading row) that carry `wajib`. */
+function* semuaLembar(berkas, wajib) {
   const buku = bukaBuku(berkas);
   const sembunyi = new Set(buku.lembarTersembunyi());
   for (const nama of buku.namaLembar().filter((n) => !sembunyi.has(n))) {
     const rows = buku.bacaLembar(nama);
     for (let i = 0; i < Math.min(rows.length, 30); i++) {
       const judul = (rows[i] ?? []).map(normNama);
-      if (wajib.every((w) => judul.includes(w))) return { rows, i, judul, date1904: buku.date1904 };
+      if (!wajib.every((w) => judul.includes(w))) continue;
+      yield { nama, rows, i, judul, date1904: buku.date1904 };
+      break;
     }
   }
-  return null;
 }
+/** The first of them: the rule penjualan-hitung.mjs uses. */
+const cariLembar = (berkas, wajib) => semuaLembar(berkas, wajib).next().value ?? null;
+/** A total row's own label in the No Invoice column. */
+const LABEL_TOTAL = /^((sub|grand)[ -]?)?(total|jumlah)\b/i;
 
 /** A money cell: a blank one is `kosong` (0 for a discount or a fee, unreadable for a price or a total). */
 function uang(sel, kosong) {
@@ -83,17 +96,20 @@ function uang(sel, kosong) {
  * Laporan Penjualan as notas, one per No Invoice, in file order. The lines come from bacaPenjualan; the money columns
  * it does not read are taken from the same rows.
  * @param {string} berkas
- * @returns {{ nota: any[], masalah: { kode: string, baris: number, pesan: string, hari?: string }[] }}
+ * @returns {{ nota: any[], masalah: { kode: string, baris: number, pesan: string, hari?: string }[], lembarLain: string[] }}
+ *   `lembarLain` the other visible sheets with the same headings and at least one invoice: they are not read
  */
 export function bacaNotaToqoo(berkas) {
   const { baris, masalah } = bacaPenjualan(berkas);
-  const { rows, i: judulKe, judul, date1904 } = /** @type {any} */ (cariLembar(berkas, KOLOM_DASAR));
+  const [{ rows, i: judulKe, judul, date1904 }, ...lain] = /** @type {any[]} */ ([...semuaLembar(berkas, KOLOM_DASAR)]);
+  const lembarLain = lain.filter((x) => x.rows.slice(x.i + 1).some((r) => teks(r?.[x.judul.indexOf("no invoice")]) !== "")).map((x) => x.nama);
   const kurang = Object.values(KOLOM_UANG).filter((k) => !judul.includes(k));
   if (kurang.length) throw new Error(`Laporan Penjualan has no column ${kurang.map((k) => `"${k}"`).join(", ")}: is it the full export?`);
   const kol = Object.fromEntries(Object.entries(KOLOM_UANG).map(([k, n]) => [k, judul.indexOf(n)]));
   const kInv = judul.indexOf("no invoice");
 
   const semua = [...baris];
+  const keluhan = masalah.map((m) => ({ kode: m.kode, baris: m.baris, pesan: m.pesan }));
   // bacaPenjualan leaves out a line without a name; on an invoice it is still a sold line, and matches no item
   const kenal = new Set(baris.map((b) => b.invoice));
   for (let n = judulKe + 1; n < rows.length; n++) {
@@ -101,14 +117,17 @@ export function bacaNotaToqoo(berkas) {
     const invoice = teks(r[kInv]);
     if (!invoice || teks(r[judul.indexOf("nama sku")]) !== "") continue;
     const trx = waktuToqoo(r[judul.indexOf("tgl transaksi")], date1904);
-    if (!trx.ok && !kenal.has(invoice)) continue; // a total row
+    if (!trx.ok && !kenal.has(invoice)) {
+      // [rev 3.56] an invoice whose day cannot be told is an unreadable line, never dropped in silence
+      if (!LABEL_TOTAL.test(invoice)) keluhan.push({ kode: "tgl_transaksi_tidak_terbaca", baris: n + 1, pesan: `Tgl Transaksi "${teks(r[judul.indexOf("tgl transaksi")])}" tidak terbaca sebagai tanggal (Nama SKU kosong)` });
+      continue;
+    }
     const input = waktuToqoo(r[judul.indexOf("tgl input")], date1904);
     semua.push(/** @type {any} */ ({ lembar: LABEL_PENJUALAN, baris: n + 1, trx: trx.ok ? trx : null, input: input.ok && input.us !== null ? input : null,
       invoice, nama: "", kunci: "", qtyMentah: r[judul.indexOf("qty")] ?? null, retur: teks(r[judul.indexOf("kode retur/inv")]) }));
   }
   semua.sort((a, b) => a.baris - b.baris);
 
-  const keluhan = masalah.map((m) => ({ kode: m.kode, baris: m.baris, pesan: m.pesan }));
   const per = new Map();
   for (const b of semua) {
     if (!b.invoice) {
@@ -143,7 +162,7 @@ export function bacaNotaToqoo(berkas) {
       }),
     };
   });
-  return { nota, masalah: keluhan };
+  return { nota, masalah: keluhan, lembarLain };
 }
 
 /**
@@ -401,13 +420,20 @@ async function hargaPada(klien, satuan, ms) {
 }
 const barisHarga = (daftar) => ({ harga: daftar.map(([satuan_jual_id, h]) => ({ satuan_jual_id, tingkat: "standar", harga: Number(h) })) });
 
-/** One day in the order of 11.3: open, per nota its prices and the nota, close with the expected drawer. */
-async function putarHari(klien, { uid, t, hari, nota }) {
-  const h = { hari, nota, disimpan: [], ditolak: [], berhenti: null, app: 0n, toqoo: 0n, laci: null, modal: BigInt(t.modal), akhir: nota[nota.length - 1].pada + 2 };
+/**
+ * One day in the order of 11.3: open, per nota its prices and the nota, close with the expected drawer.
+ * [rev 3.56] When `sinyal` is aborted the nota under way is finished, the drawer closed and the rest left out.
+ */
+async function putarHari(klien, { uid, t, hari, nota, sinyal }) {
+  const h = { hari, nota, disimpan: [], ditolak: [], berhenti: null, ditutup: false, app: 0n, toqoo: 0n, laci: null, modal: BigInt(t.modal), akhir: nota[nota.length - 1].pada + 2 };
   let ke = 0;
   try {
     const buka = await aksiWajib(klien, uid, t.id, "buka_sesi_kas", { modal_awal: Number(t.modal), catatan: null }, Math.max(awalHari(hari), nota[0].pada - 60_000));
     for (; ke < nota.length; ke++) {
+      if (sinyal?.aborted) {
+        h.berhenti = { aman: "by hand", lengkap: "by hand", sisa: nota.slice(ke) };
+        break;
+      }
       const n = nota[ke];
       const kini = await hargaPada(klien, [...n.harga.keys()], n.pada);
       const beda = [...n.harga].filter(([s, x]) => kini.get(s) !== x);
@@ -419,6 +445,7 @@ async function putarHari(klien, { uid, t, hari, nota }) {
     const sesi = buka.data.sesi_kas.id;
     h.laci = BigInt((await klien.query("SELECT _uang_seharusnya_sesi($1)::text AS u", [sesi])).rows[0].u);
     await aksiWajib(klien, uid, t.id, "tutup_sesi_kas", { sesi_kas_id: sesi, uang_dihitung: Number(h.laci), catatan: null, minta_cetak: false, perangkat: "putar-ulang" }, h.akhir);
+    h.ditutup = true;
   } catch (err) {
     h.berhenti = { aman: pesanAman(err), lengkap: pesanLengkap(err), sisa: nota.slice(ke) };
   }
@@ -430,11 +457,30 @@ async function putarHari(klien, { uid, t, hari, nota }) {
   return h;
 }
 
-/** Puts back today's price of every item whose replayed price became the newest one. */
-async function kembalikanHarga(klien, uid, t, sebelum, ms) {
-  const kini = await hargaPada(klien, [...sebelum.keys()], null);
-  const beda = [...sebelum].filter(([s, h]) => h !== null && kini.get(s) !== h);
-  for (let i = 0; i < beda.length; i += 500) await aksiWajib(klien, uid, t.id, "ubah_harga", barisHarga(beda.slice(i, i + 500)), ms);
+/**
+ * [rev 3.56] Keeps today's prices: for every unit whose newest price row would be a replayed one, writes the price of
+ * before the run dated right after the last planned instant `akhir`. All of it is saved before the first nota, or nothing.
+ * The price in force is chosen by its time, not by the order of writing (_harga_berlaku), so the replayed rows, all older,
+ * never pass it. ubah_harga writes no row for the price already in force: a price 1 rupiah higher goes 1 ms before each
+ * one, in the same transaction.
+ */
+async function jagaHargaKini(klien, uid, t, sebelum, nota, akhir) {
+  const kena = new Set(nota.flatMap((n) => [...n.harga].filter(([s, h]) => sebelum.get(s) !== null && sebelum.get(s) !== h).map(([s]) => s)));
+  const lebihBaru = await klien.query("SELECT DISTINCT satuan_jual_id AS id FROM harga WHERE satuan_jual_id = ANY ($1::uuid[]) AND tingkat = 'standar' AND dibuat_pada > $2::timestamptz AND dibuat_pada <= now()", [[...kena], iso(akhir)]);
+  for (const x of lebihBaru.rows) kena.delete(x.id);
+  const daftar = [...kena].map((s) => /** @type {[string, bigint]} */ ([s, sebelum.get(s)]));
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  try {
+    for (let i = 0; i < daftar.length; i += 500) {
+      const d = daftar.slice(i, i + 500);
+      await aksiWajib(klien, uid, t.id, "ubah_harga", barisHarga(d.map(([s, h]) => [s, h + 1n])), akhir + 1);
+      await aksiWajib(klien, uid, t.id, "ubah_harga", barisHarga(d), akhir + 2);
+    }
+    await klien.query("COMMIT");
+  } catch (err) {
+    await klien.query("ROLLBACK").catch(() => {});
+    throw Object.assign(new Error(`today's prices could not be kept safe (${pesanAman(err)}). Nothing was replayed.`), { rincian: { sebab: pesanLengkap(err) } });
+  }
 }
 
 // ------------------------------------------------------------------------------------------- the run and its report
@@ -443,26 +489,74 @@ const barisNota = (n) => n.baris.map((b) => `      ${LABEL_PENJUALAN}!${b.baris}
   + ` | Gross Price ${b.gross === null ? b.grossMentah : rp(b.gross)}`);
 const kepalaNota = (n) => `${n.no} | ${n.hari} | Tgl Input ${n.tglInput} | Total Price/Inv ${n.inv.total.nilai === null ? n.inv.total.tulis.join(" / ") : rp(n.inv.total.nilai)}`;
 
+/** The notas of a day that were saved (with --coba: that would be). */
+const notaJalan = (h, coba) => (h.tolak ? [] : coba ? h.nota : (h.disimpan ?? []));
+/** The notas of a day left over: neither saved, refused nor skipped. */
+const notaSisa = (h, coba) => (h.berhenti ? h.berhenti.sisa : h.tolak || (!coba && !h.disimpan) ? h.nota : []);
+/** [rev 3.56] The one word of a day; the run passes only when every day is COCOK ("" with --coba). */
+function statusHari(h, coba) {
+  if (h.tolak) return "DITOLAK";
+  if (!h.nota.length) return "TIDAK DIUJI";
+  if (!coba && !h.disimpan) return "BELUM DIPUTAR";
+  if (!coba && !h.cocok) return "SELISIH";
+  if (h.banyakLewat) return "TERLALU BANYAK DILEWATI";
+  if (!coba && h.ditolak.length) return "ADA YANG DITOLAK";
+  return coba ? "" : "COCOK";
+}
+/** A day's counts: no figure of the shop, so for the terminal too. */
+function hitunganHari(h, l) {
+  const sisa = notaSisa(h, l.coba).length;
+  return `${notaJalan(h, l.coba).length} nota ${l.coba ? "to replay" : `replayed, ${h.ditolak?.length ?? 0} refused`}, ${h.lewat.length} skipped${sisa ? `, ${sisa} not replayed` : ""}`
+    + (h.banyakLewat ? ` (${h.peta} of ${h.semua} for a mapping reason, limit ${l.batas}%)` : "");
+}
+/** Toqoo's total of notas this tool did not save; one whose total cannot be told is counted, not guessed. */
+function totalToqoo(daftar) {
+  const jelas = daftar.filter((n) => n.inv.total.sama && n.inv.total.nilai !== null);
+  return rp(jumlah(jelas.map((n) => n.inv.total.nilai))) + (jelas.length < daftar.length ? ` + ${daftar.length - jelas.length} nota without a clear total` : "");
+}
+
+/** What a run that did not reach its end left in the database (null when it did). */
+function bagianPutus(l) {
+  if (!l.mulai || !(l.jalan || l.galat || l.hari.some((h) => h.berhenti || (h.nota.length && !h.tolak && !h.disimpan)))) return null;
+  const b = [];
+  if (l.jalan) b.push(`The replay has not finished: it was replaying ${l.jalan}. Notas of that day may be saved too, and its drawer session may still be open.`);
+  b.push("The replay was cut off. Saved in this database before that:");
+  const ada = l.hari.filter((h) => h.disimpan);
+  for (const h of ada) b.push(`  ${h.hari}: ${h.disimpan.length} nota, ${rp(h.toqoo)}, drawer session ${h.ditutup ? "closed" : "not closed (it may still be open)"}`);
+  if (!ada.length) b.push("  no finished day");
+  b.push("Today's prices are the ones of before the replay (an item that had no Standar price has Toqoo's last one).",
+    "A day that was begun cannot be replayed again here: go on with --dari on the next day, or start over on an emptied practice copy or a fresh local database.");
+  return b;
+}
+
 /** The full report: private data, for the owner's own file only. */
 function susunLaporan(l) {
   const b = ["Replay of past Toqoo weeks (spec 11.3). PRIVATE: item names, prices and totals of the shop.", ""];
   if (l.coba) b.push("--coba: nothing was written; the days below are what would be replayed.", "");
+  const putus = bagianPutus(l);
+  if (putus) b.push(...putus, "");
   if (l.masalah?.length) b.push("Lines that cannot be read (nothing was replayed):", ...l.masalah.map((m) => `  ${LABEL_PENJUALAN}!${m.baris}: ${m.pesan}`), "");
   if (l.rencana) {
     b.push(`Items made by --siapkan: ${l.rencana.barang.length}`);
     b.push("Items that allow fractions (check that the real item file allows them too):", ...(l.rencana.barang.filter((x) => x.pecahan).map((x) => `  ${x.nama} (${x.satuan})`)));
     b.push("Products sold but not made (their notas are skipped):", ...l.rencana.tidakDibuat.map((x) => `  ${x.nama}: ${x.sebab}`), "");
   }
+  if (l.lembarLain?.length) b.push(`Sheets of Laporan Penjualan that were NOT read (only the first one with these headings is): ${l.lembarLain.join(", ")}`, "");
+  if (l.tanpaNota?.length) b.push(`Chosen days without any nota in the file (shop closed, or missing from the export?): ${l.tanpaNota.join(", ")}`, "");
   b.push("Per day");
   for (const h of l.hari) {
-    if (h.tolak) b.push(`  ${h.hari}: DITOLAK, ${h.tolak}`);
-    else if (!h.disimpan) b.push(`  ${h.hari}: ${h.nota.length} nota ${l.coba ? "to replay" : "NOT replayed"}, Toqoo ${rp(jumlah(h.nota.map((n) => n.total)))}`);
-    else {
-      b.push(`  ${h.hari}: ${h.cocok ? "COCOK" : "SELISIH"} | ${h.disimpan.length} nota | app ${rp(h.app)} | Toqoo ${rp(h.toqoo)} | selisih ${rp(h.app - h.toqoo)}`
-        + ` | laci ${h.laci === null ? "(tidak ditutup)" : `${rp(h.laci)} = modal ${rp(h.modal)} + ${rp(h.laci - h.modal)}, selisih ${rp(h.laci - h.modal - h.toqoo)}`}`);
-      if (h.berhenti) b.push(`    stopped: ${h.berhenti.lengkap}`, ...h.berhenti.sisa.map((n) => `    not replayed: ${kepalaNota(n)}`));
-      b.push(...h.disimpan.map((n) => `    ${n.no} -> ${n.nomor}: ${rp(n.total)}`));
-    }
+    const status = statusHari(h, l.coba) || "to replay";
+    const k = [`  ${h.hari}: ${status}`, hitunganHari(h, l)];
+    if (h.tolak) k.push(h.tolak);
+    if (h.disimpan) {
+      k.push(`app ${rp(h.app)}`, `Toqoo ${rp(h.toqoo)}`, `selisih ${rp(h.app - h.toqoo)}`,
+        `laci ${h.laci === null ? "(tidak ditutup)" : `${rp(h.laci)} = modal ${rp(h.modal)} + ${rp(h.laci - h.modal)}, selisih ${rp(h.laci - h.modal - h.toqoo)}`}`);
+    } else if (h.nota.length) k.push(`Toqoo ${rp(jumlah(h.nota.map((n) => n.total)))}`);
+    if (h.ditolak?.length) k.push(`Toqoo's total of the refused notas ${totalToqoo(h.ditolak)}`);
+    if (h.lewat.length) k.push(`Toqoo's total of the skipped notas ${totalToqoo(h.lewat)}`);
+    b.push(k.join(" | "));
+    if (h.berhenti) b.push(`    stopped: ${h.berhenti.lengkap}`, ...h.berhenti.sisa.map((n) => `    not replayed: ${kepalaNota(n)}`));
+    b.push(...(h.disimpan ?? []).map((n) => `    ${n.no} -> ${n.nomor}: ${rp(n.total)}`));
   }
   const bagian = (judul, daftar, kunci, rinci) => {
     b.push("", `${judul}: ${daftar.length}`);
@@ -474,25 +568,30 @@ function susunLaporan(l) {
   };
   bagian("Refused notas", l.hari.flatMap((h) => h.ditolak ?? []), (n) => n.kode, (n) => ` | ${JSON.stringify(n.rincian)}`);
   bagian("Skipped notas", l.dilewati, (n) => n.lewati, (n) => (n.rinci ? ` | ${n.rinci}` : ""));
-  const terdaftar = l.hari.flatMap((h) => h.disimpan ?? h.nota ?? []).flatMap((n) => n.daftar.map((d) => ({ ...n, sebab: d })));
+  const terdaftar = l.hari.flatMap((h) => notaJalan(h, l.coba)).flatMap((n) => n.daftar.map((d) => ({ ...n, sebab: d })));
   bagian("Listed notas", terdaftar, (n) => `${n.sebab}, ${n.hari}`, (n) => (n.sebab === DAFTAR.diskon
     ? ` | diskon dipakai ${rp(n.diskon)}, kolom diskon ${n.baris.map((x) => x.diskon).includes(null) || n.inv.grand.nilai === null ? "tidak terbaca" : rp(jumlah(n.baris.map((x) => x.diskon)) + n.inv.grand.nilai)}` : ""));
   if (l.galat) b.push("", `Stopped: ${l.galat}`);
+  if (l.putusan) b.push("", l.putusan);
   return `${b.join("\n")}\n`;
 }
 
 /**
  * The whole run. `sambung` opens the database only after the files were read; `tulis` gets the report text (also when
  * the run stops), `cetak` the lines for the terminal.
+ * `batasLewati` is the share (whole percent) of a day's notas that may be skipped for a mapping reason; `sinyal` stops the
+ * run after the nota under way.
  * @param {{ penjualan: string, stokToqoo: string, toko: string, dari?: string, sampai?: string, siapkan?: boolean, coba?: boolean,
+ *   batasLewati?: number, sinyal?: AbortSignal,
  *   sambung: () => Promise<{ klien: import("pg").Client, tutup: () => Promise<void>, label: string }>, cetak: (s: string) => void, tulis?: (s: string) => void }} o
  * @returns {Promise<number>} the exit code
  */
 export async function putarUlang(o) {
-  const l = /** @type {any} */ ({ coba: o.coba, hari: [], dilewati: [], rencana: null });
+  const l = /** @type {any} */ ({ coba: o.coba, batas: o.batasLewati ?? BATAS_LEWATI, hari: [], dilewati: [], rencana: null });
   let sambungan = null;
   try {
-    const { nota, masalah } = bacaNotaToqoo(o.penjualan);
+    const { nota, masalah, lembarLain } = bacaNotaToqoo(o.penjualan);
+    l.lembarLain = lembarLain;
     const stok = bacaStokToqoo(o.stokToqoo);
     const dalam = (hari) => (!o.dari || hari >= o.dari) && (!o.sampai || hari <= o.sampai);
     l.masalah = masalah.filter((m) => m.hari === undefined || dalam(m.hari));
@@ -503,7 +602,11 @@ export async function putarUlang(o) {
     }
     const dipilih = nota.filter((n) => n.hariSemua.some(dalam));
     if (!dipilih.length) throw new Error("Laporan Penjualan has no nota in the chosen days. Nothing was replayed.");
-    const semuaHari = [...new Set(dipilih.map((n) => n.hariSemua.find(dalam)))].sort();
+    const hariNota = (n) => n.hariSemua.find(dalam); // the day a nota is counted in, also one with two dates (skipped)
+    const semuaHari = [...new Set(dipilih.map(hariNota))].sort();
+    // [rev 3.56] a chosen day the file does not hold: a warning, since the shop may have been closed
+    l.tanpaNota = [];
+    if (o.dari && o.sampai) for (let d = o.dari; d <= o.sampai; d = tambahHari(d, 1)) if (!semuaHari.includes(d)) l.tanpaNota.push(d);
     if (o.siapkan) l.rencana = rencanaBarang(dipilih, nota, bacaProdukToqoo(o.stokToqoo));
 
     sambungan = await o.sambung();
@@ -536,25 +639,25 @@ export async function putarUlang(o) {
     const terpakai = new Set(t ? (await klien.query(`SELECT tanggal::text AS t FROM sesi_kas WHERE toko_id = $1 AND tanggal = ANY ($2::date[])
       UNION SELECT tanggal::text FROM nota WHERE toko_id = $1 AND tanggal = ANY ($2::date[])`, [t.id, semuaHari])).rows.map((r) => r.t) : []);
     for (const hari of semuaHari) {
-      const main = jadwalkan(dipetakan.filter((n) => !n.lewati && n.hari === hari), hari);
-      if (terpakai.has(hari)) l.hari.push({ hari, tolak: "the store already has a drawer session or a nota of this day" });
-      else if (main.length) l.hari.push({ hari, nota: main });
-      else o.cetak(`${hari}  every nota of this day is skipped`);
+      const nHari = dipetakan.filter((n) => hariNota(n) === hari);
+      const lewat = nHari.filter((n) => n.lewati);
+      const peta = lewat.filter((n) => LEWATI_PETA.has(n.lewati)).length;
+      l.hari.push({ hari, nota: jadwalkan(nHari.filter((n) => !n.lewati), hari), lewat, semua: nHari.length, peta, banyakLewat: peta * 100 > l.batas * nHari.length,
+        tolak: terpakai.has(hari) ? "the store already has a drawer session or a nota of this day" : null });
     }
     if (!o.coba) {
-      const satuan = [...new Set(l.hari.flatMap((h) => (h.nota ?? []).flatMap((n) => [...n.harga.keys()])))];
-      const sebelum = await hargaPada(klien, satuan, null);
-      let akhir = 0;
+      const main = l.hari.filter((h) => !h.tolak && h.nota.length);
+      const semuaNota = main.flatMap((h) => h.nota);
+      const sebelum = await hargaPada(klien, [...new Set(semuaNota.flatMap((n) => [...n.harga.keys()]))], null);
+      if (semuaNota.length) await jagaHargaKini(klien, uid, t, sebelum, semuaNota, main.reduce((a, h) => Math.max(a, h.nota[h.nota.length - 1].pada + 2), 0));
+      l.mulai = true;
       for (const [i, h] of l.hari.entries()) {
-        if (h.tolak) continue;
-        akhir = Math.max(akhir, h.nota[h.nota.length - 1].pada + 2);
-        l.hari[i] = await putarHari(klien, { uid, t, hari: h.hari, nota: h.nota });
-      }
-      try {
-        if (akhir) await kembalikanHarga(klien, uid, t, sebelum, akhir + 1);
-      } catch (err) {
-        l.galat = `today's prices could not be put back: ${pesanLengkap(err)}`;
-        o.cetak(`Today's prices could not be put back (${pesanAman(err)}): check the price list of this database.`);
+        if (o.sinyal?.aborted) break;
+        if (h.tolak || !h.nota.length) continue;
+        l.jalan = h.hari;
+        o.tulis?.(susunLaporan(l)); // what a run that is killed during this day leaves behind
+        l.hari[i] = { ...h, ...(await putarHari(klien, { uid, t, hari: h.hari, nota: h.nota, sinyal: o.sinyal })) };
+        l.jalan = null;
       }
       const tanpa = [...sebelum.values()].filter((x) => x === null).length;
       if (tanpa) o.cetak(`Items that had no Standar price before and have Toqoo's last one now: ${tanpa}`);
@@ -562,13 +665,13 @@ export async function putarUlang(o) {
 
     // the terminal: counts, dates, reasons and codes only
     for (const h of l.hari) {
-      if (h.tolak) o.cetak(`${h.hari}  DITOLAK  ${h.tolak}; empty the practice copy or use a fresh local database`);
-      else if (o.coba) o.cetak(`${h.hari}  ${h.nota.length} nota to replay`);
-      else o.cetak(`${h.hari}  ${h.cocok ? "COCOK" : "SELISIH"}  ${h.disimpan.length} nota${h.berhenti ? `  (stopped: ${h.berhenti.aman}; ${h.berhenti.sisa.length} not replayed)` : ""}`);
+      const [status, hitungan] = [statusHari(h, o.coba), hitunganHari(h, l)];
+      if (h.tolak) o.cetak(`${h.hari}  ${status}  ${h.tolak}; empty the practice copy or use a fresh local database (${hitungan})`);
+      else o.cetak(`${h.hari}  ${status ? `${status}  ` : ""}${hitungan}${h.berhenti ? `  (stopped: ${h.berhenti.aman})` : ""}`);
     }
-    const main = l.hari.filter((h) => !h.tolak);
-    const ditolak = main.flatMap((h) => h.ditolak ?? []);
-    o.cetak(`Days ${o.coba ? "to replay" : "replayed"}: ${main.length}; notas ${o.coba ? "to replay" : "replayed"}: ${main.flatMap((h) => h.disimpan ?? h.nota).length};`
+    const jalan = l.hari.flatMap((h) => notaJalan(h, o.coba));
+    const ditolak = l.hari.flatMap((h) => h.ditolak ?? []);
+    o.cetak(`Days ${o.coba ? "to replay" : "replayed"}: ${l.hari.filter((h) => !h.tolak && h.nota.length && (o.coba || h.disimpan)).length}; notas ${o.coba ? "to replay" : "replayed"}: ${jalan.length};`
       + ` skipped: ${l.dilewati.length}; refused: ${ditolak.length}`);
     const hitung = (awalan, daftar) => {
       const per = new Map();
@@ -577,11 +680,18 @@ export async function putarUlang(o) {
     };
     hitung("skipped,", l.dilewati.map((n) => n.lewati));
     hitung("refused,", ditolak.map((n) => n.kode));
-    hitung("listed,", main.flatMap((h) => h.disimpan ?? h.nota).flatMap((n) => n.daftar));
+    hitung("listed,", jalan.flatMap((n) => n.daftar));
     for (const k of kurang) o.cetak(`Before the real run: ${k}`);
-    const baik = !l.galat && main.length > 0 && main.length === l.hari.length && kurang.length === 0 && !l.dilewati.some((n) => n.lewati === LEWATI.angka)
-      && (o.coba || (main.every((h) => h.cocok) && ditolak.length === 0));
-    o.cetak(baik ? (o.coba ? "Ready for the real run." : "Every replayed day is COCOK and no nota was refused.") : "NOT passed: see the lines above and the --laporan file.");
+    if (l.tanpaNota.length) o.cetak(`WARNING: chosen days without any nota in the file (shop closed, or missing from the export?): ${l.tanpaNota.join(", ")}`);
+    if (l.lembarLain.length) o.cetak(`WARNING: other visible sheets of Laporan Penjualan with the same headings, NOT read (only the first one is): ${l.lembarLain.length}`);
+    const baik = kurang.length === 0 && !l.dilewati.some((n) => n.lewati === LEWATI.angka) && l.hari.every((h) => statusHari(h, o.coba) === (o.coba ? "" : "COCOK"));
+    // [rev 3.56] the last line never speaks of the replayed notas alone; a day that was cut off was not compared
+    const x = o.coba ? jalan.length : l.hari.filter((h) => !h.berhenti).flatMap((h) => h.disimpan ?? []).length;
+    const y = dipilih.length;
+    l.putusan = (o.coba ? `${baik ? "Ready for the real run" : "NOT ready for the real run"}: ${x} of ${y} notas to replay; ${y - x} left out.`
+      : baik ? `${x} of ${y} notas compared, all COCOK; ${y - x} not compared.` : `NOT passed: ${x} of ${y} notas compared; ${y - x} not compared.`)
+      + (l.tanpaNota.length ? ` Chosen days without any nota: ${l.tanpaNota.length}.` : "") + (baik ? "" : " See the lines above and the --laporan file.");
+    o.cetak(l.putusan);
     return baik ? 0 : 1;
   } catch (err) {
     l.galat = pesanLengkap(err);

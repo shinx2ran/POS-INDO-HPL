@@ -1,6 +1,7 @@
 // tools/uji-coba/putar-ulang.mjs (spec 11.3): the CLI as a child process against local test databases, with invented
 // stores, items and Toqoo exports built in code. Every figure is worked out by hand in the comments.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -159,7 +160,7 @@ describe("a worked day", () => {
   });
   it("the closing expects the float plus 213.500, and the report gives both comparisons", async () => {
     assert.deepEqual(await sesi(d.k, D1), [{ modal: "300000", seharusnya: "513500", selisih: "0" }]);
-    assert.match(baca("hari1.txt"), /2026-11-30: COCOK \| 2 nota \| app Rp 213\.500 \| Toqoo Rp 213\.500 \| selisih Rp 0 \| laci Rp 513\.500 = modal Rp 300\.000 \+ Rp 213\.500, selisih Rp 0/);
+    assert.match(baca("hari1.txt"), /2026-11-30: COCOK \| 2 nota replayed, 0 refused, 0 skipped \| app Rp 213\.500 \| Toqoo Rp 213\.500 \| selisih Rp 0 \| laci Rp 513\.500 = modal Rp 300\.000 \+ Rp 213\.500, selisih Rp 0/);
   });
   it("a second run over the same day is refused and doubles nothing", async () => {
     const lama = await jejak(d.k);
@@ -213,7 +214,7 @@ describe("skipped and refused notas", () => {
 
   it("the other notas of the day are saved, and the refusal makes the exit code 1", async () => {
     assert.equal(h.status, 1, h.semua);
-    assert.match(h.keluar, /2026-12-02 {2}COCOK {2}2 nota/);
+    assert.match(h.keluar, /2026-12-02 {2}TERLALU BANYAK DILEWATI {2}2 nota replayed, 1 refused, 5 skipped \(4 of 8 for a mapping reason, limit 10%\)\n/); // the return is the fifth
     assert.match(h.keluar, /refused, QTY_HARUS_BULAT: 1\n/);
     assert.deepEqual((await notaTersimpan(d.k, D3)).map((n) => [n.total, n.diskon]), [["18000", "0"], ["7000", "0"]]);
     assert.match(baca("hari3.txt"), /QTY_HARUS_BULAT: 1\n {4}TQ-INV-3007 .*\n {6}Penjualan!\d+: Engsel Kuat Uji \| QTY 1,5 \| Harga Jual Rp 7\.000/);
@@ -236,7 +237,8 @@ describe("skipped and refused notas", () => {
     await e.k.query("CREATE TRIGGER uji_galat BEFORE INSERT ON nota FOR EACH ROW EXECUTE FUNCTION uji_galat()");
     const g = jalan(e.url, ["--sampai", D2, "--laporan", lap("galat.txt")]);
     assert.equal(g.status, 1);
-    assert.match(g.keluar, /2026-11-30 {2}SELISIH {2}1 nota {2}\(stopped: simpan_nota: \w+; 1 not replayed\)\n2026-12-01 {2}COCOK {2}5 nota/);
+    assert.match(g.keluar, /2026-11-30 {2}SELISIH {2}1 nota replayed, 0 refused, 0 skipped, 1 not replayed {2}\(stopped: simpan_nota: \w+\)\n2026-12-01 {2}COCOK {2}5 nota/);
+    assert.match(g.keluar, /NOT passed: 5 of 7 notas compared; 2 not compared\./); // the day that stopped was not compared
     assert.match(baca("galat.txt"), /not replayed: TQ-INV-1002/);
   });
 });
@@ -255,21 +257,22 @@ describe("--coba and --siapkan", () => {
   it("--coba writes nothing and says what would be replayed", async () => {
     const d = await salinan("putar_coba");
     const lama = await jejak(d.k);
-    const h = jalan(d.url, ["--coba", "--laporan", lap("coba.txt")]);
+    const h = jalan(d.url, ["--coba", "--batas-lewati", "50", "--laporan", lap("coba.txt")]);
     assert.equal(h.status, 0, h.semua);
-    assert.match(h.keluar, /2026-11-30 {2}2 nota to replay\n2026-12-01 {2}5 nota to replay\n2026-12-02 {2}3 nota to replay/);
+    assert.match(h.keluar, /2026-11-30 {2}2 nota to replay, 0 skipped\n2026-12-01 {2}5 nota to replay, 0 skipped\n2026-12-02 {2}3 nota to replay, 5 skipped\n/);
+    assert.match(h.keluar, /Ready for the real run: 10 of 15 notas to replay; 5 left out\./);
     assert.deepEqual(await jejak(d.k), lama);
-    const s = jalan(kosong.url, ["--coba", "--siapkan"]);
+    const s = jalan(kosong.url, ["--coba", "--siapkan", "--batas-lewati", "50"]);
     assert.equal(s.status, 0, s.semua);
     assert.deepEqual(await jejak(k), { nota: 0, sesi: 0, harga: 0, barang: 0, pengguna: 0, permintaan: 0, audit: 0 });
   });
   it("--siapkan on an empty local database makes the store and the items, and the replay ends COCOK", async () => {
-    const h = jalan(kosong.url, ["--siapkan", "--laporan", lap("siapkan.txt")]);
+    const h = jalan(kosong.url, ["--siapkan", "--batas-lewati", "40", "--laporan", lap("siapkan.txt")]); // D3: 3 of 8 notas (37,5%) cannot be mapped
     assert.equal(h.status, 0, h.semua);
     // D3: 3003 is sold too (its unit is Toqoo's own psg), and so is 1,5 Engsel, whose item allows fractions now:
     //   12.000 + 18.000 + 10.500 + 7.000 = 47.500. Still skipped: 3001, 3002, 3004, 3005
-    assert.match(h.keluar, /2026-11-30 {2}COCOK {2}2 nota\n2026-12-01 {2}COCOK {2}5 nota\n2026-12-02 {2}COCOK {2}4 nota/);
-    assert.match(baca("siapkan.txt"), /2026-12-02: COCOK \| 4 nota \| app Rp 47\.500 \| Toqoo Rp 47\.500/);
+    assert.match(h.keluar, /2026-11-30 {2}COCOK {2}2 nota replayed, 0 refused, 0 skipped\n2026-12-01 {2}COCOK {2}5 nota replayed, 0 refused, 0 skipped\n2026-12-02 {2}COCOK {2}4 nota replayed, 0 refused, 4 skipped\n/);
+    assert.match(baca("siapkan.txt"), /2026-12-02: COCOK \| 4 nota replayed, 0 refused, 4 skipped \| app Rp 47\.500 \| Toqoo Rp 47\.500/);
     assert.match(baca("siapkan.txt"), /Items that allow fractions[^\n]*\n {2}Engsel Kuat Uji \(buah\)\nProducts/);
     const t = (await k.query("SELECT kode, mulai_jual::text AS mulai, stok_minus, batas_diskon_bebas_persen AS persen, batas_ongkir_bebas::text AS ongkir FROM toko")).rows;
     assert.deepEqual(t, [{ kode: "CV", mulai: D1, stok_minus: "peringatan", persen: 100, ongkir: "100000000" }]);
@@ -327,6 +330,157 @@ describe("refused before any write", () => {
     assert.equal((await jejak(d.k)).nota, lama.nota);
     assert.equal((await jejak(d.k)).sesi, lama.sesi);
   });
+});
+
+describe("what was not compared", () => {
+  const D4 = "2026-12-03";
+  const lem = (no, hari, jam, harga = 1000) => nota(no, hari, jam, [["Lem Super Uji", harga, 1, harga]], { total: harga });
+  const hilang = (no, hari, jam) => nota(no, hari, jam, [["Barang Hilang Uji", 1000, 1, 1000]], { total: 1000 });
+  const jam = (i) => `${9 + i}:00`;
+  const sepuluh = (f) => Array.from({ length: 10 }, (_, i) => f(i));
+  const berkas = (nama, daftar) => tulisBerkas(dir, nama, laporanPenjualan(daftar));
+
+  it("wholly skipped days and a day with 9 of 10 notas skipped are named, counted and fail the run", async () => {
+    const d = await salinan("putar_lewati");
+    // D1: ten notas of an unknown name (10 x 1.000 = 10.000). D2: ten two-line notas with Total Price/Inv on the first
+    // line only, so no total can be told. D3: nine unknown (9.000) and one Lem (1.000)
+    const jual = berkas("lewati.xlsx", [
+      ...sepuluh((i) => hilang(`TQ-A${i}`, D1, jam(i))),
+      ...sepuluh((i) => nota(`TQ-B${i}`, D2, jam(i), [["Lem Super Uji", 1000, 1, 1000], ["Lem Super Uji", 1000, 1, 1000]], { total: 2000, ubah: (r, n) => { if (n === 1) r[16] = null; } })),
+      ...sepuluh((i) => (i === 9 ? lem(`TQ-C${i}`, D3, jam(i)) : hilang(`TQ-C${i}`, D3, jam(i)))),
+    ]);
+    const h = jalan(d.url, ["--penjualan", jual, "--laporan", lap("lewati.txt")]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /2026-11-30 {2}TIDAK DIUJI {2}0 nota replayed, 0 refused, 10 skipped \(10 of 10 for a mapping reason, limit 10%\)\n2026-12-01 {2}TIDAK DIUJI {2}0 nota replayed, 0 refused, 10 skipped \(/);
+    assert.match(h.keluar, /2026-12-02 {2}TERLALU BANYAK DILEWATI {2}1 nota replayed, 0 refused, 9 skipped \(9 of 10 for a mapping reason, limit 10%\)\n/);
+    assert.match(h.keluar, /NOT passed: 1 of 30 notas compared; 29 not compared\./);
+    assert.doesNotMatch(h.keluar, /COCOK/);
+    const perHari = baca("lewati.txt").split("Refused notas")[0];
+    assert.match(perHari, /2026-11-30: TIDAK DIUJI \| 0 nota replayed, 0 refused, 10 skipped \(10 of 10 [^|]*\) \| Toqoo's total of the skipped notas Rp 10\.000\n/);
+    assert.match(perHari, /2026-12-01: TIDAK DIUJI \| 0 nota replayed, 0 refused, 10 skipped \(10 of 10 [^|]*\) \| Toqoo's total of the skipped notas Rp 0 \+ 10 nota without a clear total\n/);
+    assert.match(perHari, /2026-12-02: TERLALU BANYAK DILEWATI \| 1 nota replayed, 0 refused, 9 skipped .*app Rp 1\.000 \| Toqoo Rp 1\.000 .*Toqoo's total of the skipped notas Rp 9\.000/);
+    assert.match(baca("lewati.txt"), /NOT passed: 1 of 30 notas compared; 29 not compared\./);
+  });
+  it("exactly 10% skipped for a mapping reason passes (returns do not count), and the last line says how many were not compared", async () => {
+    const d = await salinan("putar_batas");
+    // ten notas: one unknown name (10%), two returns, seven sold
+    const jual = berkas("batas.xlsx", sepuluh((i) => (i === 0 ? hilang("TQ-D0", D1, jam(0))
+      : nota(`TQ-D${i}`, D1, jam(i), [["Lem Super Uji", 1000, 1, 1000]], { total: 1000, retur: i < 3 ? "RT-1" : null }))));
+    const ketat = jalan(d.url, ["--penjualan", jual, "--coba", "--batas-lewati", "9"]);
+    assert.equal(ketat.status, 1, ketat.semua);
+    assert.match(ketat.keluar, /2026-11-30 {2}TERLALU BANYAK DILEWATI {2}7 nota to replay, 3 skipped \(1 of 10 for a mapping reason, limit 9%\)/);
+    const h = jalan(d.url, ["--penjualan", jual]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /2026-11-30 {2}COCOK {2}7 nota replayed, 0 refused, 3 skipped\n/);
+    assert.match(h.keluar, /\n7 of 10 notas compared, all COCOK; 3 not compared\.\n/);
+    for (const b of ["101", "-1", "sepuluh", "1.5"]) {
+      const s = jalan(d.url, [`--batas-lewati=${b}`]);
+      assert.equal(s.status, 1);
+      assert.match(s.galat, /--batas-lewati must be a whole percentage from 0 to 100/);
+    }
+  });
+  it("a day with a refused nota is not called COCOK, even when what was saved agrees", async () => {
+    const d = await salinan("putar_tolak");
+    const jual = berkas("tolak.xlsx", [lem("TQ-E1", D1, "09:00"), nota("TQ-E2", D1, "10:00", [["Engsel Kuat Uji", 7000, 1.5, 10500]], { total: 10500 })]);
+    const h = jalan(d.url, ["--penjualan", jual, "--laporan", lap("tolak.txt")]);
+    assert.equal(h.status, 1);
+    assert.match(h.keluar, /2026-11-30 {2}ADA YANG DITOLAK {2}1 nota replayed, 1 refused, 0 skipped\n/);
+    assert.match(baca("tolak.txt"), /2026-11-30: ADA YANG DITOLAK .*Toqoo's total of the refused notas Rp 10\.500/);
+  });
+  it("chosen days without a nota and a second sheet of the same headings are warned about", async () => {
+    const d = await salinan("putar_rentang");
+    const jual = tulisBerkas(dir, "lembar.xlsx", buatXlsx([
+      { nama: "Pekan Satu Uji", baris: [KOLOM, ...lem("TQ-F1", D1, "09:00"), ...lem("TQ-F2", D3, "09:00")] },
+      { nama: "Pekan Dua Uji", baris: [KOLOM, ...lem("TQ-F3", D4, "09:00")] }]));
+    const h = jalan(d.url, ["--penjualan", jual, "--dari", D1, "--sampai", "2026-12-04", "--laporan", lap("rentang.txt")]);
+    assert.equal(h.status, 0, h.semua); // a warning: the shop may have been closed
+    const kosong = "2026-12-01, 2026-12-03, 2026-12-04";
+    assert.match(h.keluar, new RegExp(`WARNING: chosen days without any nota in the file \\(shop closed, or missing from the export\\?\\): ${kosong}\n`));
+    assert.match(h.keluar, /WARNING: other visible sheets of Laporan Penjualan with the same headings, NOT read \(only the first one is\): 1\n/);
+    assert.match(h.keluar, /2 of 2 notas compared, all COCOK; 0 not compared\. Chosen days without any nota: 3\./);
+    assert.doesNotMatch(h.keluar, /Pekan/);
+    const t = baca("rentang.txt");
+    assert.ok(t.includes(kosong));
+    assert.match(t, /Pekan Dua Uji/);
+  });
+  it("an invoice line without a name and with an unreadable date stops the run; a total row does not", async () => {
+    const d = await salinan("putar_takbaca");
+    const tanpa = (no) => nota(no, D1, "10:00", [[null, 1000, 1, 1000]], { total: 1000, ubah: (r) => { r[1] = no === "TOTAL" ? null : "tidak jelas"; } });
+    const rusak = berkas("takbaca.xlsx", [lem("TQ-G1", D1, "09:00"), tanpa("TQ-G2")]);
+    const h = jalan(d.url, ["--penjualan", rusak, "--dari", D1, "--sampai", D1]);
+    assert.equal(h.status, 1, h.semua);
+    assert.match(h.keluar, /1 lines that cannot be read\. Nothing was replayed\.\n {2}Penjualan!5: tgl_transaksi_tidak_terbaca/);
+    const baik = jalan(d.url, ["--penjualan", berkas("total.xlsx", [lem("TQ-G1", D1, "09:00"), tanpa("TOTAL")])]);
+    assert.equal(baik.status, 0, baik.semua);
+    assert.match(baik.keluar, /1 of 1 notas compared/);
+  });
+});
+
+describe("a run that is cut off", () => {
+  // D1: three Lem notas (1.001, 1.002, 1.003), one of them held in the database; D2: one (1.004). Lem's own price is 77.000
+  let jual;
+  before(() => {
+    jual = tulisBerkas(dir, "putus.xlsx", laporanPenjualan([1, 2, 3, 4].map((i) => nota(`TQ-P${i}`, i < 4 ? D1 : D2, `${8 + i}:00`, [["Lem Super Uji", 1000 + i, 1, 1000 + i]], { total: 1000 + i }))));
+  });
+  const tunggu = async (syarat) => {
+    for (let i = 0; i < 300; i++) {
+      if (await syarat()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail("waited 15 seconds in vain");
+  };
+  /** Starts the replay and sends `sinyal` while the nota of `total` is being saved. */
+  async function putus(nama, sinyal, total) {
+    const d = await salinan(nama);
+    await d.k.query(`CREATE FUNCTION uji_tidur() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.total = ${total} THEN PERFORM pg_sleep(2); END IF; RETURN NEW; END $$`);
+    await d.k.query("CREATE TRIGGER uji_tidur BEFORE INSERT ON nota FOR EACH ROW EXECUTE FUNCTION uji_tidur()");
+    const tidur = async () => (await d.k.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")).rows[0].n > 0;
+    const anak = spawn(process.execPath, [path.join(AKAR, ALAT), "--penjualan", jual, "--stok-toqoo", berkasStok, "--toko", "CV", "--laporan", lap(`${nama}.txt`),
+      "--url", d.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"], { cwd: AKAR });
+    let keluar = "";
+    anak.stdout.on("data", (x) => (keluar += x));
+    anak.stderr.on("data", (x) => (keluar += x));
+    const selesai = new Promise((r) => anak.on("close", (status, s) => r({ status, sinyal: s })));
+    await tunggu(tidur);
+    anak.kill(sinyal);
+    const akhir = await selesai;
+    await tunggu(async () => !(await tidur()));
+    await d.k.query("DROP TRIGGER uji_tidur ON nota");
+    TOTAL_TERLIHAT.push(keluar.split("\n").filter((b) => !b.startsWith("putar-ulang on ")).join("\n"));
+    return { ...d, ...akhir, keluar, laporan: baca(`${nama}.txt`) };
+  }
+  const laciTerbuka = async (k) => (await k.query("SELECT count(*)::int AS n FROM sesi_kas WHERE toko_terbuka IS NOT NULL")).rows[0].n;
+
+  it("killed outright: today's prices are as before, also after the next run, and the report says which day was under way", async () => {
+    const p = await putus("putar_mati", "SIGKILL", 1003);
+    assert.equal(p.sinyal, "SIGKILL");
+    assert.equal((await hargaKini(p.k))["PU-C/kaleng"], "77000", "today's price after the kill");
+    assert.match(p.laporan, /The replay has not finished: it was replaying 2026-11-30/);
+    const h = jalan(p.url, ["--penjualan", jual]);
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /drawer session of 2026-11-30 is still open/);
+    const v = jalan(p.url, ["--penjualan", jual, "--dari", D2]);
+    assert.equal(v.status, 0, v.semua);
+    assert.equal((await hargaKini(p.k))["PU-C/kaleng"], "77000", "today's price after the next run");
+  });
+  // stopped during the second nota: 1.001 + 1.002 = 2.003 saved, and a day that was cut off is not "compared"; stopped during
+  // the third: the day is whole (3.006) and only D2 is left
+  for (const [sinyal, total, tersimpan, hari1, putusan, lapor] of /** @type {const} */ ([
+    ["SIGINT", 1002, ["1001", "1002"], /2026-11-30 {2}SELISIH {2}2 nota replayed, 0 refused, 0 skipped, 1 not replayed {2}\(stopped: by hand\)\n/, /NOT passed: 0 of 4 notas compared; 4 not compared\./, "2 nota, Rp 2.003"],
+    ["SIGTERM", 1003, ["1001", "1002", "1003"], /2026-11-30 {2}COCOK {2}3 nota replayed, 0 refused, 0 skipped\n/, /NOT passed: 3 of 4 notas compared; 1 not compared\./, "3 nota, Rp 3.006"]])) {
+    it(`stopped with ${sinyal}: the nota under way is finished, the drawer closed, and the report says what was saved`, async () => {
+      const p = await putus(`putar_${sinyal.toLowerCase()}`, sinyal, total);
+      assert.equal(p.status, 1, p.keluar);
+      assert.equal((await hargaKini(p.k))["PU-C/kaleng"], "77000");
+      assert.equal(await laciTerbuka(p.k), 0);
+      assert.deepEqual((await notaTersimpan(p.k, D1)).map((n) => n.total), tersimpan);
+      assert.deepEqual(await notaTersimpan(p.k, D2), []);
+      assert.match(p.keluar, hari1);
+      assert.match(p.keluar, /2026-12-01 {2}BELUM DIPUTAR {2}0 nota replayed, 0 refused, 0 skipped, 1 not replayed\n/);
+      assert.match(p.keluar, putusan);
+      assert.ok(p.laporan.includes(`The replay was cut off. Saved in this database before that:\n  2026-11-30: ${lapor}, drawer session closed\n`), p.laporan);
+    });
+  }
 });
 
 describe("the logic on its own", () => {
