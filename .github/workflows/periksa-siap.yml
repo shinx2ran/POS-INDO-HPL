@@ -1,0 +1,108 @@
+# Periksa siap jual: READS the practice or the production database and says, store by store, what is still missing
+# before it can sell (spec 11.2: the rehearsal 28 to 30 Dec, and before the first selling day, 3 Jan 2027). It changes
+# nothing. The checks: tools/periksa-siap.mjs, which prints only fixed sentences with OK or BELUM: this log is public.
+#
+# Started only by hand: Actions -> Periksa siap jual -> Run workflow. The owner's account, a first attempt (no Re-run)
+# and the default branch only, for both projects. Same sign-in as the release (workload identity, no key, no secret).
+# A green run means the check ran; whether the store is ready is the last line of the summary: SIAP or BELUM SIAP.
+name: Periksa siap jual
+run-name: "Periksa siap jual: ${{ inputs.lingkungan }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      lingkungan:
+        description: "Which database to check (read-only)"
+        type: choice
+        options:
+          - latihan
+          - produksi
+        default: latihan
+
+permissions: {}
+
+# Its own queue, not the release's: it only reads, and in the group rilis it could cancel a waiting release.
+concurrency:
+  group: periksa-siap
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  periksa:
+    name: "${{ inputs.lingkungan }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LINGKUNGAN: ${{ inputs.lingkungan }}
+    steps:
+      - name: Check this run may sign in
+        id: precheck
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$LINGKUNGAN" != "latihan" ] && [ "$LINGKUNGAN" != "produksi" ]; then
+            echo "::error title=Unknown database::Choose latihan or produksi."
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=This run is refused::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Only a first attempt started by the owner with Run workflow is accepted. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=This run is refused::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google (latihan)
+        if: inputs.lingkungan == 'latihan'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: indo-hpl-pos-latihan
+          workload_identity_provider: projects/438077257381/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@indo-hpl-pos-latihan.iam.gserviceaccount.com
+
+      - name: Sign in to Google (produksi)
+        if: inputs.lingkungan == 'produksi'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: "Is it ready to sell? (reads only)"
+        run: |
+          set +e
+          node tools/periksa-siap.mjs --cloud --lingkungan "$LINGKUNGAN" --keluar-nol > "$RUNNER_TEMP/siap.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/siap.txt"
+          {
+            echo "## Periksa siap jual: $LINGKUNGAN"
+            echo '```'
+            cat "$RUNNER_TEMP/siap.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
