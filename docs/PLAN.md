@@ -604,7 +604,7 @@ paid at once; Toko kedua's PPh 21 rate (question 24; the owner said the CV withh
 ## Before the first selling day: backups and emergencies (23 Dec 2026, spec decision 415)
 
 - [x] Production release switches backups, rewind and deletion protection on, and stops while they are off.
-- [x] Cek kesehatan rows; restore drill with its workflow; pages in `docs/darurat/`.
+- [x] Cek kesehatan rows; restore drill with its workflow; pages in `docs/darurat/` (cash steps proven by `db/tests/pulih-laci.test.ts`).
 - [ ] Merge into the default branch before the rehearsal (28 Dec): the owner's word.
 - [ ] First production release: read the summary of step "Database instance".
 - [ ] **Go-live condition:** "Uji pulih cadangan" with `pulihkan` green once, minutes written down, copy deleted.
