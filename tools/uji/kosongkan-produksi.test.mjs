@@ -113,6 +113,8 @@ describe("kosongkan-produksi against a local database", () => {
       assert.match(h.keluar, /59 tables, \d+ rows would be removed; rahasia_pengguna \(1 PIN rows\) and _migrasi_sql stay/);
       assert.match(h.keluar, /guard: no nota dated 2027-01-01 or later/);
       assert.match(h.keluar, /--coba done, nothing removed/);
+      assert.match(h.keluar, /put back in the same step: 2 stores with their settings, 1 users, 2 memberships/);
+      assert.match(kosongkan(d.url, d.db, ["--coba", "--tanpa-pulih"]).keluar, /NOT put back: stores, users and memberships/);
       assert.deepEqual(await hitung(d.url), awal);
     } finally {
       await d.hapus();
@@ -138,13 +140,14 @@ describe("kosongkan-produksi against a local database", () => {
     }
   });
 
-  it("with the right words it empties the 59 tables in one transaction; PIN rows and the migration ledger stay; the rules are intact; the load can start again", async () => {
+  it("with the right words and --tanpa-pulih it only empties the 59 tables, in one transaction; PIN rows and the migration ledger stay; the rules are intact; the load can start again", async () => {
     const d = await salinan("kos_ok");
     try {
       const awal = await hitung(d.url);
       assert.ok(awal.toko > 0 && awal.batch_saldo_awal > 0 && awal.barang > 0 && awal.log_audit > 0);
-      const h = kosongkan(d.url, d.db, ["--ketik-proyek", d.db, "--ketik-kata", "KOSONGKAN"]);
+      const h = kosongkan(d.url, d.db, ["--ketik-proyek", d.db, "--ketik-kata", "KOSONGKAN", "--tanpa-pulih"]);
       assert.equal(h.status, 0, h.semua);
+      assert.match(h.keluar, /NOT put back: stores, users and memberships \(--tanpa-pulih\)/);
       assert.match(h.keluar, /COMMIT, 59 tables emptied, periksa_aturan\('lokal'\): ok/);
       const sesudah = await hitung(d.url);
       for (const t of TABEL_DIKOSONGKAN) assert.equal(sesudah[t], t === "pelanggan" ? 1 : 0, t); // pelanggan: the built-in Umum, put back
@@ -361,15 +364,14 @@ describe("the environment is never guessed or crossed", () => {
       assert.deepEqual(await hitung(prod.url), awal);
     });
 
-    it("production, from the manual job, with the project id and KOSONGKAN, on a production-like database: emptied, periksa_aturan('produksi') ok", async () => {
+    it("production, from the manual job, with the project id and KOSONGKAN, on a production-like database: emptied, the store and the owner put back, periksa_aturan('produksi') ok", async () => {
       const awal = await hitung(prod.url);
       assert.equal(awal.toko, 1);
       const h = awan("produksi", prod.db, prod.url, ketik(PROYEK_PRODUKSI), GITHUB);
       assert.equal(h.status, 0, h.semua);
       assert.match(h.keluar, /periksa_aturan\('produksi'\): ok/);
       const sesudah = await hitung(prod.url);
-      assert.equal(sesudah.toko, 0);
-      assert.equal(sesudah.pengguna, 0);
+      assert.deepEqual([sesudah.toko, sesudah.pengguna, sesudah.keanggotaan_toko, sesudah.pengaturan_pajak], [1, 1, 1, 1]);
       assert.equal(sesudah.pelanggan, 1);
       assert.equal(sesudah._migrasi_sql, awal._migrasi_sql);
     });

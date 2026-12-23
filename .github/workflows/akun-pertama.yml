@@ -11,6 +11,10 @@
 # [owner 13 Dec 2026] "Start the practice copy again": tick atur_ulang and type KOSONGKAN. All practice data is
 # removed (sales, items, customers, cash); sign-in accounts and PINs stay; the same owner gets fresh stores and the
 # sample data, and cashiers are made again if there were any. Without the tick nothing is ever removed.
+# One new member: fill in anggota_nama (and the role and store). After the normal step, the ONE new account the owner
+# added in the Firebase console gets that name, role and store. Leave tambah_kasir off then: it would take the account
+# first. The name is read from the event file and masked, because the values of env are printed in the public log.
+# A second owner is not offered here: starting the practice copy again needs a single owner.
 name: Akun pertama (latihan)
 run-name: "Akun pertama latihan (${{ github.ref_name }})"
 
@@ -38,9 +42,23 @@ on:
         type: boolean
         default: false
       ketik_kata:
-        description: "Only with the box above: type KOSONGKAN to confirm"
+        description: "Only with atur_ulang: type KOSONGKAN to confirm"
         type: string
         default: ""
+      anggota_nama:
+        description: "Optional: add ONE new member. Type the name shown in the app (first add the account in the Firebase console)"
+        type: string
+        default: ""
+      anggota_peran:
+        description: "Only with anggota_nama: the member's role"
+        type: choice
+        options: [kasir, kasir_senior, admin, konsultan]
+        default: kasir
+      anggota_toko:
+        description: "Only with anggota_nama: the member's store"
+        type: choice
+        options: [keduanya, CV, TOKO2]
+        default: keduanya
 
 permissions: {}
 
@@ -125,6 +143,29 @@ jobs:
             echo "## Akun pertama (latihan)"
             echo '```'
             cat "$RUNNER_TEMP/hasil.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
+
+      - name: "One new member (only when anggota_nama is filled in)"
+        env:
+          ANGGOTA_PERAN: ${{ inputs.anggota_peran }}
+          ANGGOTA_TOKO: ${{ inputs.anggota_toko }}
+        run: |
+          set +e
+          ANGGOTA="$(jq -r '.inputs.anggota_nama // ""' "$GITHUB_EVENT_PATH")"
+          if [ -z "$ANGGOTA" ]; then
+            echo "No new member was asked for."
+            exit 0
+          fi
+          echo "::add-mask::$ANGGOTA"
+          POS_NAMA="$ANGGOTA" node tools/pasang-awal.mjs --cloud --lingkungan latihan --tambah-anggota --peran "$ANGGOTA_PERAN" --toko "$ANGGOTA_TOKO" > "$RUNNER_TEMP/anggota.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/anggota.txt"
+          {
+            echo "## Akun pertama (latihan): one new member"
+            echo '```'
+            cat "$RUNNER_TEMP/anggota.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$KODE"

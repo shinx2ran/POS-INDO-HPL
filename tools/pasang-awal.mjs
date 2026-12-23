@@ -1,19 +1,30 @@
 #!/usr/bin/env node
-// First setup of the PRACTICE copy (spec 4.5 "pasang_awal", 7.1, 11.2 step 1): makes the one sign-in account
-// the owner added in the Firebase console the owner (pemilik) of both stores, and loads invented sample data.
+// First setup of a database (spec 4.5 "pasang_awal", 7.1, 11.2 steps 1 and 3): makes the one sign-in account the owner
+// added in the Firebase console the owner (pemilik) of both stores; on the practice copy it also loads invented sample
+// data. With --tambah-anggota it adds one new member to a database that is already set up.
 //
 //   node tools/pasang-awal.mjs --cloud --lingkungan latihan [--nama "Pemilik"] [--tanpa-contoh] [--tambah-kasir] [--salinan-satu]
 //   node tools/pasang-awal.mjs --cloud --lingkungan latihan --atur-ulang --ketik-kata KOSONGKAN [same options]
 //   node tools/pasang-awal.mjs --url <pg url> --lingkungan lokal       (tests; Auth emulator through
 //                                                                       FIREBASE_AUTH_EMULATOR_HOST)
+//   node tools/pasang-awal.mjs --cloud --lingkungan produksi --tahap gladi|asli      (only from the manual workflow
+//                                                                       .github/workflows/siapkan-produksi.yml)
+//   node tools/pasang-awal.mjs ... --tambah-anggota --peran kasir|kasir_senior|admin|konsultan|pemilik
+//                              --toko keduanya|CV|TOKO2 --nama "<display name>"      (every environment)
+//   The name may also come from the environment variable POS_NAMA, so a workflow never writes it in a public log.
+//   --peran is the database role to work as, except with --tambah-anggota (then --peran-db is).
 //
 // [Builder decision] The repository and its Actions logs are public, so this tool takes NO e-mail address and
 // prints none, and no uid either. The owner adds their own account in the Firebase console (Authentication ->
 // Users -> Add user), typing the e-mail and a password only they know. The tool then accepts the project only
 // when it holds EXACTLY ONE enabled account with an e-mail: that account becomes the owner. Zero accounts, or
 // more than one, is refused with nothing written.
-// [Builder decision] Practice only for now. Production needs the real store identity (names, NPWP, address),
-// which must not sit in a public repository; that path is built with the owner-only store settings screen.
+// Production (--tahap): the real store identity (names, NPWP, address) must not sit in a public repository, so the stores
+// start with neutral names and a nota header that is wrong on purpose (tools/lib/tahap.mjs); the owner types the real
+// ones in the app. gladi = the dress rehearsal, asli = real selling. Stores, first tax rows and TOKO2's Stok minus Blokir
+// are one transaction. No sample data, ever, and it prints fixed sentences only.
+// --tambah-anggota: the one enabled account with an e-mail that has no pengguna row becomes a member, one per run, so the
+// owner decides who gets which name and role without any e-mail or uid being typed or printed.
 // [Builder decision] --tambah-kasir (practice only, like the whole tool): every OTHER enabled account with an
 // e-mail that the owner added in the console and that has no pengguna row yet becomes "Kasir <n>" with role kasir
 // in both stores, through simpan_pengguna and ubah_keanggotaan on the pipeline route, and gets the claim. Until
@@ -32,7 +43,8 @@ import { getAuth } from "firebase-admin/auth";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import { aturKlaim, daftarPengguna } from "./pengguna.mjs";
-import { KATA_KONFIRMASI, kosongkan } from "./lib/kosongkan.mjs";
+import { KATA_KONFIRMASI, aksiPipa, kosongkan, tolakBukanJobManual } from "./lib/kosongkan.mjs";
+import { MULAI_JUAL_ASLI, MULAI_JUAL_GLADI_PALING_LAMBAT, NAMA_NOTA_GLADI, NAMA_NOTA_KOSONG, TOKO_PRODUKSI } from "./lib/tahap.mjs";
 
 /** The two practice stores. Invented names; the nota header says plainly that it is not a real nota. */
 export const TOKO_LATIHAN = [
@@ -42,31 +54,151 @@ export const TOKO_LATIHAN = [
 
 export const PESAN_TIDAK_ADA_AKUN =
   "No sign-in account exists yet. Add yours first: Firebase console -> the practice project -> Authentication -> Users -> Add user (your e-mail and a password only you know). Then run this again.";
+export const PESAN_TIDAK_ADA_AKUN_PRODUKSI = PESAN_TIDAK_ADA_AKUN.replace("the practice project", "the production project");
 export const PESAN_BANYAK_AKUN =
   "More than one sign-in account exists, so the tool cannot tell which one is the owner. Nothing was changed. Tell the agent.";
+export const PESAN_TIDAK_ADA_AKUN_BARU =
+  "No new sign-in account found. Add it first in the Firebase console (Authentication, Users, Add user), then run this again.";
+export const pesanBanyakAkunBaru = (n) =>
+  `More than one new sign-in account exists (${n}). Disable all but one in the Firebase console (the three dots, Disable account), run this again, then enable the next one. Nothing was changed.`;
+
+export const TAHAP = ["gladi", "asli"];
+export const PERAN_ANGGOTA = ["kasir", "kasir_senior", "admin", "konsultan", "pemilik"];
+export const PILIHAN_TOKO = ["keduanya", "CV", "TOKO2"];
 
 /**
  * The one account that becomes the owner. Disabled accounts and accounts without an e-mail do not count.
  * @param {{ uid: string, email: string | null, nonaktif: boolean }[]} daftar
+ * @param {string} [lingkungan] only for the words: which Firebase project to open
  */
-export function pilihAkun(daftar) {
+export function pilihAkun(daftar, lingkungan) {
   const calon = daftar.filter((u) => !u.nonaktif && u.email);
-  if (calon.length === 0) throw new Error(PESAN_TIDAK_ADA_AKUN);
+  if (calon.length === 0) throw new Error(lingkungan === "produksi" ? PESAN_TIDAK_ADA_AKUN_PRODUKSI : PESAN_TIDAK_ADA_AKUN);
   if (calon.length > 1) throw new Error(PESAN_BANYAK_AKUN);
   return calon[0].uid;
 }
 
-/** One action on the pipeline route (jalur T); a refusal throws with its code. */
-async function aksiPipa(klien, aksi, uid, tokoId, muatan) {
-  const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, gen_random_uuid(), $4::jsonb) AS j", [aksi, uid, tokoId, JSON.stringify(muatan)]);
-  const j = r.rows[0].j;
-  if (!j?.ok) throw new Error(`${aksi}: ${j?.kode ?? "refused"}`);
-  return j;
+/** pasang_awal: the owner and both stores in one call (it refuses a database that already has a user). */
+async function pasangPemilik(klien, uid, nama, toko = TOKO_LATIHAN) {
+  await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, nama, JSON.stringify(toko)]);
 }
 
-/** pasang_awal: the owner and both practice stores in one call (it refuses a database that already has a user). */
-async function pasangPemilik(klien, uid, nama) {
-  await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, nama, JSON.stringify(TOKO_LATIHAN)]);
+/** The display name, trimmed; refused when empty or too long. The message never repeats it. */
+function rapikanNama(nama) {
+  const bersih = String(nama ?? "").trim();
+  if (!bersih || bersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
+  return bersih;
+}
+
+const sudahDipasang = async (klien) => (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
+
+/** The earliest-created active user who is an active pemilik of every store in `idToko`, or null. */
+async function pemilikPertama(klien, idToko) {
+  const r = await klien.query(`SELECT p.uid FROM pengguna p
+    WHERE p.aktif AND EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = p.uid AND k.peran = 'pemilik' AND k.aktif)
+      AND NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) AS t(id) WHERE _peran_di(p.uid, t.id) IS DISTINCT FROM 'pemilik')
+    ORDER BY p.dibuat_pada, p.uid LIMIT 1`, [idToko]);
+  return r.rows[0]?.uid ?? null;
+}
+
+/** Runs `kerja` in one transaction: all or nothing. */
+async function dalamTransaksi(klien, kerja) {
+  await klien.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  try {
+    const hasil = await kerja();
+    await klien.query("COMMIT");
+    return hasil;
+  } catch (err) {
+    await klien.query("ROLLBACK").catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * What a production store gets in the rehearsal (gladi) and for real selling (asli), given today's WIB date.
+ * The tax row never starts before today: tambah_pengaturan_pajak refuses a past date.
+ * @param {string} tahap
+ * @param {string} hariIni YYYY-MM-DD
+ */
+export function aturanTahap(tahap, hariIni) {
+  if (!TAHAP.includes(tahap)) throw new Error(`--tahap must be one of ${TAHAP.join(", ")}`);
+  const gladi = tahap === "gladi";
+  const mulaiJual = !gladi ? MULAI_JUAL_ASLI : hariIni < MULAI_JUAL_GLADI_PALING_LAMBAT ? hariIni : MULAI_JUAL_GLADI_PALING_LAMBAT;
+  return {
+    toko: TOKO_PRODUKSI.map((t) => ({ ...t, nama_nota: gladi ? NAMA_NOTA_GLADI : NAMA_NOTA_KOSONG, mulai_jual: mulaiJual })),
+    pajakMulai: hariIni > mulaiJual ? hariIni : mulaiJual,
+    pkp: { CV: gladi, TOKO2: false },
+  };
+}
+
+/**
+ * The first setup of PRODUCTION: owner, both stores, one tax row per store and TOKO2's Stok minus Blokir, all or nothing.
+ * On a database that is already set up only the owner's claim is set again.
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, tahap: string }} o
+ * @returns {Promise<{ baru: boolean }>}
+ */
+export async function pasangProduksi({ auth, klien, nama, tahap }) {
+  const namaBersih = rapikanNama(nama);
+  if (!TAHAP.includes(tahap)) throw new Error(`--tahap must be one of ${TAHAP.join(", ")}`);
+  const akun = await daftarPengguna(auth);
+  if (await sudahDipasang(klien)) {
+    const uid = await pemilikPertama(klien, []);
+    if (!uid) throw new Error("Production is already set up, with no active owner. Nothing was changed. Tell the agent.");
+    if (!akun.some((u) => u.uid === uid && !u.nonaktif)) {
+      throw new Error("Production is already set up, but its owner's sign-in account no longer exists or is disabled. Nothing was changed. Tell the agent.");
+    }
+    await aturKlaim(auth, uid, true);
+    return { baru: false };
+  }
+  const uid = pilihAkun(akun, "produksi");
+  await dalamTransaksi(klien, async () => {
+    const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
+    const a = aturanTahap(tahap, hariIni);
+    await pasangPemilik(klien, uid, namaBersih, a.toko);
+    for (const { id, kode } of (await klien.query("SELECT id, kode FROM toko ORDER BY kode")).rows) {
+      await aksiPipa(klien, "tambah_pengaturan_pajak", uid, id, { versi: 1, berlaku_mulai: a.pajakMulai, pkp: a.pkp[kode] });
+      // the agreed rule for the old stock: TOKO2 never sells below zero
+      if (kode === "TOKO2") await aksiPipa(klien, "simpan_toko", uid, id, { versi: 1, stok_minus: "blokir" });
+    }
+  });
+  await aturKlaim(auth, uid, true);
+  return { baru: true };
+}
+
+/**
+ * --tambah-anggota: the ONE new sign-in account (enabled, with an e-mail, no pengguna row) becomes a member with one role.
+ * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, peran: string, toko: string }} o
+ * @returns {Promise<{ toko: string[], menunggu: number }>} the stores, and how many new accounts still wait (switched off)
+ */
+export async function tambahAnggota({ auth, klien, nama, peran, toko }) {
+  const namaBersih = rapikanNama(nama);
+  if (!PERAN_ANGGOTA.includes(peran)) throw new Error(`--peran must be one of ${PERAN_ANGGOTA.join(", ")}`);
+  if (!PILIHAN_TOKO.includes(toko)) throw new Error(`--toko must be one of ${PILIHAN_TOKO.join(", ")}`);
+  if (!(await sudahDipasang(klien))) throw new Error("The database is not set up yet: run the first setup (the owner and the stores) first. Nothing was changed.");
+  const kode = toko === "keduanya" ? ["CV", "TOKO2"] : [toko];
+  const tujuan = (await klien.query("SELECT id, kode FROM toko WHERE kode = ANY ($1) ORDER BY kode", [kode])).rows;
+  if (tujuan.length !== kode.length) throw new Error("A chosen store does not exist in this database. Nothing was changed. Tell the agent.");
+  const pemilik = await pemilikPertama(klien, tujuan.map((t) => t.id));
+  if (!pemilik) throw new Error("No active owner of every chosen store was found. Nothing was changed. Tell the agent.");
+
+  const kenal = new Set((await klien.query("SELECT uid FROM pengguna")).rows.map((r) => r.uid));
+  const baru = (await daftarPengguna(auth)).filter((u) => u.email && !kenal.has(u.uid));
+  const calon = baru.filter((u) => !u.nonaktif);
+  if (calon.length === 0) throw new Error(PESAN_TIDAK_ADA_AKUN_BARU);
+  if (calon.length > 1) throw new Error(pesanBanyakAkunBaru(calon.length));
+  const { uid } = calon[0];
+
+  await dalamTransaksi(klien, async () => {
+    await aksiPipa(klien, "simpan_pengguna", pemilik, tujuan[0].id, { versi: 1, uid, nama: namaBersih });
+    for (const t of tujuan) await aksiPipa(klien, "ubah_keanggotaan", pemilik, t.id, { versi: 1, pengguna_uid: uid, peran });
+  });
+  try {
+    await aturKlaim(auth, uid, true);
+  } catch {
+    // the account is known now, so another run would not find it again: say so instead of "run this again"
+    throw new Error("The member was saved, but the right to sign in could not be set. Do not run this again: tell the agent.");
+  }
+  return { toko: tujuan.map((t) => t.kode), menunggu: baru.length - 1 };
 }
 
 /**
@@ -102,9 +234,8 @@ export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
  * @returns {Promise<{ baru: boolean, toko: string[], contoh: any }>} `baru` false: the database was set up before
  */
 export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false, uidTetap = null }) {
-  const namaBersih = String(nama ?? "").trim();
-  if (!namaBersih || namaBersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
-  const sudah = (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
+  const namaBersih = rapikanNama(nama);
+  const sudah = await sudahDipasang(klien);
   let uid;
   if (sudah) {
     // set up before: the owner is the active pemilik of the stores; anything else is not for this tool
@@ -158,10 +289,40 @@ export async function aturUlang({ auth, klien, lingkungan, kata }) {
   return { uid, nama, kasirAda };
 }
 
-async function utama() {
+/** Options that do not go together, refused before anything is opened. */
+function periksaOpsi(a, lingkungan, env) {
+  const latihanSaja = ["tambah-kasir", "atur-ulang", "salinan-satu", "tanpa-contoh"].filter((o) => a[o]);
+  if (a["tambah-anggota"]) {
+    if (latihanSaja.length) throw new Error(`--tambah-anggota does not go with --${latihanSaja[0]}. Nothing was changed.`);
+    if (a.tahap !== undefined) throw new Error("--tambah-anggota does not go with --tahap. Nothing was changed.");
+  } else {
+    if (a.toko !== undefined) throw new Error("--toko goes with --tambah-anggota only. Nothing was changed.");
+    if (lingkungan === "produksi") {
+      if (latihanSaja.length) throw new Error(`--${latihanSaja[0]} is for the practice copy only, never for production. Nothing was changed.`);
+      if (!TAHAP.includes(a.tahap)) throw new Error("--lingkungan produksi needs --tahap gladi or --tahap asli. Nothing was changed.");
+    } else if (a.tahap !== undefined) {
+      throw new Error("--tahap is for --lingkungan produksi only. Nothing was changed.");
+    }
+  }
+  if (lingkungan === "produksi") {
+    const tolak = tolakBukanJobManual(env, { kerja: "set up", alur: "Siapkan produksi" });
+    if (tolak) throw new Error(tolak);
+  }
+}
+
+/**
+ * The command line. `auth` and `cetak` are replaced only by the tests (a fake Auth, captured output).
+ * @param {string[]} argv
+ * @param {{ env?: NodeJS.ProcessEnv, auth?: any, cetak?: (baris: string) => void }} [o]
+ */
+export async function utama(argv, { env = process.env, auth: authLuar = null, cetak = console.log } = {}) {
   const { values: a } = parseArgs({
+    args: argv,
     options: {
-      nama: { type: "string", default: "Pemilik" },
+      nama: { type: "string" },
+      tahap: { type: "string" },
+      "tambah-anggota": { type: "boolean", default: false },
+      toko: { type: "string" },
       "tanpa-contoh": { type: "boolean", default: false },
       "tambah-kasir": { type: "boolean", default: false },
       "salinan-satu": { type: "boolean", default: false },
@@ -171,36 +332,70 @@ async function utama() {
       instance: { type: "string" },
       pengguna: { type: "string" },
       peran: { type: "string" },
+      "peran-db": { type: "string" },
       "atur-ulang": { type: "boolean", default: false },
       "ketik-kata": { type: "string" },
     },
     strict: true,
   });
   const { lingkungan, proyek } = periksaPilihan(a);
-  if (lingkungan === "produksi") {
-    throw new Error("pasang-awal is for the practice copy only for now (production needs the real store identity, which is not built yet)");
+  periksaOpsi(a, lingkungan, env);
+  const namaDiketik = a.nama ?? (env.POS_NAMA?.trim() || undefined);
+  const projectId = proyek ?? env.GCLOUD_PROJECT ?? env.POS_PROYEK_EMU;
+  const auth = authLuar ?? getAuth(initializeApp(projectId ? { projectId } : undefined));
+  // with --tambah-anggota --peran is the member's role, so it must never reach SET ROLE
+  const sambungan = { ...a, peran: a["peran-db"] ?? (a["tambah-anggota"] ? undefined : a.peran) };
+
+  if (a["tambah-anggota"]) {
+    const { klien, tutup } = await bukaSesuaiLingkungan(sambungan);
+    try {
+      const h = await tambahAnggota({ auth, klien, nama: namaDiketik ?? "", peran: a.peran ?? "", toko: a.toko ?? "" });
+      cetak(`One member was added (${lingkungan}): role ${a.peran}, store ${h.toko.join(" and ")}. They can sign in to the app now.`);
+      cetak(`New sign-in accounts still waiting (disabled in the Firebase console): ${h.menunggu}.`);
+      return 0;
+    } finally {
+      await tutup();
+    }
   }
-  const projectId = proyek ?? process.env.GCLOUD_PROJECT ?? process.env.POS_PROYEK_EMU;
-  const auth = getAuth(initializeApp(projectId ? { projectId } : undefined));
+  if (lingkungan === "produksi") {
+    const { klien, tutup } = await bukaSesuaiLingkungan(sambungan);
+    try {
+      const h = await pasangProduksi({ auth, klien, nama: namaDiketik ?? "Pemilik", tahap: a.tahap });
+      if (!h.baru) {
+        cetak("Production was already set up. Nothing was changed, except that the owner's right to sign in was set again.");
+      } else if (a.tahap === "gladi") {
+        cetak("Production is set up for the dress rehearsal: the owner and the stores CV and TOKO2. The nota header says that it is not a real nota.");
+        cetak("CV sells as PKP and TOKO2 as non-PKP during the rehearsal. TOKO2 does not sell below zero stock.");
+      } else {
+        cetak(`Production is set up for real selling: the owner and the stores CV and TOKO2, first selling day ${MULAI_JUAL_ASLI}, both non-PKP.`);
+        cetak("TOKO2 does not sell below zero stock. Now type the real nota header in the app (Pengaturan toko): until then every nota says that it is missing.");
+      }
+      cetak("The owner can sign in to the app with the e-mail and password typed in the Firebase console.");
+      return 0;
+    } finally {
+      await tutup();
+    }
+  }
+
   // --tanpa-contoh: no sample items, but still the practice settings (tax rows, TOKO2 Stok minus Blokir)
   const contohLatihan = await import("./lib/contoh-latihan.mjs");
   const muatContoh = a["tanpa-contoh"] ? async (k, o) => ({ dasar: await contohLatihan.aturDasarLatihan(k, o) }) : contohLatihan.muatContoh;
   // --atur-ulang empties the database: like kosongkan-produksi, it must be of the practice kind (_jalankan_aksi_pada)
-  const { klien, tutup, label } = await bukaSesuaiLingkungan(a, { wajibLatihan: a["atur-ulang"] });
+  const { klien, tutup, label } = await bukaSesuaiLingkungan(sambungan, { wajibLatihan: a["atur-ulang"] });
   try {
     let ulang = null;
     if (a["atur-ulang"]) {
       ulang = await aturUlang({ auth, klien, lingkungan, kata: a["ketik-kata"] ?? "" });
-      console.log(`pasang-awal on ${label}: emptied (accounts and PINs kept); the same owner and fresh stores were set up in the same step`);
+      cetak(`pasang-awal on ${label}: emptied (accounts and PINs kept); the same owner and fresh stores were set up in the same step`);
     }
-    const h = await pasang({ auth, klien, nama: ulang?.nama ?? a.nama, muatContoh, kasir: a["tambah-kasir"] || (ulang?.kasirAda ?? false),
+    const h = await pasang({ auth, klien, nama: ulang?.nama ?? namaDiketik ?? "Pemilik", muatContoh, kasir: a["tambah-kasir"] || (ulang?.kasirAda ?? false),
       salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null });
-    console.log(`pasang-awal on ${label}:`);
-    console.log(h.baru || ulang ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
-    if (h.contoh?.dasar) console.log(`  no sample items (--tanpa-contoh); practice settings set: tax rows added ${h.contoh.dasar.pajak}, Toko kedua Stok minus Blokir`);
-    else if (h.contoh) console.log(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
-    if (h.kasirBaru !== null) console.log(`  cashier accounts added: ${h.kasirBaru}`);
-    console.log("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
+    cetak(`pasang-awal on ${label}:`);
+    cetak(h.baru || ulang ? `  owner and stores created: ${h.toko.join(", ")}` : `  already set up before (stores ${h.toko.join(", ")}); the sign-in claim was set again`);
+    if (h.contoh?.dasar) cetak(`  no sample items (--tanpa-contoh); practice settings set: tax rows added ${h.contoh.dasar.pajak}, Toko kedua Stok minus Blokir`);
+    else if (h.contoh) cetak(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
+    if (h.kasirBaru !== null) cetak(`  cashier accounts added: ${h.kasirBaru}`);
+    cetak("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
     return 0;
   } finally {
     await tutup();
@@ -208,7 +403,7 @@ async function utama() {
 }
 
 if (adalahSkripUtama(import.meta.url)) {
-  utama().then(
+  utama(process.argv.slice(2)).then(
     (kode) => process.exit(kode),
     (err) => {
       console.error(`pasang-awal: ${err instanceof Error ? err.message : err}`);

@@ -1,8 +1,10 @@
 // kosongkan-produksi (spec 11.2 "kosongkan-produksi guards"): the pure guards and the one transaction that
-// empties the 49 tables of schema.gql. Used by tools/kosongkan-produksi.mjs.
+// empties the 49 tables of schema.gql, and puts the staff and the store settings back in that same transaction.
+// Used by tools/kosongkan-produksi.mjs and tools/pasang-awal.mjs.
 import fs from "node:fs";
 import path from "node:path";
 import { AKAR } from "./koneksi.mjs";
+import { MULAI_JUAL_ASLI, NAMA_NOTA_GLADI, NAMA_NOTA_KOSONG } from "./tahap.mjs";
 
 /** The 49 managed tables of schema.gql (all of 2.3 except the hand-written rahasia_pengguna); the literal
  *  list of periksa_aturan (db/migrations/0990_periksa.sql) without rahasia_pengguna. */
@@ -32,11 +34,12 @@ export const KATA_KONFIRMASI = "KOSONGKAN";
 /**
  * Production only runs from the manual workflow (spec 11.2): GitHub sets these in a runner.
  * @param {NodeJS.ProcessEnv} env
+ * @param {{ kerja?: string, alur?: string }} [o] the words of the refusal: what is done, and by which job
  * @returns {string | null} the refusal, or null when allowed
  */
-export function tolakBukanJobManual(env) {
+export function tolakBukanJobManual(env, { kerja = "emptied", alur = "rilis.yml" } = {}) {
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "workflow_dispatch") {
-    return "production is emptied only from the manual rilis.yml job (Run workflow), never from a terminal";
+    return `production is ${kerja} only from the manual ${alur} job (Run workflow), never from a terminal`;
   }
   if (env.GITHUB_RUN_ATTEMPT && env.GITHUB_RUN_ATTEMPT !== "1") {
     return "production refuses a re-run: press Run workflow again instead";
@@ -74,6 +77,95 @@ export async function periksaKosongkan(klien) {
   return { notaNyata: nota.rows[0].n, contohNota: nota.rows[0].contoh, kurang, lebih, jumlah, pin };
 }
 
+/** One action on the pipeline route (jalur T); a refusal throws with its code only (no uid, no name). */
+export async function aksiPipa(klien, aksi, uid, tokoId, muatan) {
+  const r = await klien.query("SELECT jalankan_aksi_pipa($1, $2, $3::uuid, gen_random_uuid(), $4::jsonb) AS j", [aksi, uid, tokoId, JSON.stringify(muatan)]);
+  const j = r.rows[0].j;
+  if (!j?.ok) throw new Error(`${aksi}: ${j?.kode ?? "refused"}`);
+  return j;
+}
+
+/** The store columns pasang_awal takes as they were (id and kode too, so every device keeps pointing at its store). */
+const KOLOM_PASANG = ["id", "kode", "nama", "nama_nota", "npwp", "alamat", "telepon", "rekening_bank", "awalan_nota",
+  "modal_awal_default", "batas_persetujuan_senior", "batas_kas_keluar_bebas", "batas_diskon_bebas", "batas_diskon_bebas_persen",
+  "batas_ongkir_bebas", "ongkir_cepat", "stok_minus", "salinan_cetak", "kunci_layar_menit", "transfer_aktif", "tempo_aktif",
+  "laporan_pemilik_saja", "pembelian_oleh_senior"];
+/** The settings pasang_awal does not take: set back with simpan_toko. */
+const KOLOM_SUSULAN = ["bayar_campur_boleh", "merek_cetak", "pesan_nota", "admin_penuh"];
+
+/**
+ * Staff and store settings as they are now, users in the order they were made. Inside kosongkan it is read under the locks.
+ * @param {import("pg").Client} klien
+ */
+export async function ambilPotret(klien) {
+  const pengguna = (await klien.query("SELECT uid, nama, aktif FROM pengguna ORDER BY dibuat_pada, uid")).rows;
+  const anggota = (await klien.query(`SELECT k.pengguna_uid AS uid, t.kode, k.peran, k.aktif
+    FROM keanggotaan_toko k JOIN toko t ON t.id = k.toko_id ORDER BY t.kode, k.pengguna_uid`)).rows;
+  const toko = (await klien.query("SELECT to_jsonb(t) AS t FROM toko t ORDER BY kode")).rows.map((r) => r.t);
+  return { pengguna, anggota, toko };
+}
+
+/** The first owner of a snapshot: the earliest-created active user with an active pemilik membership, or null. */
+export function pemilikPotret(potret) {
+  return potret.pengguna.find((p) => p.aktif && potret.anggota.some((a) => a.uid === p.uid && a.peran === "pemilik" && a.aktif)) ?? null;
+}
+
+/**
+ * Puts the snapshot back into the emptied database (inside the caller's transaction): the same stores (ids, codes,
+ * settings), every user and every membership. The rehearsal's values do not come back: mulai_jual is the real first day,
+ * the rehearsal nota header becomes the "not filled in" one, and each store gets one fresh non-PKP tax row.
+ * @returns {Promise<{ pengguna: number, anggota: number, judulDireset: number, pajakMulai: string } | null>} null: no active owner, nothing put back
+ */
+async function pulihkan(klien, potret) {
+  const pemilik = pemilikPotret(potret);
+  if (!pemilik) return null;
+  // no action switches a store off or on, so it would come back switched on: that is not "as it was"
+  if (potret.toko.some((t) => !t.aktif)) throw new Error("a store is switched off");
+  let judulDireset = 0;
+  const toko = potret.toko.map((t) => {
+    const b = Object.fromEntries(KOLOM_PASANG.map((k) => [k, t[k]]));
+    if (b.nama_nota === NAMA_NOTA_GLADI) {
+      b.nama_nota = NAMA_NOTA_KOSONG;
+      judulDireset++;
+    }
+    return { ...b, mulai_jual: MULAI_JUAL_ASLI };
+  });
+  await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [pemilik.uid, pemilik.nama, JSON.stringify(toko)]);
+  const aksi = (nama, tokoId, muatan) => aksiPipa(klien, nama, pemilik.uid, tokoId, { versi: 1, ...muatan });
+  const idToko = Object.fromEntries(potret.toko.map((t) => [t.kode, t.id]));
+
+  const segar = (await klien.query("SELECT to_jsonb(t) AS t FROM toko t")).rows.map((r) => r.t);
+  for (const t of potret.toko) {
+    const b = segar.find((x) => x.id === t.id);
+    const beda = Object.fromEntries(KOLOM_SUSULAN.filter((k) => t[k] !== b[k]).map((k) => [k, t[k]]));
+    if (Object.keys(beda).length) await aksi("simpan_toko", t.id, beda);
+  }
+
+  const amplop = potret.toko[0].id;
+  for (const p of potret.pengguna) {
+    if (p.uid === pemilik.uid) continue;
+    const milik = potret.anggota.filter((a) => a.uid === p.uid);
+    // simpan_pengguna changes an existing user only through a store where they are a member: a switched-off user
+    // without any membership is therefore made switched off at once
+    await aksi("simpan_pengguna", amplop, { uid: p.uid, nama: p.nama, ...(!p.aktif && milik.length === 0 ? { aktif: false } : {}) });
+    for (const a of milik) await aksi("ubah_keanggotaan", idToko[a.kode], { pengguna_uid: p.uid, peran: a.peran, aktif: a.aktif });
+    if (!p.aktif && milik.length > 0) await aksi("simpan_pengguna", idToko[milik[0].kode], { uid: p.uid, aktif: false });
+  }
+
+  // the tax rows before the first owner's own memberships: that owner may lose a store there
+  const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
+  const pajakMulai = hariIni > MULAI_JUAL_ASLI ? hariIni : MULAI_JUAL_ASLI;
+  for (const t of potret.toko) await aksi("tambah_pengaturan_pajak", t.id, { berlaku_mulai: pajakMulai, pkp: false });
+
+  // last, so no store is ever left without an owner. pasang_awal made the first owner pemilik of every store; where the
+  // snapshot had no membership at all the row stays, switched off (memberships are never deleted)
+  for (const t of potret.toko) {
+    const a = potret.anggota.find((x) => x.uid === pemilik.uid && x.kode === t.kode) ?? { peran: "pemilik", aktif: false };
+    if (a.peran !== "pemilik" || !a.aktif) await aksi("ubah_keanggotaan", t.id, { pengguna_uid: pemilik.uid, peran: a.peran, aktif: a.aktif });
+  }
+  return { pengguna: potret.pengguna.length, anggota: potret.anggota.length, judulDireset, pajakMulai };
+}
+
 /**
  * Empties the 49 tables in one transaction (spec 11.2): DISABLE TRIGGER USER on each, delete the rows,
  * re-enable the triggers, put the built-in customer Umum back, then periksa_aturan; any failure rolls it all back.
@@ -89,8 +181,12 @@ export async function periksaKosongkan(klien) {
  *    behaviour is exactly as before.
  *  - `abaikanNotaNyata`: skips the guard "no nota dated 2027-01-01 or later" (the practice copy may hold nota dated in
  *    2027 because the practice database's clock moves on). Refused when `lingkungan` is 'produksi'.
+ * `pulihkan` (tools/kosongkan-produksi.mjs, its default): staff and store settings are read under the locks and put back
+ * after periksa_aturan, in this same transaction; a failure there rolls the emptying back too. Without an active owner
+ * there is nothing to put back with, so it only empties.
  * @param {import("pg").Client} klien
- * @param {{ lingkungan: string, sebelumCommit?: (klien: import("pg").Client) => Promise<void>, abaikanNotaNyata?: boolean }} o
+ * @param {{ lingkungan: string, pulihkan?: boolean, sebelumCommit?: (klien: import("pg").Client) => Promise<void>, abaikanNotaNyata?: boolean }} o
+ * @returns {Promise<{ ok: boolean, pulih: Awaited<ReturnType<typeof pulihkan>> }>} the answer of periksa_aturan, plus what was put back
  */
 export async function kosongkan(klien, o) {
   if (o.abaikanNotaNyata && o.lingkungan === "produksi") throw new Error("abaikanNotaNyata is never allowed for production");
@@ -107,6 +203,7 @@ export async function kosongkan(klien, o) {
       const nota = await klien.query("SELECT count(*)::int AS n FROM nota WHERE tanggal >= $1::date", [AWAL_NOTA_NYATA]);
       if (nota.rows[0].n > 0) throw new Error(`refusing: ${nota.rows[0].n} nota dated ${AWAL_NOTA_NYATA} or later exist`);
     }
+    const potret = o.pulihkan ? await ambilPotret(klien) : null;
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
     await klien.query(`TRUNCATE ${TABEL_DIKOSONGKAN.map(q).join(", ")}`);
     for (const t of TABEL_DIKOSONGKAN) await klien.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
@@ -116,9 +213,17 @@ export async function kosongkan(klien, o) {
     if (!hasil || hasil.ok !== true) {
       throw new Error(`periksa_aturan('${o.lingkungan}') is not ok after emptying; hilang: ${JSON.stringify(hasil?.hilang ?? hasil)}`);
     }
+    let pulih = null;
+    if (potret) {
+      try {
+        pulih = await pulihkan(klien, potret);
+      } catch (err) {
+        throw new Error(`putting the staff and the stores back failed (${err instanceof Error ? err.message : err}). Nothing was removed. Tell the agent.`, { cause: err });
+      }
+    }
     if (o.sebelumCommit) await o.sebelumCommit(klien);
     await klien.query("COMMIT");
-    return hasil;
+    return { ...hasil, pulih };
   } catch (err) {
     await klien.query("ROLLBACK").catch(() => {});
     throw err;

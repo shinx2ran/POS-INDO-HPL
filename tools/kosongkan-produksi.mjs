@@ -6,6 +6,7 @@
 //        (the manual rilis.yml job passes the two typed values; production refuses to run anywhere else)
 //   node tools/kosongkan-produksi.mjs --cloud --lingkungan latihan  ...same, for the practice project
 //   node tools/kosongkan-produksi.mjs --lingkungan lokal --url <pg url> [--peran <role>] ...  a local database
+//   --tanpa-pulih   only empties: staff and store settings are NOT put back (an escape hatch, see below)
 //   --coba   shows what would be removed and checks the guards; removes nothing, needs no typed words
 //
 // The guards, in this order, all before anything is deleted:
@@ -18,11 +19,15 @@
 //      deleting transaction.
 // Then, in one transaction, as the owner role: the 49 tables of schema.gql are emptied, periksa_aturan runs.
 // Firebase Auth and rahasia_pengguna (PIN hashes) and _migrasi_sql are not touched, so users and PINs survive.
+// In that same transaction the staff (users, memberships) and the stores (same ids, same settings) are put back, unless
+// --tanpa-pulih is given or the database has no active owner. What does not come back: the rehearsal nota header, the
+// tax settings (one fresh non-PKP row per store) and mulai jual (2027-01-01). A failure there undoes the emptying too.
 import { parseArgs } from "node:util";
 import readline from "node:readline/promises";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
-import { KATA_KONFIRMASI, TABEL_DIKOSONGKAN, kosongkan, periksaKosongkan, tolakBukanJobManual, tolakKonfirmasi } from "./lib/kosongkan.mjs";
+import { KATA_KONFIRMASI, TABEL_DIKOSONGKAN, ambilPotret, kosongkan, pemilikPotret, periksaKosongkan, tolakBukanJobManual, tolakKonfirmasi } from "./lib/kosongkan.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
+import { MULAI_JUAL_ASLI } from "./lib/tahap.mjs";
 
 const OPSI = {
   url: { type: "string" },
@@ -32,6 +37,7 @@ const OPSI = {
   instance: { type: "string" },
   pengguna: { type: "string" },
   coba: { type: "boolean", default: false },
+  "tanpa-pulih": { type: "boolean", default: false },
   "ketik-proyek": { type: "string" },
   "ketik-kata": { type: "string" },
 };
@@ -71,6 +77,13 @@ async function utama(argv, env = process.env) {
       throw new Error(`refusing: ${s.notaNyata} nota dated 2027-01-01 or later exist (e.g. ${s.contohNota}); production can no longer be emptied`);
     }
     console.log("  guard: no nota dated 2027-01-01 or later");
+    const potret = await ambilPotret(klien);
+    if (!a["tanpa-pulih"] && pemilikPotret(potret)) {
+      console.log(`  put back in the same step: ${potret.toko.length} stores with their settings, ${potret.pengguna.length} users, ${potret.anggota.length} memberships`);
+      console.log(`  reset: the rehearsal nota header, the tax settings (non-PKP) and mulai jual (${MULAI_JUAL_ASLI})`);
+    } else {
+      console.log(`  NOT put back: stores, users and memberships (${a["tanpa-pulih"] ? "--tanpa-pulih" : "the database has no active owner"})`);
+    }
     if (a.coba) {
       console.log("kosongkan-produksi: --coba done, nothing removed");
       return 0;
@@ -82,9 +95,19 @@ async function utama(argv, env = process.env) {
     };
     const tolak = tolakKonfirmasi(diketik, { proyek: harapan });
     if (tolak) throw new Error(`not confirmed: ${tolak}`);
-    const hasil = await kosongkan(klien, { lingkungan });
+    const hasil = await kosongkan(klien, { lingkungan, pulihkan: !a["tanpa-pulih"] });
     console.log(`kosongkan-produksi: COMMIT, ${TABEL_DIKOSONGKAN.length} tables emptied, periksa_aturan('${lingkungan}'): ${hasil.ok ? "ok" : "not ok"}`);
-    console.log("  Next (11.2 step 3): pasang_awal, settings, users, items, prices, customers through the pipeline; PINs and Firebase accounts are unchanged.");
+    const p = hasil.pulih;
+    if (p) {
+      console.log(`  Staff put back: ${p.pengguna} users, ${p.anggota} memberships. PINs and Firebase accounts are unchanged.`);
+      console.log(`  Store settings were kept. Nota header reset in ${p.judulDireset} store(s), where it held the rehearsal text.`);
+      console.log(`  Tax settings (the commission rules on them included) were reset to the standard non-PKP ones from ${p.pajakMulai}. The owner adds the PKP date in the app.`);
+      console.log(`  Mulai jual is now ${MULAI_JUAL_ASLI} in every store.`);
+      console.log("  Next (11.2 step 3): check Pengaturan toko (the real nota header) in the app, then load items, prices and customers again.");
+    } else {
+      console.log("  Stores, users and memberships were NOT put back. PINs and Firebase accounts are unchanged.");
+      console.log("  Next (11.2 step 3): set the stores and the owner up again (pasang-awal, with only the owner's sign-in account enabled), add the staff one by one, then items, prices and customers.");
+    }
     return 0;
   } finally {
     await tutup();

@@ -1,0 +1,169 @@
+# Siapkan produksi: sets up the PRODUCTION database (the owner and the two stores) and adds the staff one person at a
+# time. Spec 11.2 steps 1 and 3. Tool: tools/pasang-awal.mjs (read its header).
+#
+#   pasang-gladi    first setup for the dress rehearsal (the nota header says that it is not a real nota)
+#   pasang-asli     first setup for real selling from 1 Jan 2027. After Kosongkan produksi this is NOT needed: that job
+#                   puts the staff and the stores back with the real settings
+#   tambah-anggota  the ONE new account the owner just added in the Firebase console becomes a member with the chosen
+#                   name, role and store. For the next person: add or enable the next account, then run this again
+#
+# Started only by hand: Actions -> Siapkan produksi -> Run workflow. It never runs on push. Guarded exactly like the
+# production release in rilis.yml: started by the owner's account, first attempt (no Re-run), default branch, the
+# production project id typed in. Same sign-in as the release (workload identity, no key, no secret) and the same
+# concurrency group, so it never runs at the same time as a release or an emptying. A second pasang changes nothing.
+# This repository and its logs are public. The job takes no e-mail address and prints none. The name typed in the box is
+# never written with the expression syntax in this file, because GitHub prints such values in the log: the last step
+# reads it from the event file, masks it and hands it to the tool in the environment of that one command.
+name: Siapkan produksi
+run-name: "Siapkan produksi (${{ github.ref_name }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      langkah:
+        description: "What to do: pasang-gladi (set up for the rehearsal), pasang-asli (set up for real selling), tambah-anggota (add one person)"
+        type: choice
+        options: [pasang-gladi, pasang-asli, tambah-anggota]
+        default: pasang-gladi
+      nama:
+        description: "Name shown in the app, not an e-mail. With pasang: the owner's (empty = Pemilik). With tambah-anggota: the new person's"
+        type: string
+        default: ""
+      peran:
+        description: "Only with tambah-anggota: the person's role"
+        type: choice
+        options: [kasir, kasir_senior, admin, konsultan, pemilik]
+        default: kasir
+      toko:
+        description: "Only with tambah-anggota: the person's store"
+        type: choice
+        options: [keduanya, CV, TOKO2]
+        default: keduanya
+      konfirmasi_proyek:
+        description: "Type the production project id to confirm"
+        type: string
+        default: ""
+
+permissions: {}
+
+# One at a time with the release: they must never overlap.
+concurrency:
+  group: rilis
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  periksa-awal:
+    name: "check the request"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the inputs (no Google access)
+        env:
+          KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ]; then
+            echo "::error title=Not confirmed::Type the production project id in the box. Nothing was changed."
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Production refuses this run::Run attempt $RUN_ATTEMPT, started by GitHub account id $ACTOR_ID ($EVENT_NAME). Production accepts only a first attempt started by the owner with Run workflow. Do not press Re-run: press Run workflow again."
+            exit 1
+          fi
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Started from $REF. Leave \"Use workflow from\" on the default branch and press Run workflow again."
+            exit 1
+          fi
+          echo "Setting up production requested by the owner from $REF."
+
+  siapkan:
+    name: "produksi (kasir-toko-ih)"
+    needs: periksa-awal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
+      LANGKAH: ${{ inputs.langkah }}
+      PERAN: ${{ inputs.peran }}
+      TOKO: ${{ inputs.toko }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check this run may sign in to production
+        id: precheck
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR_ID: ${{ github.actor_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$KONFIRMASI" != "kasir-toko-ih" ] || [ "$RUN_ATTEMPT" != "1" ] || [ "$ACTOR_ID" != "6465917" ] \
+             || [ "$EVENT_NAME" != "workflow_dispatch" ] || [ -z "$DEFAULT_BRANCH" ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error title=Production refuses this run::Only a first attempt, started by the owner with Run workflow from the default branch, with the production project id typed in."
+            exit 1
+          fi
+
+      - name: Set up Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: kasir-toko-ih
+          workload_identity_provider: projects/41718680462/locations/global/workloadIdentityPools/github-actions/providers/pos-indo-hpl
+          service_account: github-deploy@kasir-toko-ih.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ">= 363.0.0"
+
+      - name: "Set up production, or add one person (pasang-awal)"
+        run: |
+          set +e
+          NAMA="$(jq -r '.inputs.nama // ""' "$GITHUB_EVENT_PATH")"
+          if [ -n "$NAMA" ]; then echo "::add-mask::$NAMA"; fi
+          case "$LANGKAH" in
+            pasang-gladi) ARGS=(--tahap gladi) ;;
+            pasang-asli) ARGS=(--tahap asli) ;;
+            tambah-anggota) ARGS=(--tambah-anggota --peran "$PERAN" --toko "$TOKO") ;;
+            *) echo "::error title=Refused::Unknown choice. Nothing was changed."; exit 1 ;;
+          esac
+          POS_NAMA="$NAMA" node tools/pasang-awal.mjs --cloud --lingkungan produksi "${ARGS[@]}" > "$RUNNER_TEMP/hasil.txt" 2>&1
+          KODE=$?
+          cat "$RUNNER_TEMP/hasil.txt"
+          {
+            echo "## Siapkan produksi: $LANGKAH"
+            echo '```'
+            cat "$RUNNER_TEMP/hasil.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$KODE"
+
+      - name: Explain a refused sign-in
+        if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')
+        run: |
+          echo "## Siapkan produksi: production refused this run. Did you press Re-run? Press Run workflow again instead." >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,13 @@
 # Kosongkan produksi: empties the PRODUCTION database before the first real nota. Spec 11.2 "kosongkan-produksi
 # guards", decision 46. Owner's guide: docs/release-guide.md, Part 6.
 #
+# Removed: all shop data (sales, purchases, cash, stock, items, prices, customers, suppliers).
+# KEPT: the staff (names, roles, stores, who is switched off), their PINs and sign-in accounts, and the store settings
+# (Pengaturan toko: name, address, bank account, limits, printing). They are put back in the same step: if that fails,
+# nothing is removed at all.
+# RESET: the rehearsal nota header (it becomes "NAMA TOKO BELUM DIISI" until the owner types the real one), the tax
+# settings (non-PKP from 1 Jan 2027; the owner adds the PKP date in the app) and mulai jual (1 Jan 2027).
+#
 # delete after 3 Jan 2027 (spec 11.2): this file and tools/kosongkan-produksi.mjs (and tools/lib/kosongkan.mjs) are
 # removed from the repository after the first selling day, so the pipeline can no longer run them.
 #
@@ -20,9 +27,13 @@ on:
         type: string
         default: ""
       konfirmasi_kata:
-        description: "Type the word KOSONGKAN to confirm (all shop data in production is removed)"
+        description: "Type the word KOSONGKAN to confirm (all shop data in production is removed; staff and store settings are kept; tax settings, mulai jual and the rehearsal nota header are reset)"
         type: string
         default: ""
+      tanpa_pulih:
+        description: "Leave this off. Only when a normal run was refused and the agent says so: staff and store settings are then removed too"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -77,6 +88,7 @@ jobs:
     env:
       KONFIRMASI: ${{ inputs.konfirmasi_proyek }}
       KATA: ${{ inputs.konfirmasi_kata }}
+      TANPA_PULIH: ${{ inputs.tanpa_pulih }}
     steps:
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,7 +135,9 @@ jobs:
       - name: "1. What would be removed (--coba: nothing is removed)"
         run: |
           set +e
-          node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba > "$RUNNER_TEMP/coba.txt" 2>&1
+          PULIH=()
+          if [ "$TANPA_PULIH" = "true" ]; then PULIH=(--tanpa-pulih); fi
+          node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba "${PULIH[@]}" > "$RUNNER_TEMP/coba.txt" 2>&1
           KODE=$?
           cat "$RUNNER_TEMP/coba.txt"
           {
@@ -135,7 +149,10 @@ jobs:
           exit "$KODE"
 
       - name: "2. Empty production (the typed words are passed to the tool)"
-        run: node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --ketik-proyek "$KONFIRMASI" --ketik-kata "$KATA"
+        run: |
+          PULIH=()
+          if [ "$TANPA_PULIH" = "true" ]; then PULIH=(--tanpa-pulih); fi
+          node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --ketik-proyek "$KONFIRMASI" --ketik-kata "$KATA" "${PULIH[@]}"
 
       - name: Explain a refused sign-in
         if: failure() && (steps.precheck.outcome == 'failure' || steps.auth.outcome == 'failure')

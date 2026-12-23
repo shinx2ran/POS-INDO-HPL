@@ -258,10 +258,10 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
 });
 
 describe("pasang-awal.mjs (command line)", () => {
-  it("refuses production, and practice without --cloud, before any connection", () => {
+  it("refuses production without --tahap, and practice without --cloud, before any connection", () => {
     const a = jalankanAlat("tools/pasang-awal.mjs", ["--cloud", "--lingkungan", "produksi"]);
     assert.equal(a.status, 1);
-    assert.match(a.galat, /practice copy only/);
+    assert.match(a.galat, /needs --tahap gladi or --tahap asli/);
     const b = jalankanAlat("tools/pasang-awal.mjs", ["--lingkungan", "latihan"]);
     assert.equal(b.status, 1);
     assert.match(b.galat, /needs --cloud/);
