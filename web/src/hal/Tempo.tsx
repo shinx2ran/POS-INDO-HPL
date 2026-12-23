@@ -7,6 +7,8 @@
 // The payment survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and a
 // banner naming the customer, the bill, the amount and the method (the intent's display copy), and the top bar locks the store
 // again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
+// The list without a search is every (active) customer of the store who owes: the customers are read page by page, all of them,
+// before any is shown (the balance is not something the read can filter on).
 import type { Jawaban, Kwitansi } from "@pos/kontrak";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -19,6 +21,8 @@ import { useApp } from "../konteks.tsx";
 
 type DataBayar = { pembayaran: { id: string; sisa_sesudah: number }; kwitansi?: Kwitansi };
 const NAMA = "bayar";
+/** The customers are read this many at a time. */
+const HALAMAN_BACA = 500;
 
 /** Keyed by store: a switch reopens the screen empty, so no customer, bill, amount, method or reference of the other store stays. */
 export function Tempo() {
@@ -33,7 +37,8 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const navigate = useNavigate();
   const niat = useNiat(toko.id, { simpan: "tempo" });
   const [cari, setCari] = useState("");
-  const [daftar, setDaftar] = useState<PelangganToko[]>([]);
+  /** the customers read last, with the search text they answer; `galat`: that read failed, no row is kept */
+  const [bacaan, setBacaan] = useState<{ cari: string; baris: PelangganToko[]; galat: string | null } | null>(null);
   const [pelanggan, setPelanggan] = useState<PelangganToko | null>(null);
   const [tagihan, setTagihan] = useState<Tagihan[] | null>(null);
   const [pilih, setPilih] = useState<Tagihan | null>(null);
@@ -45,11 +50,23 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
   const [tolak, setTolak] = useState<Jawaban | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      void baca(() => adapter.daftarPelanggan(toko.id, cari, 20, 0)).then((h) => h.ok && setDaftar(h.nilai.filter((p) => p.tempoAktif || p.saldoTempo > 0)));
+    let batal = false;
+    const t = setTimeout(async () => {
+      const semua: PelangganToko[] = [];
+      for (let lewati = 0; ; lewati += HALAMAN_BACA) {
+        const h = await baca(() => adapter.daftarPelanggan(toko.id, cari, HALAMAN_BACA, lewati));
+        if (batal) return;
+        // one failed page and no part of the list is shown (a missing row would read as "owes nothing")
+        if (!h.ok) return setBacaan({ cari, baris: [], galat: h.pesan });
+        semua.push(...h.nilai);
+        if (h.nilai.length < HALAMAN_BACA) break;
+      }
+      // a search also finds a tempo customer who owes nothing (its bills say "Tidak ada tagihan")
+      setBacaan({ cari, baris: semua.filter((p) => p.saldoTempo > 0 || (cari.trim() !== "" && p.tempoAktif)), galat: null });
     }, 150);
-    return () => clearTimeout(t);
-  }, [adapter, baca, toko, cari]);
+    return () => { batal = true; clearTimeout(t); };
+  }, [adapter, baca, toko.id, cari]);
+  const memuat = bacaan?.cari !== cari;
 
   const bukaPelanggan = async (p: PelangganToko) => {
     setPelanggan(p);
@@ -135,8 +152,11 @@ function TempoToko({ toko }: { toko: { id: string; transferAktif: boolean } }) {
       <div className="grid gap-4 md:grid-cols-2">
       <section className="rounded bg-white p-3">
         <input aria-label="Cari pelanggan" placeholder="Cari pelanggan" className="mb-2 w-full rounded border px-2 py-1" value={cari} onChange={(e) => setCari(e.target.value)} />
-        <ul>
-          {daftar.map((p) => (
+        {memuat ? <p className="text-sm text-slate-500">Memuat…</p> : null}
+        {!memuat && bacaan?.galat ? <PesanInfo warna="kuning">{bacaan.galat}</PesanInfo> : null}
+        {/* scrolls by itself: with many debtors the bills stay within reach */}
+        <ul aria-label="Daftar pelanggan" className="max-h-96 overflow-auto">
+          {bacaan?.baris.map((p) => (
             <li key={p.pelangganId}>
               <button type="button" className={`w-full px-2 py-1 text-left hover:bg-blue-50 ${pelanggan?.pelangganId === p.pelangganId ? "bg-blue-100" : ""}`} disabled={kunciForm} onClick={() => bukaPelanggan(p)}>
                 {p.nama} <span className="text-xs text-slate-500">{p.kode} · saldo {rupiah(p.saldoTempo)}</span>
