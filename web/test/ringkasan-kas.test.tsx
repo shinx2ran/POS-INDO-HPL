@@ -9,7 +9,7 @@ import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
-import { KertasRingkasan } from "../src/komponen/Kertas.tsx";
+import { Kertas, KertasRingkasan } from "../src/komponen/Kertas.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, muatanTunai, satuanDari, SEKARANG } from "./bantu.ts";
 
@@ -142,6 +142,19 @@ describe("the closing slip: what it leaves out, nets and names", () => {
     const nilai = [...within(k).getAllByTestId("baris-ringkas").map((b) => b.querySelector(":scope > div > span:last-child")!), ...[...k.querySelectorAll("tr")].map((t) => t.cells[1]!)];
     expect(nilai.map((n) => n.textContent)).toContain("125.750.000");
     for (const n of nilai) expect(n.className, n.textContent!).toContain("whitespace-nowrap");
+  });
+
+  // The customer's nota has the same paper and the same wrapping rule: a long line beside a large amount broke the amount.
+  it("the customer's nota: the amount of an item line is never broken over two lines; the words beside it wrap", () => {
+    cleanup();
+    render(<Kertas c={{ merek: null, kepala: ["TOKO UJI"], judul: "NOTA", info: [], pembeli: [], ringkasan: [], pajak: [], pembayaran: [], kaki: [],
+      baris: [{ nama: "Barang Uji Panjang", rincian: "1.250 lembar x 1.150.000 (diskon 10% + Rp 25.000)", jumlah: "1.293.725.000" }, { nama: "Ongkos kirim", rincian: null, jumlah: "50.000" }] }} />);
+    const jumlah = within(screen.getByTestId("kertas-nota")).getAllByText(/^[\d.]+$/);
+    expect(jumlah.map((j) => j.textContent)).toEqual(["1.293.725.000", "50.000"]);
+    for (const j of jumlah) {
+      expect(j.className, j.textContent!).toContain("whitespace-nowrap");
+      expect(j.className, j.textContent!).toContain("flex-none");
+    }
   });
 
   it("never prints an approval that is not the till's own, even when an older database still sends it", () => {

@@ -63,7 +63,8 @@ export function Kertas({ c }: { c: NotaCetak }) {
       {c.baris.map((b, i) => (
         <div key={i} className="baris-cetak">
           <div>{b.nama}</div>
-          <div className="flex justify-between"><span>{b.rincian ?? ""}</span><span>{b.jumlah}</span></div>
+          {/* [rev 3.56] the amount is never broken over two lines (the paper's overflow-wrap would cut "144.000." / "000"): the words beside it wrap */}
+          <div className="flex justify-between"><span>{b.rincian ?? ""}</span><span className="whitespace-nowrap flex-none pl-1">{b.jumlah}</span></div>
         </div>
       ))}
       <div className="garis" />

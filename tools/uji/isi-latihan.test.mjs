@@ -36,43 +36,51 @@ async function aksiOk(k, ...a) {
 }
 
 /** A practice-like database: the owner, both stores, tax rows, 76 CV items over 8 categories, 32 twins in TOKO2. */
+// When the setup itself throws, the connection is closed and the database dropped here: the test's own `after` never
+// gets them (it is given nothing), and an open connection would keep the test process alive.
 async function siapkan(nama) {
   const db = await dbBaru(nama);
   const k = await bukaKlien(db.url);
-  await k.query(`SET ROLE ${PEMILIK_UJI}`);
-  await terapkanSql(k, { lingkungan: "lokal", cetak: () => {} });
-  await k.query("SELECT pasang_awal($1, $2, $3::jsonb)", [UID, "Pemilik Uji", JSON.stringify([
-    { id: CV, kode: "CV", nama: "CV Uji Isi", nama_nota: "CV UJI ISI", awalan_nota: "CV", mulai_jual: "2026-12-01" },
-    { id: TOKO2, kode: "TOKO2", nama: "Toko Uji Isi Dua", nama_nota: "TOKO UJI ISI DUA", awalan_nota: "TD", mulai_jual: "2026-12-01" },
-  ])]);
-  await aturDasarLatihan(k, { uid: UID, toko: TOKO });
-  const barang = [];
-  const satuan = [];
-  const tambah = (i, toko, akhiran) => {
-    const dasar = kategori(i) === 6 ? "meter" : kategori(i) === 5 ? "pcs" : "lembar";
-    const harga = MURAH[i] ?? (i === 3 ? 1 : 10_000 + i * 1_730);
-    barang.push({ baris: barang.length + 1, a: kode(i) + akhiran, b: `Barang Rahasia ${i}${akhiran}`, d: KATEGORI[kategori(i)],
-      e: toko, f: dasar, g: i % 4 === 0 ? 1.2 : null, n: i % 5 === 0 ? "Merek Rahasia" : null, j: i % 6 === 0 ? 5 : null, o: akhiran ? kode(i) : null });
-    satuan.push({ baris: satuan.length + 1, a: kode(i) + akhiran, b: dasar, c: 1, d: harga });
-    if (i % 3 === 1) satuan.push({ baris: satuan.length + 1, a: kode(i) + akhiran, b: "dus", c: 12, d: harga * 11 });
-  };
-  for (let i = 0; i < N_CV; i++) tambah(i, "CV", "");
-  for (let i = 0; i < N_KEMBAR; i++) tambah(i, "Toko kedua", "-P");
-  await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang, satuan_harga: satuan });
-  const id = async (kd) => (await k.query("SELECT id FROM barang WHERE kode = $1", [kd])).rows[0].id;
-  // item 3 has a Standar price of 0 (an old one: the import refuses a 0 since rev 3.56, so it is set with ubah_harga)
-  for (const [toko, kd] of [["CV", kode(3)], ["TOKO2", `${kode(3)}-P`]]) {
-    const nol = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1", [await id(kd)])).rows[0].id;
-    await aksiOk(k, "ubah_harga", toko === "CV" ? CV : TOKO2, { versi: 1, harga: [{ satuan_jual_id: nol, tingkat: "standar", harga: 0 }] });
+  try {
+    await k.query(`SET ROLE ${PEMILIK_UJI}`);
+    await terapkanSql(k, { lingkungan: "lokal", cetak: () => {} });
+    await k.query("SELECT pasang_awal($1, $2, $3::jsonb)", [UID, "Pemilik Uji", JSON.stringify([
+      { id: CV, kode: "CV", nama: "CV Uji Isi", nama_nota: "CV UJI ISI", awalan_nota: "CV", mulai_jual: "2026-12-01" },
+      { id: TOKO2, kode: "TOKO2", nama: "Toko Uji Isi Dua", nama_nota: "TOKO UJI ISI DUA", awalan_nota: "TD", mulai_jual: "2026-12-01" },
+    ])]);
+    await aturDasarLatihan(k, { uid: UID, toko: TOKO });
+    const barang = [];
+    const satuan = [];
+    const tambah = (i, toko, akhiran) => {
+      const dasar = kategori(i) === 6 ? "meter" : kategori(i) === 5 ? "pcs" : "lembar";
+      const harga = MURAH[i] ?? (i === 3 ? 1 : 10_000 + i * 1_730);
+      barang.push({ baris: barang.length + 1, a: kode(i) + akhiran, b: `Barang Rahasia ${i}${akhiran}`, d: KATEGORI[kategori(i)],
+        e: toko, f: dasar, g: i % 4 === 0 ? 1.2 : null, n: i % 5 === 0 ? "Merek Rahasia" : null, j: i % 6 === 0 ? 5 : null, o: akhiran ? kode(i) : null });
+      satuan.push({ baris: satuan.length + 1, a: kode(i) + akhiran, b: dasar, c: 1, d: harga });
+      if (i % 3 === 1) satuan.push({ baris: satuan.length + 1, a: kode(i) + akhiran, b: "dus", c: 12, d: harga * 11 });
+    };
+    for (let i = 0; i < N_CV; i++) tambah(i, "CV", "");
+    for (let i = 0; i < N_KEMBAR; i++) tambah(i, "Toko kedua", "-P");
+    await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang, satuan_harga: satuan });
+    const id = async (kd) => (await k.query("SELECT id FROM barang WHERE kode = $1", [kd])).rows[0].id;
+    // item 3 has a Standar price of 0 (an old one: the import refuses a 0 since rev 3.56, so it is set with ubah_harga)
+    for (const [toko, kd] of [["CV", kode(3)], ["TOKO2", `${kode(3)}-P`]]) {
+      const nol = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1", [await id(kd)])).rows[0].id;
+      await aksiOk(k, "ubah_harga", toko === "CV" ? CV : TOKO2, { versi: 1, harga: [{ satuan_jual_id: nol, tingkat: "standar", harga: 0 }] });
+    }
+    // what the owner already did: a Tukang price, an item switched off, a supplier of their own on one item, a name still pending
+    const sj = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1 AND isi = 1", [await id(kode(40))])).rows[0].id;
+    await aksiOk(k, "ubah_harga", CV, { versi: 1, harga: [{ satuan_jual_id: sj, tingkat: "tukang", harga: 12_345 }] });
+    await aksiOk(k, "simpan_barang", CV, { versi: 1, barang: { id: await id(kode(41)), aktif: false } });
+    const s = await aksiOk(k, "simpan_supplier", CV, { versi: 1, supplier: { id: null, nama: "Pemasok Khusus Lama", pkp: false, harga_termasuk_ppn: false, tempo_hari: 7 } });
+    await aksiOk(k, "simpan_barang", CV, { versi: 1, barang: { id: await id(kode(42)), supplier_utama_id: s.supplier.id } });
+    await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang: [{ baris: 1, a: kode(43), k: "Pemasok Belum Ada" }] });
+    return { db, k };
+  } catch (e) {
+    await k.end().catch(() => {});
+    await db.hapus().catch(() => {});
+    throw e;
   }
-  // what the owner already did: a Tukang price, an item switched off, a supplier of their own on one item, a name still pending
-  const sj = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1 AND isi = 1", [await id(kode(40))])).rows[0].id;
-  await aksiOk(k, "ubah_harga", CV, { versi: 1, harga: [{ satuan_jual_id: sj, tingkat: "tukang", harga: 12_345 }] });
-  await aksiOk(k, "simpan_barang", CV, { versi: 1, barang: { id: await id(kode(41)), aktif: false } });
-  const s = await aksiOk(k, "simpan_supplier", CV, { versi: 1, supplier: { id: null, nama: "Pemasok Khusus Lama", pkp: false, harga_termasuk_ppn: false, tempo_hari: 7 } });
-  await aksiOk(k, "simpan_barang", CV, { versi: 1, barang: { id: await id(kode(42)), supplier_utama_id: s.supplier.id } });
-  await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang: [{ baris: 1, a: kode(43), k: "Pemasok Belum Ada" }] });
-  return { db, k };
 }
 
 /** Every row of a table as JSON text, by id or key; `tanpa` lists columns left out of the comparison. */

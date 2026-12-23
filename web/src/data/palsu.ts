@@ -1473,8 +1473,9 @@ export class AdapterPalsu implements Adapter {
     if (po !== null) return { data: po, peringatan };
     const gj = this.gaji.jalankan(aksi, c, m);
     if (gj !== null) return { data: gj, peringatan };
+    // [rev 3.56] masihBerutang: an open tempo balance in ANY store, as _aksi_simpan_pelanggan asks (PELANGGAN_MASIH_BERUTANG)
     const plg = jalankanPelanggan({ pelanggan: this.pelanggan, idBaru: (awal) => this.idBaru(awal), toko: this.toko, peranDi: (t) => this.saya().peran[t],
-      dibayarKomisi: (id) => this.komisi.pernahDibayar(id) }, aksi, c, m);
+      dibayarKomisi: (id) => this.komisi.pernahDibayar(id), masihBerutang: (id) => this.toko.some((t) => this.saldoTempo(t.id, id).saldo > 0) }, aksi, c, m);
     if (plg !== null) return { data: plg, peringatan };
     const kms = this.komisi.jalankan(aksi, c, m);
     if (kms !== null) return { data: kms, peringatan };

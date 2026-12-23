@@ -7,9 +7,12 @@
 // new tab or reopening the app opens locked when the screen was locked or idle too long, and every tab locks
 // and unlocks together (the storage event).
 // Unlocking or taking over with a PIN waits for the PIN phase's lock-screen design (12.3 #13).
+// [rev 3.56] Keluar asks first while a sale of the signed-in user has an unknown outcome on this device (data/ragu.ts), as the
+// Keluar of the top bar does. The screen stays locked while it asks: checking the nota needs the password, signing out does not.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GalatMasuk } from "../data/adapter.ts";
 import { aktifTersimpan, KUNCI_LAYAR, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan } from "../data/kunciLayar.ts";
+import { adaRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { useApp } from "../konteks.tsx";
 import { PesanInfo, Tombol } from "./umum.tsx";
 
@@ -30,6 +33,7 @@ export function KunciLayar() {
   const [sandi, setSandi] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  const [tanyaKeluar, setTanyaKeluar] = useState(false);
   const terakhir = useRef(Date.now());
   const form = useRef<HTMLFormElement>(null);
 
@@ -95,6 +99,7 @@ export function KunciLayar() {
       simpanTerkunci(null);
       if (uid) simpanAktif(uid, Date.now());
       setSandi("");
+      setTanyaKeluar(false);
       setTerkunci(false);
     } catch (g) {
       setPesan(g instanceof GalatMasuk ? g.message : "Gagal membuka, coba lagi");
@@ -103,7 +108,9 @@ export function KunciLayar() {
     }
   };
 
-  const keluar = async () => {
+  const keluar = async (yakin = false) => {
+    if (!yakin && adaRagu(uid)) return setTanyaKeluar(true);
+    setTanyaKeluar(false);
     await adapter.keluar();           // the lock stays for the next sign-in with the password (decision 192)
   };
 
@@ -118,7 +125,17 @@ export function KunciLayar() {
         </label>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <button type="submit" disabled={sibuk} className="rounded bg-blue-800 px-3 py-2 font-semibold text-white disabled:bg-slate-400">Buka</button>
-        <Tombol varian="kedua" disabled={sibuk} onClick={() => void keluar()}>Keluar</Tombol>
+        {tanyaKeluar ? (
+          <>
+            <PesanInfo warna="kuning">{PESAN_KELUAR_RAGU} Buka kunci dengan sandi untuk memeriksanya di Kasir.</PesanInfo>
+            <div className="flex gap-2">
+              <Tombol varian="kedua" className="flex-1" onClick={() => setTanyaKeluar(false)}>Batal</Tombol>
+              <Tombol varian="kedua" className="flex-1" disabled={sibuk} onClick={() => void keluar(true)}>Keluar saja</Tombol>
+            </div>
+          </>
+        ) : (
+          <Tombol varian="kedua" disabled={sibuk} onClick={() => void keluar()}>Keluar</Tombol>
+        )}
       </form>
     </div>
   );

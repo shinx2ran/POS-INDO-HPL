@@ -5,7 +5,9 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { catatRagu, daftarRagu, PESAN_KELUAR_RAGU } from "../src/data/ragu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, palsuMasuk, SEKARANG } from "./bantu.ts";
 
@@ -97,6 +99,36 @@ describe("the sign-in changes straight from the owner to a cashier (a second tab
     fireEvent.click(lagi);
     await waitFor(() => expect(rangka()).toContain("Sari Kasir"));
     expect(layar()).not.toContain("Modal terakhir");
+  });
+
+  // [rev 3.56] The app could not load who is signed in (the connection is down): its Keluar asks first too while a sale of
+  // this user has an unknown outcome on this device, as the Keluar of the top bar and of the lock screen do.
+  it("Keluar on the 'Coba lagi' page asks first while a sale of this user is in doubt; without one it signs out at once", async () => {
+    const a = await palsuMasuk(KASIR);
+    a.putus = true;
+    const ragu = { aksi: "simpan_nota" as const, toko: CV, tokos: [CV], kunci: kunciBaru(), muatan: { versi: 1 }, baris: 1, total: 95_000, waktu: SEKARANG.toISOString() };
+    catatRagu("uid-kasir-1", ragu);
+    buka(a, "/kasir");
+    await screen.findByRole("button", { name: "Coba lagi" });
+    fireEvent.click(screen.getByRole("button", { name: "Keluar" }));
+    expect(layar()).toContain(PESAN_KELUAR_RAGU);
+    expect(a.penggunaKini()).toBe("uid-kasir-1");
+    expect(screen.queryByRole("button", { name: "Keluar" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Batal" }));
+    expect(layar()).not.toContain(PESAN_KELUAR_RAGU);
+    fireEvent.click(screen.getByRole("button", { name: "Keluar" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keluar saja" })); });
+    expect(await screen.findByRole("form", { name: "Masuk" })).toBeTruthy();
+    expect(a.penggunaKini()).toBeNull();
+    expect(daftarRagu("uid-kasir-1").map((r) => r.kunci)).toEqual([ragu.kunci]);
+    // the next user has no sale in doubt: no question, and the question of the user before is not shown to them
+    a.putus = false;                                    // signing in needs the connection; it goes again right after
+    await act(async () => { await a.masuk(PEMILIK, "sandi123"); a.putus = true; });
+    await screen.findByRole("button", { name: "Coba lagi" });
+    expect(layar()).not.toContain(PESAN_KELUAR_RAGU);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keluar" })); });
+    expect(await screen.findByRole("form", { name: "Masuk" })).toBeTruthy();
   });
 
   it("does not show the error of the user before to the next user", async () => {

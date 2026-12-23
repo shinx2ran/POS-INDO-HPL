@@ -10,6 +10,7 @@ import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { catatRagu, daftarRagu, PESAN_KELUAR_RAGU } from "../src/data/ragu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG } from "./bantu.ts";
 
@@ -79,6 +80,43 @@ describe("the screen lock", () => {
     await screen.findByRole("textbox", { name: "Cari barang" });
     expect(screen.queryByRole("dialog", { name: "Layar terkunci" })).toBeNull();
     expect(localStorage.getItem("pos:terkunci")).toBeNull();
+  });
+
+  // [rev 3.56] The lock screen's Keluar is how another cashier takes the till over. With a sale of the signed-in user in
+  // doubt it asks first, as the Keluar of the top bar does; the screen stays locked, so the check itself needs the password.
+  it("Keluar while a sale of this user is in doubt asks first; Batal stays locked and signed in; Keluar saja signs out and keeps the record", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    localStorage.setItem("pos:terkunci", "uid-kasir-1");
+    const ragu = { aksi: "simpan_nota" as const, toko: CV, tokos: [CV], kunci: kunciBaru(), muatan: { versi: 1 }, baris: 1, total: 95_000, waktu: SEKARANG.toISOString() };
+    expect(catatRagu("uid-kasir-1", ragu)).toBe(false);   // false = no record of this key was there before
+    pasang(a);
+    const kunci = await screen.findByRole("dialog", { name: "Layar terkunci" });
+    await u.click(within(kunci).getByRole("button", { name: "Keluar" }));
+    expect(kunci.textContent).toContain(PESAN_KELUAR_RAGU);
+    expect(kunci.textContent).toContain("Buka kunci dengan sandi untuk memeriksanya di Kasir.");
+    expect(a.penggunaKini()).toBe("uid-kasir-1");
+    expect(within(kunci).queryByRole("button", { name: "Keluar" })).toBeNull();
+    await u.click(within(kunci).getByRole("button", { name: "Batal" }));
+    expect(kunci.textContent).not.toContain(PESAN_KELUAR_RAGU);
+    expect(a.penggunaKini()).toBe("uid-kasir-1");
+    expect(screen.getByRole("dialog", { name: "Layar terkunci" })).toBeTruthy();
+    await u.click(within(kunci).getByRole("button", { name: "Keluar" }));
+    await u.click(within(kunci).getByRole("button", { name: "Keluar saja" }));
+    expect(await screen.findByRole("form", { name: "Masuk" })).toBeTruthy();
+    expect(a.penggunaKini()).toBeNull();
+    expect(daftarRagu("uid-kasir-1").map((r) => r.kunci)).toEqual([ragu.kunci]);
+  });
+
+  it("[rev 3.56] Keluar on the lock screen without a sale in doubt signs out at once, also when ANOTHER user has one", async () => {
+    const u = userEvent.setup();
+    const a = await masuk();
+    localStorage.setItem("pos:terkunci", "uid-kasir-1");
+    catatRagu("uid-lain-9", { aksi: "simpan_nota", toko: CV, tokos: [CV], kunci: kunciBaru(), muatan: { versi: 1 }, baris: 1, total: 1_000, waktu: SEKARANG.toISOString() });
+    pasang(a);
+    const kunci = await screen.findByRole("dialog", { name: "Layar terkunci" });
+    await u.click(within(kunci).getByRole("button", { name: "Keluar" }));
+    expect(await screen.findByRole("form", { name: "Masuk" })).toBeTruthy();
   });
 
   // [rev 3.7] (decision 192) The lock is kept where the signed-in session is kept: shared by every tab and

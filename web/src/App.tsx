@@ -1,8 +1,9 @@
 // Routes and the sign-in gate (7.1): nothing but the sign-in screen until Firebase Auth knows the user
 // and SiapaSaya has answered.
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import type { Adapter } from "./data/adapter.ts";
+import { adaRagu, PESAN_KELUAR_RAGU } from "./data/ragu.ts";
 import { adalahAdmin, Kerangka } from "./komponen/Kerangka.tsx";
 import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
 import { PenyediaApp, useApp } from "./konteks.tsx";
@@ -53,16 +54,31 @@ import { HalUtangSupplier } from "./hal/UtangSupplier.tsx";
 
 function Gerbang({ children }: { children: ReactNode }) {
   const { auth, saya, galatSaya, muatUlangSaya, adapter } = useApp();
+  // [rev 3.56] Keluar pressed while a sale of this user has an unknown outcome (data/ragu.ts): the uid it was asked for, so the
+  // question never shows to the next user
+  const [tanyaKeluar, setTanyaKeluar] = useState<string | null>(null);
   if (auth === undefined) return <p className="p-6 text-center text-slate-500">Memuat…</p>;
   if (auth === null) return <Masuk />;
   if (!saya) {
+    const tanya = tanyaKeluar === auth.uid;
+    const keluar = () => { setTanyaKeluar(null); void adapter.keluar(); };
     return (
       <div className="flex min-h-screen flex-col">
         <BannerKoneksi />
         <div className="m-auto flex max-w-sm flex-col gap-2 p-6">
           {galatSaya ? <PesanInfo warna="kuning">{galatSaya}</PesanInfo> : <p className="text-slate-500">Memuat…</p>}
           {galatSaya ? <Tombol onClick={() => void muatUlangSaya()}>Coba lagi</Tombol> : null}
-          <Tombol varian="kedua" onClick={() => void adapter.keluar()}>Keluar</Tombol>
+          {tanya ? (
+            <>
+              <PesanInfo warna="kuning">{PESAN_KELUAR_RAGU}</PesanInfo>
+              <div className="flex gap-2">
+                <Tombol varian="kedua" className="flex-1" onClick={() => setTanyaKeluar(null)}>Batal</Tombol>
+                <Tombol varian="kedua" className="flex-1" onClick={keluar}>Keluar saja</Tombol>
+              </div>
+            </>
+          ) : (
+            <Tombol varian="kedua" onClick={() => { if (adaRagu(auth.uid)) setTanyaKeluar(auth.uid); else keluar(); }}>Keluar</Tombol>
+          )}
         </div>
       </div>
     );

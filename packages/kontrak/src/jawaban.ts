@@ -40,6 +40,8 @@ export interface DataImporBarang {
     barang_baru: number;
     barang_diubah: number;
     satuan_baru: number;
+    /** [rev 3.56] existing units whose Isi a second load changed; absent in the answer of a database that is not updated yet */
+    satuan_diubah?: number;
     harga_baru: number;
     kode_toqoo_dipindah: { baris: number; kode_toqoo: string; dari_barang: string; dari_barang_id: string; ke_barang_id: string }[];
     /** Barang K names with no supplier yet: kept on the item and linked when that supplier is loaded (4.6) */

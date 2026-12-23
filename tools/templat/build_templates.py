@@ -55,6 +55,10 @@ Version 7 of templat-barang (Fri 11 Dec 2026): Barang gets column O 'Kembaran' (
 the other store; filled on the old-stock item, whose code ends with -P; an empty cell keeps the stored twin, import never
 clears it; spec rev 3.28, decision 300); Cek moves to P. The app reads the column by its header name and still accepts a
 version 5 or 6 file. No new Cek rule. No other sheet changed.
+Version 7 review (Wed 23 Dec 2026, spec rev 3.56): sheet Satuan flags a price of 0 (the entry check of the three price
+columns and the Cek text "Price must be whole rupiah, 1 or more (0 is not a price)"), because the import refuses it; an
+empty Tukang or Langganan price still means "no such price". No column changed, so the version stays 7 and a file that was
+filled in before this review loads as before.
 """
 import datetime
 import math
