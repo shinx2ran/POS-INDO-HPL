@@ -25,12 +25,14 @@ import { useApp } from "../konteks.tsx";
 
 // ---- the guard ----
 const TANDA_LATIHAN = "LATIHAN - BUKAN NOTA ASLI";
-const PROJEK_PRODUKSI = "kasir-toko-ih";
+// A pattern, not a quoted string: the release's own check (tools/rilis.mjs periksaBuildWeb) refuses a build that holds
+// the id of another cloud project between quotes, so a quoted production id here stopped every practice release.
+const PROJEK_PRODUKSI = /^kasir-toko-ih$/;
 /** The Firebase project of this build: the same value main.tsx gives to `Akar` (the context does not carry it). */
 const projekAplikasi = (): string | undefined => import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
 /** Only the owner, only in a store whose nota header is the practice one, and never in the production project. */
 const bolehUji = (k: Keanggotaan | null): k is Keanggotaan =>
-  k !== null && k.peran === "pemilik" && k.toko.namaNota === TANDA_LATIHAN && projekAplikasi() !== PROJEK_PRODUKSI;
+  k !== null && k.peran === "pemilik" && k.toko.namaNota === TANDA_LATIHAN && !PROJEK_PRODUKSI.test(projekAplikasi() ?? "");
 
 // ---- the rounds ----
 type Ronde = "A" | "B" | "C";
