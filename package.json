@@ -42,7 +42,7 @@
     "@google-cloud/cloud-sql-connector": "1.13.1",
     "@types/node": "24.19.4",
     "@types/pg": "8.23.1",
-    "firebase": "12.19.0",
+    "firebase": "13.5.1",
     "firebase-admin": "14.5.1",
     "firebase-tools": "15.38.1",
     "graphql": "16.15.0",
