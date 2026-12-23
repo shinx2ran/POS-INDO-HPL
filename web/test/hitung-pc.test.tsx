@@ -27,7 +27,7 @@ const barangUji = (id: string, o: Partial<BarangHitungPc> = {}): BarangHitungPc 
 });
 const isianDasar = (teks: string, catatan = "") => ({ jumlah: { "": teks }, catatan });
 const baris = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null = null, satuan: { id: string; satuan: string; isi: string; qty: string } | null = null): BarisKirimanPc => ({
-  noBaris, barangId, satuanJualId: satuan?.id ?? null, satuan: satuan?.satuan ?? null, isi: satuan?.isi ?? null, qty: satuan?.qty ?? null, area, qtyDasar, catatan,
+  noBaris, barangId, satuanJualId: satuan?.id ?? null, satuan: satuan?.satuan ?? null, isi: satuan?.isi ?? null, qty: satuan?.qty ?? null, area, qtyDasar, catatan, diketikPada: null,
 });
 
 const HPL = "HPL Putih Doff 0,8mm";
@@ -255,8 +255,9 @@ describe("sending", () => {
     // the list is in the item list's order (category, then code): Edging before HPL; qty as the database reads it (a dot); the note trimmed
     expect(aksiLog(a)[0]!.muatan).toEqual({
       versi: 1, stok_opname_id: id,
-      baris: [{ barang_id: edg.barangId, qty: "2.5", area: "Gudang", catatan: "sisa roll" }, { barang_id: hpl.barangId, qty: "12", area: "Gudang" }],
+      baris: [{ barang_id: edg.barangId, qty: "2.5", area: "Gudang", catatan: "sisa roll", umur_ms: 0 }, { barang_id: hpl.barangId, qty: "12", area: "Gudang", umur_ms: 0 }],
       berlaku_sebelum: { Gudang: null },   // no count of the area when the sheet was opened
+      waktu_kirim_pc: SEKARANG.toISOString(),   // [rev 3.56] with umur_ms, when each row was counted (hitung-pc-waktu.test.tsx)
     });
   });
 
@@ -431,7 +432,7 @@ describe("the review rules of 10 Dec (100 sends, 80-character note, order of the
 });
 
 describe("the sheet starts from the area's current count, whoever typed it", () => {
-  const NOTA = /^Isian diambil dari hitungan terakhir area ini \(oleh Sari Kasir, \d\d \w{3} 2026 \d\d:\d\d\)\. Ubah yang perlu, lalu kirim lagi\.$/;
+  const NOTA = /^Isian diambil dari hitungan terakhir area ini \(oleh Sari Kasir, \d\d \w{3} 2026 \d\d:\d\d\)\. Ubah yang perlu, lalu kirim lagi\. Baris yang tidak diubah tetap memakai waktu hitungan sebelumnya\. Baris yang diubah dianggap dihitung saat diubah\.$/;
   const nilai = (nama: string) => (screen.getByLabelText(`Jumlah ${nama}`) as HTMLInputElement).value;
   const catatan = (nama: string) => (screen.getByLabelText(`Catatan ${nama}`) as HTMLInputElement).value;
   const kirimTiga = async (u: ReturnType<typeof userEvent.setup>) => {
@@ -589,7 +590,7 @@ describe("any counter revises any area (decision 292)", () => {
     await waitFor(() => expect(nilai(HPL)).toBe("12"));
     expect(nilai(EDGING)).toBe("2,5");
     expect(nilai(PLY)).toBe("0");
-    expect(screen.getByText(/^Isian diambil dari hitungan terakhir area ini \(oleh Budi Senior, \d\d \w{3} 2026 \d\d:\d\d\)\. Ubah yang perlu, lalu kirim lagi\.$/)).toBeTruthy();
+    expect(screen.getByText(/^Isian diambil dari hitungan terakhir area ini \(oleh Budi Senior, \d\d \w{3} 2026 \d\d:\d\d\)\. Ubah yang perlu, lalu kirim lagi\. Baris yang tidak diubah tetap memakai waktu hitungan sebelumnya\. Baris yang diubah dianggap dihitung saat diubah\.$/)).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "Area" })).getByRole("button", { name: "Gudang (sudah dihitung)" })).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "Area" })).getByRole("button", { name: "Toko" })).toBeTruthy();
     const u = userEvent.setup();
@@ -979,9 +980,9 @@ describe("items counted in selling units (decision 292: no selling unit in the b
     const hpl = (await satuanDari(a, CV, "HPL-0001")).barangId;
     const muatan = aksiLog(a)[0]!.muatan as { baris: Record<string, unknown>[] };
     expect(muatan.baris).toEqual([
-      { barang_id: baut, satuan_jual_id: dus.id, qty: "2", area: "Gudang", catatan: "rak baut" },
-      { barang_id: baut, satuan_jual_id: pak.id, qty: "3", area: "Gudang" },
-      { barang_id: hpl, qty: "5", area: "Gudang" },
+      { barang_id: baut, satuan_jual_id: dus.id, qty: "2", area: "Gudang", catatan: "rak baut", umur_ms: 0 },
+      { barang_id: baut, satuan_jual_id: pak.id, qty: "3", area: "Gudang", umur_ms: 0 },
+      { barang_id: hpl, qty: "5", area: "Gudang", umur_ms: 0 },
     ]);
     expect(muatan.baris[2]).not.toHaveProperty("satuan_jual_id");   // a base-unit item names no unit
     await a.masuk(EMAIL.pemilik, "sandi123");

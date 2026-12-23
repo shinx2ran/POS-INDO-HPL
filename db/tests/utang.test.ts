@@ -140,6 +140,100 @@ describe("cash for goods (kaitkan_kas_pembelian, kas_tunai)", () => {
   });
 });
 
+// [rev 3.56] batalkan_pembelian frees the drawer cash attached to the cancelled bill (never more than the bill's credit)
+describe("batalkan_pembelian frees the drawer cash of the cancelled bill", () => {
+  const batalBeli = async (id: string, kunci = kunciBaru()) => aksiOk(k, PEMILIK, CV, "batalkan_pembelian", { versi: 1, pembelian_id: id,
+    alasan: "Supplier salah", persetujuan_id: await setuju(k, PEMILIK, CV, "batalkan_pembelian", {}, id) }, { ...o1, kunci });
+  const kas = async (mu: string): Promise<{ dikaitkan: number; sisa: number }> => {
+    const x = (await view("VKasPembelianTunai", "mutasi_uang_id = $1", [mu]))[0]!;
+    return { dikaitkan: Number(x.dikaitkan), sisa: Number(x.sisa) };
+  };
+  const saldoSup = async (id: string): Promise<{ utang: number; kredit: number }> => {
+    const x = (await view("VSaldoSupplier", "toko_id = $1 AND supplier_id = $2", [CV, id]))[0];
+    return { utang: Number(x?.utang ?? 0), kredit: Number(x?.kredit ?? 0) };
+  };
+  const bayarRek = async (id: string, jumlah: number) => (await aksiOk(k, PEMILIK, CV, "bayar_supplier", { versi: 1, supplier_id: SUP.non,
+    tempat: "rekening", jumlah, alokasi: [{ pembelian_id: id, jumlah }] }, o1)).data.pembayaran_supplier.id as string;
+
+  it("wrong supplier: cancelled, entered again under the right supplier with the same cash; both suppliers and the drawer end exact", async () => {
+    const benar = (await aksiOk(k, PEMILIK, CV, "simpan_supplier", { versi: 1, supplier: { id: null, nama: "Toko Lem Uji", pkp: false,
+      harga_termasuk_ppn: false } }, o1)).data.supplier.id as string;
+    const mu = await kasTunai(100_000);
+    const lampir = { cara_bayar: "tunai", kas_tunai: [{ mutasi_uang_id: mu, jumlah: 100_000 }] };
+    const [laci0, non0] = [await laci(), await saldoSup(SUP.non)];
+    const salah = await beliNon(100_000, lampir);
+    expect(await kas(mu)).toEqual({ dikaitkan: 100_000, sisa: 0 });
+
+    const kunci = kunciBaru();
+    const bt = await batalBeli(salah.id, kunci);
+    expect(await kas(mu), "the cash is free again").toEqual({ dikaitkan: 0, sisa: 100_000 });
+    expect(bt.data).toMatchObject({ pembelian: { id: salah.id, status: "dibalik" }, kredit_supplier: 0 });
+    expect(bt.peringatan.map((x: { kode: string }) => x.kode)).not.toContain("LEBIH_BAYAR_SUPPLIER");
+    expect(await sisaUtang(k, salah.id)).toBe(0);
+    expect(await saldoSup(SUP.non)).toEqual(non0);
+    const baris = (await k.query("SELECT id, sumber, jumlah::int, supplier_id, permintaan_aksi_id FROM alokasi_utang_supplier WHERE pembelian_id = $1 ORDER BY jumlah DESC",
+      [salah.id])).rows;
+    expect(baris).toMatchObject([{ sumber: "kas_tunai", jumlah: 100_000, supplier_id: SUP.non }, { sumber: "kas_tunai", jumlah: -100_000, supplier_id: SUP.non }]);
+    expect((await k.query("SELECT sesudah FROM log_audit WHERE tabel = 'alokasi_utang_supplier' AND rekaman_id = $1", [baris[1].id])).rows)
+      .toMatchObject([{ sesudah: { pembelian_id: salah.id, mutasi_uang_id: mu, jumlah: -100_000, sumber: "kas_tunai" } }]);
+
+    const baru = await beliNon(100_000, { supplier_id: benar, nomor_nota: salah.nomor_nota, ...lampir });
+    expect(await sisaUtang(k, baru.id), "the right bill, paid with the drawer cash").toBe(0);
+    expect(await saldoSup(benar)).toEqual({ utang: 0, kredit: 0 });
+    expect(await saldoSup(SUP.non)).toEqual(non0);
+    expect(await kas(mu)).toEqual({ dikaitkan: 100_000, sisa: 0 });
+    expect(await laci()).toBe(laci0);
+    // the same cash a second time is still refused
+    const lain = await beliNon(100_000, { supplier_id: benar });
+    expect(await aksi(k, PEMILIK, CV, "kaitkan_kas_pembelian", { versi: 1, mutasi_uang_id: mu, pembelian_id: lain.id, jumlah: 1 }, o1))
+      .toMatchObject({ kode: "KAS_SUDAH_DIKAITKAN", rincian: { sisa: 0 } });
+  });
+
+  it("cash and a transfer on one bill: only the cash of this bill is freed, the transfer stays a credit and is taken back by tarik", async () => {
+    const mu = await kasTunai(90_000);
+    const p = await beliNon(100_000, { kas_tunai: [{ mutasi_uang_id: mu, jumlah: 60_000 }] });
+    const q = await beliNon(30_000, { kas_tunai: [{ mutasi_uang_id: mu, jumlah: 30_000 }] });
+    const ps = await bayarRek(p.id, 40_000);
+    const bt = await batalBeli(p.id);
+    expect(bt.data.kredit_supplier).toBe(40_000);
+    expect(bt.peringatan).toContainEqual(expect.objectContaining({ kode: "LEBIH_BAYAR_SUPPLIER", rincian: { jumlah: 40_000 } }));
+    expect([await sisaUtang(k, p.id), await sisaUtang(k, q.id)]).toEqual([-40_000, 0]);
+    expect(await kas(mu)).toEqual({ dikaitkan: 30_000, sisa: 60_000 });
+    const s = await setuju(k, PEMILIK, CV, "batalkan_pembayaran_supplier", {}, ps);
+    await aksiOk(k, PEMILIK, CV, "batalkan_pembayaran_supplier", { versi: 1, pembayaran_supplier_id: ps, alasan: "Transfer gagal", persetujuan_id: s,
+      tarik: [{ pembelian_id: p.id, jumlah: 40_000 }] }, o1);
+    expect(await sisaUtang(k, p.id)).toBe(0);
+  });
+
+  it("never more than the credit the bill still has: two cash-outs of 60,000 and 40,000, 30,000 already taken back by a tarik", async () => {
+    const [m1, m2] = [await kasTunai(60_000), await kasTunai(40_000)];
+    const p = await beliNon(100_000, { kas_tunai: [{ mutasi_uang_id: m1, jumlah: 60_000 }, { mutasi_uang_id: m2, jumlah: 40_000 }] });
+    const lain = await beliNon(30_000);
+    const ps = await bayarRek(lain.id, 30_000);
+    const s = await setuju(k, PEMILIK, CV, "batalkan_pembayaran_supplier", {}, ps);
+    await aksiOk(k, PEMILIK, CV, "batalkan_pembayaran_supplier", { versi: 1, pembayaran_supplier_id: ps, alasan: "Salah", persetujuan_id: s,
+      tarik: [{ pembelian_id: p.id, jumlah: 30_000 }] }, o1);
+    const bt = await batalBeli(p.id);
+    expect(bt.data.kredit_supplier).toBe(0);
+    expect(await sisaUtang(k, p.id), "a reversed bill never shows owed").toBe(0);
+    const [k1, k2] = [await kas(m1), await kas(m2)];
+    expect(k1.sisa + k2.sisa).toBe(70_000);
+    expect(Math.min(k1.dikaitkan, k2.dikaitkan)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("koreksi_pembelian does not free it: the cash is carried to the replacement and stays attached", async () => {
+    const mu = await kasTunai(100_000);
+    const p = await beliNon(100_000, { kas_tunai: [{ mutasi_uang_id: mu, jumlah: 100_000 }] });
+    const pengganti = muatanBeli(SUP.non, BRG.trip, SJ.trip_lembar, "1", 100_000, { nomor_nota: p.nomor_nota, total_tampil: 100_000, catatan: "Koreksi" });
+    delete pengganti.versi;
+    const kor = await aksiOk(k, PEMILIK, CV, "koreksi_pembelian", { versi: 1, pembelian_id: p.id, alasan: "Catatan salah", pengganti,
+      persetujuan_id: await setuju(k, PEMILIK, CV, "koreksi_pembelian", { pengganti }, p.id) }, o1);
+    expect(kor.data).toMatchObject({ pindahan: 100_000, kredit_supplier: 0 });
+    expect([await sisaUtang(k, p.id), await sisaUtang(k, kor.data.pembelian_baru.pembelian.id)]).toEqual([0, 0]);
+    expect(await kas(mu)).toEqual({ dikaitkan: 100_000, sisa: 0 });
+  });
+});
+
 describe("bayar_supplier (4.8)", () => {
   it("from laci lowers the expected drawer and appears in the closing summary; from rekening touches no drawer", async () => {
     const a = await beliNon(600_000);
@@ -305,6 +399,27 @@ describe("batalkan_pembayaran_supplier (4.8)", () => {
     const j = await batal([{ pembelian_id: a.id, jumlah: 100_000 }]);
     expect(j.ok, j.kode).toBe(true);
     expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id), await sisaUtang(k, c.id)]).toEqual([100_000, 100_000, 50_000]);
+  });
+
+  it("[rev 3.56] without tarik a bill gives back at most what it has been paid: PEMBAYARAN_SUDAH_DIPINDAH, then the owner's tarik", async () => {
+    const [a, b] = [await beliNon(100_000), await beliNon(100_000)];
+    const bayar = async (id: string) => (await aksiOk(k, PEMILIK, CV, "bayar_supplier", { versi: 1, supplier_id: SUP.non, tempat: "rekening",
+      jumlah: 100_000, alokasi: [{ pembelian_id: id, jumlah: 100_000 }] }, o1)).data.pembayaran_supplier.id as string;
+    const [p1, p2] = [await bayar(a.id), await bayar(b.id)];
+    const batal = async (id: string, s: string, lain: Record<string, unknown> = {}) => aksi(k, PEMILIK, CV, "batalkan_pembayaran_supplier",
+      { versi: 1, pembayaran_supplier_id: id, alasan: "Transfer gagal", persetujuan_id: s, ...lain }, o1);
+    const s1 = await setuju(k, PEMILIK, CV, "batalkan_pembayaran_supplier", {}, p1);
+    const s2 = await setuju(k, PEMILIK, CV, "batalkan_pembayaran_supplier", {}, p2);
+    // payment 1 (of A) is taken back from B: B owes its whole total, A still shows paid
+    expect((await batal(p1, s1, { tarik: [{ pembelian_id: b.id, jumlah: 100_000 }] })).ok).toBe(true);
+    expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id)]).toEqual([0, 100_000]);
+    const j0 = await jejak(k);
+    const tolak = await batal(p2, s2);
+    expect(await sisaUtang(k, b.id), "a bill owes at most its own total").toBe(100_000);
+    expect(tolak).toMatchObject({ kode: "PEMBAYARAN_SUDAH_DIPINDAH", rincian: { tagihan: [{ id: b.id, nomor: b.nomor_nota, dipindah_ke: [] }] } });
+    expect(await jejak(k)).toEqual(j0);
+    expect((await batal(p2, s2, { tarik: [{ pembelian_id: a.id, jumlah: 100_000 }] })).ok).toBe(true);
+    expect([await sisaUtang(k, a.id), await sisaUtang(k, b.id)]).toEqual([100_000, 100_000]);
   });
 
   it("review R-E14: a paid freight bill reversed; its credit moved by kredit to a purchase (dari_pembagian_ongkir_id)", async () => {

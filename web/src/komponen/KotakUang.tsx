@@ -4,10 +4,17 @@
 // text nothing is reformatted and the caret is left alone (the text is formatted when the composition ends). Quantities, percentages, PINs, phone numbers and days do not use this box.
 import { type InputHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ketikUang } from "../data/uang-ketik.ts";
+import { uangMasukan } from "../data/waktu.ts";
 
 type Sifat = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "inputMode" | "type">;
 
-export function KotakUang({ value, onTeks, longgar = false, terima, ...sifat }: Sifat & { value: string; onTeks: (teks: string) => void; longgar?: boolean; terima?: (teks: string) => boolean }) {
+/**
+ * [rev 3.56] What a box without a `terima` of its own takes: an amount, but no comma at the end. Dropping that comma at once would turn a typed
+ * "1,5" into 15, and the typed price per unit refuses "1,5"; "50,000" is still taken, at its last digit. (InputUang does drop it.)
+ */
+const terimaBawaan = (t: string): boolean => uangMasukan(t) !== null && !t.trimEnd().endsWith(",");
+
+export function KotakUang({ value, onTeks, longgar = false, terima = terimaBawaan, ...sifat }: Sifat & { value: string; onTeks: (teks: string) => void; longgar?: boolean; terima?: (teks: string) => boolean }) {
   const kotak = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const menyusun = useRef(false);

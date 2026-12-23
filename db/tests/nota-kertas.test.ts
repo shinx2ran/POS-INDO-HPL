@@ -9,7 +9,7 @@ import type { DbUji } from "./hitung-bantu.ts";
 import {
   BRG, CV, type Jawaban, KASIR, KONSULTAN, type OpsiAksi, PEMILIK, PLG1, SENIOR, SJ, TOKO2, W0, W1, aksi, aksiOk, isiUji, kunciBaru,
 } from "./isi-uji.ts";
-import { type NotaUji, muatanNota, simpanNota } from "./jual-bantu.ts";
+import { type NotaUji, isiStok, muatanNota, simpanNota } from "./jual-bantu.ts";
 import { denganMasaTerkunci, jejakStok, mintaSetuju, muatOk, muatanPiutang, muatanStok, zodTerima } from "./saldo-bantu.ts";
 
 let db: DbUji;
@@ -349,5 +349,35 @@ describe("[rev 3.13] the store's brand and message", () => {
     await aksiOk(k, PEMILIK, CV, "simpan_toko", { versi: 1, merek_cetak: null, pesan_nota: null }, { waktu: W1 });
     expect((await k.query("SELECT toko_merek, toko_pesan_nota FROM nota WHERE id = $1", [j.data.nota.id])).rows[0])
       .toEqual({ toko_merek: "Contoh HPL", toko_pesan_nota: "Pesan kertas" });
+  });
+});
+
+describe("[rev 3.56] a paper nota under Stok minus 'blokir'", () => {
+  it("is saved with the shortage open and STOK_MINUS (the sale already happened); a till sale of the same item is still refused", async () => {
+    const om2 = (m: number): OpsiAksi => ({ waktu: `2027-02-03T04:${String(m).padStart(2, "0")}:00.000Z` });
+    const b = await aksiOk(k, PEMILIK, TOKO2, "simpan_barang", { versi: 1, barang: { id: null, kode: "KTB-1", nama: "Papan Uji Kertas", kategori: "Uji",
+      satuan_dasar: "lembar" }, satuan: [{ id: null, satuan: "lembar", isi: "1" }] }, { waktu: W0 });
+    const papan = (qty: string): NotaUji => ({ baris: [{ barang_id: b.data.barang.id, satuan_jual_id: b.data.satuan[0].id, qty }], bayar: "transfer" });
+    await aksiOk(k, PEMILIK, TOKO2, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: b.data.satuan[0].id, tingkat: "standar", harga: 130000 }] }, { waktu: W0 });
+    await isiStok(k, TOKO2, b.data.barang.id, "8", 90000);
+    await aksiOk(k, PEMILIK, TOKO2, "simpan_toko", { versi: 1, stok_minus: "blokir" }, om2(0));
+    try {
+      // the book holds 8; the app sells 5; then the paper nota of 5 from the same morning is typed in
+      const kasir = await simpanNota(k, PEMILIK, TOKO2, papan("5"), om2(1));
+      expect(kasir.ok, JSON.stringify([kasir.kode, kasir.rincian])).toBe(true);
+      const j = await simpanKertas({ nomor: "TPB-0001", tanggal: "2027-02-03", nota: papan("5"), uid: PEMILIK, toko: TOKO2, opsi: om2(2) });
+      expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+      expect(j.data.nota).toMatchObject({ asal: "kertas", nomor: "TPB-0001", total: 650000 });
+      expect(j.peringatan.map((p) => p.kode)).toEqual(["STOK_MINUS"]);
+      const m = await k.query("SELECT qty::text, terbuka FROM mutasi_stok WHERE nota_id = $1 ORDER BY terbuka", [j.data.nota.id]);
+      expect(m.rows).toEqual([{ qty: "-3.000", terbuka: false }, { qty: "-2.000", terbuka: true }]);
+      const s = await k.query("SELECT sum(qty)::text AS n FROM mutasi_stok WHERE barang_id = $1", [b.data.barang.id]);
+      expect(s.rows[0].n).toBe("-2.000");
+      const lagi = await simpanNota(k, PEMILIK, TOKO2, papan("1"), om2(3));
+      expect([lagi.kode, lagi.rincian]).toEqual(["STOK_TIDAK_CUKUP",
+        { baris: [{ barang_id: b.data.barang.id, kode: "KTB-1", butuh: "1.000", ada: "0.000" }] }]);
+    } finally {
+      await aksiOk(k, PEMILIK, TOKO2, "simpan_toko", { versi: 1, stok_minus: "peringatan" }, om2(4));
+    }
   });
 });

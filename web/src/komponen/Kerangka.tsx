@@ -5,14 +5,16 @@
 // survives closing; while it is not on show it is hidden and its keys are off (Kasir's `aktif`).
 // The practice copy and the dress rehearsal carry a bar with their nota header; the Persetujuan entry carries the number waiting.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { NavLink, Outlet, useLocation, useOutletContext } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate, useOutletContext } from "react-router";
 import { useApp } from "../konteks.tsx";
 import { Kasir, pesanKasirPenuh, type SebabKasir } from "../hal/Kasir.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { BannerVersi } from "./BannerVersi.tsx";
+import { adaRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { teksVersi } from "../data/versi.ts";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
+import { jebakTab } from "./useJebakFokus.ts";
 import { useJumlahPersetujuan } from "./useJumlahPersetujuan.ts";
 import { BannerKoneksi, PesanInfo, Tombol } from "./umum.tsx";
 import {
@@ -271,6 +273,8 @@ export function Kerangka() {
   const sempit = useSempit();
   const [ciutPc, setCiutPc] = useState(bacaCiut); // PC: narrow or full sidebar, remembered
   const [bukaHp, setBukaHp] = useState(false); // phone: the drawer is open
+  const [tanyaKeluar, setTanyaKeluar] = useState(false); // [rev 3.56] Keluar pressed while a sale is in doubt
+  const navigate = useNavigate();
   const lokasi = useLocation();
   const jalur = lokasi.pathname;
   // [rev 3.47] (decision 328) an admin is never at the till: no Kasir page and no quick Kasir in an admin store. A user who sells in another
@@ -457,7 +461,10 @@ export function Kerangka() {
         </nav>
         <div className="app-sisi-kaki">
           <span className="app-sisi-pengguna" title={`${saya?.nama ?? ""} · ${peran}`}>{saya?.nama} · {peran}</span>
-          <button type="button" className="app-sisi-keluar" title="Keluar" aria-label="Keluar" onClick={() => void adapter.keluar()}>
+          <button type="button" className="app-sisi-keluar" title="Keluar" aria-label="Keluar" onClick={() => {
+            // [rev 3.56] a sale whose outcome is unknown: the cashier is asked first (it stays on this device either way, data/ragu.ts)
+            if (adaRagu(saya?.uid)) { setBukaHp(false); setTanyaKeluar(true); } else void adapter.keluar();
+          }}>
             <span className="app-sisi-ikon" aria-hidden="true"><IkonKeluar /></span>
             <span className="app-sisi-teks">Keluar</span>
           </button>
@@ -516,6 +523,21 @@ export function Kerangka() {
             {jumlahBaris ? <span className="kasir-cepat-lencana" data-testid="lencana-kasir-cepat" aria-hidden="true">{jumlahBaris}</span> : null}
           </button>
         </>
+      ) : null}
+      {tanyaKeluar ? (
+        <div role="dialog" aria-modal="true" aria-label="Keluar" className="dialog-latar jangan-cetak fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={(e) => {
+            e.nativeEvent.stopPropagation();   // no key of the till (F9) acts under it
+            if (e.key === "Escape") setTanyaKeluar(false); else jebakTab(e);
+          }}>
+          <div className="dialog-panel w-full max-w-sm rounded bg-white p-4 shadow-xl">
+            <p>{PESAN_KELUAR_RAGU}</p>
+            <div className="mt-3 flex gap-2">
+              <Tombol autoFocus onClick={() => { setTanyaKeluar(false); navigate("/kasir"); }}>Periksa di Kasir</Tombol>
+              <Tombol varian="kedua" onClick={() => { setTanyaKeluar(false); void adapter.keluar(); }}>Keluar saja</Tombol>
+            </div>
+          </div>
+        </div>
       ) : null}
       <KunciLayar key={saya?.uid ?? ""} />
     </div>

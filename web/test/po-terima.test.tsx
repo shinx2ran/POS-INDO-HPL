@@ -165,6 +165,35 @@ describe("Terima barang: a receipt that matches its PO", () => {
   });
 });
 
+describe("[rev 3.56] Terima barang: a PO line removed and added again", () => {
+  it("is linked to the PO line again: it matches, the payload names the line and the PO is Selesai", async () => {
+    const u = userEvent.setup();
+    let po!: Po;
+    const a = await siap("pemilik@contoh.test", async (x) => { po = await buatPo(x); });
+    pasang(a, `/po/${po.id}`);
+    await terimaDariDetail(u, po, "INV-HPL-356");
+    const tambah = async (n: number) => {
+      await u.type(screen.getByLabelText("Cari barang"), "HPL-0001");
+      await u.click(await within(await screen.findByRole("list", { name: "Pilihan barang" })).findByRole("button", { name: /HPL-0001/ }));
+      await gantiQty(u, n, "3");
+      await u.type(screen.getByLabelText(`Harga baris ${n}`), "100000");
+    };
+    await u.click(screen.getByRole("button", { name: "Hapus baris 1" }));
+    await tambah(1);
+    expect(screen.getByTestId("po-baris-1").textContent).not.toContain(LABEL_BEDA.tidak_di_po);
+    expect(screen.getByTestId("cocok-po").textContent).toContain("Sesuai PO.");
+    // one PO line, one form line: the same item added once more is not linked to it
+    await tambah(2);
+    expect(screen.getByTestId("po-baris-2").textContent).toContain(LABEL_BEDA.tidak_di_po);
+    await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
+    await u.click(tombolSimpan());
+    await screen.findByText(/Pembelian INV-HPL-356 disimpan/);
+    expect((log(a, "simpan_pembelian")[0]!.muatan.baris as M[])[0]!.po_baris_id).toBe(po.baris[0]!.id);
+    const d = (await a.detailPo(CV, po.id))!;
+    expect({ status: d.po.status, sisa: Number(d.baris[0]!.qtySisa) }).toEqual({ status: "selesai", sisa: 0 });
+  });
+});
+
 describe("Terima barang: a difference", () => {
   it("more than open asks the owner first; the approved payload is the one sent, with the PO link", async () => {
     const u = userEvent.setup();

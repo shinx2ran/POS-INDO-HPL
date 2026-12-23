@@ -324,6 +324,94 @@ describe("Lanjutkan from the dialog", () => {
   }, 60_000);
 });
 
+// [rev 3.56] (6.3 rule 1) one key per held cart and status until an answer arrives: when the database took the cart but no answer came, the
+// next press replays the stored answer (with the cart) instead of asking anew and being refused.
+describe("[rev 3.56] Lanjutkan whose answer is lost", () => {
+  /** The database does it, but no answer of lanjutkan_nota_ditahan arrives while `putus`. */
+  function jawabanHilang(a: AdapterPalsu) {
+    const s = { putus: true, kunci: [] as string[] };
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => {
+      const j = await asli(...x);
+      if (x[0] !== "lanjutkan_nota_ditahan") return j;
+      s.kunci.push(x[2]);
+      if (s.putus) throw new GalatTransport("Failed to fetch");
+      return j;
+    };
+    return s;
+  }
+  async function siapSatu(u: U) {
+    const a = await masuk();
+    pasang(a);
+    await tahanKeranjang(u, a, "Pak Contoh", "lem", "hpl putih");
+    await waitFor(() => expect(tombolDitahan().textContent).toBe("Ditahan (1) (F8)"));
+    return { a, s: jawabanHilang(a) };
+  }
+
+  it("the next press in the dialog brings the cart into Kasir, on the same key", async () => {
+    const u = userEvent.setup();
+    const { a, s } = await siapSatu(u);
+    const d = await bukaDialog(u);
+    await u.click(await within(d).findByRole("button", { name: "Lanjutkan" }));
+    expect(await within(d).findByText("Tidak ada koneksi")).toBeTruthy();
+    expect(await a.notaDitahan(CV)).toHaveLength(0);   // the database has used it up
+    s.putus = false;
+    await u.click(within(d).getByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(baris()).toHaveLength(2));
+    expect(new Set(s.kunci).size).toBe(1);
+    await waitFor(() => expect(tombolDitahan().textContent).toBe("Ditahan (F8)"));
+  }, 60_000);
+
+  it("also after the dialog was closed and the list was read again: the cart stays in the list until its answer arrives", async () => {
+    const u = userEvent.setup();
+    const { s } = await siapSatu(u);
+    const d = await bukaDialog(u);
+    await u.click(await within(d).findByRole("button", { name: "Lanjutkan" }));
+    await within(d).findByText("Tidak ada koneksi");
+    await u.click(within(d).getByRole("button", { name: "Tutup" }));
+    s.putus = false;
+    // the full list (another screen part, its own read) offers it too, and brings it back
+    await u.click(tombolDitahan());
+    await u.click(within(await dialogDitahan()).getByRole("button", { name: "Buka daftar lengkap" }));
+    await waitFor(() => expect(lokasi()).toBe("/ditahan"));
+    expect(await screen.findByText("Pak Contoh")).toBeTruthy();
+    await u.click(await screen.findByRole("button", { name: "Lanjutkan" }));
+    await waitFor(() => expect(lokasi()).toBe("/kasir"));
+    await waitFor(() => expect(baris()).toHaveLength(2));
+    expect(new Set(s.kunci).size).toBe(1);
+    await waitFor(() => expect(tombolDitahan().textContent).toBe("Ditahan (F8)"));
+  }, 60_000);
+
+  it("Buang on such a cart: the database says it is finished, and it leaves the list", async () => {
+    const u = userEvent.setup();
+    const { s } = await siapSatu(u);
+    const d = await bukaDialog(u);
+    await u.click(await within(d).findByRole("button", { name: "Lanjutkan" }));
+    await within(d).findByText("Tidak ada koneksi");
+    s.putus = false;
+    await u.click(within(d).getByRole("button", { name: "Buka daftar lengkap" }));
+    await u.click(await screen.findByRole("button", { name: "Buang" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("NOTA_DITAHAN_SUDAH_SELESAI");
+    expect(await screen.findByText("Tidak ada nota ditahan")).toBeTruthy();
+    expect(screen.queryByText("Pak Contoh")).toBeNull();
+  }, 60_000);
+
+  it("Buang whose answer is lost: the next press replays it (no refusal) and the cart leaves the list", async () => {
+    const u = userEvent.setup();
+    const { a, s } = await siapSatu(u);
+    await u.click(screen.getByRole("link", { name: "Ditahan" }));
+    await u.click(await screen.findByRole("button", { name: "Buang" }));
+    expect(await screen.findByText("Tidak ada koneksi")).toBeTruthy();
+    s.putus = false;
+    await u.click(screen.getByRole("button", { name: "Buang" }));
+    expect(await screen.findByText("Tidak ada nota ditahan")).toBeTruthy();
+    expect(screen.queryByText(/NOTA_DITAHAN_SUDAH_SELESAI/)).toBeNull();
+    expect(screen.queryByText("Tidak ada koneksi")).toBeNull();
+    expect(new Set(s.kunci).size).toBe(1);
+    expect(await a.notaDitahan(CV)).toHaveLength(0);
+  }, 60_000);
+});
+
 describe("the Ditahan screen and the dialog resume a held cart the same way", () => {
   const FEB = new Date("2027-02-02T03:00:00Z");   // both stores sell
   const X_ID = id(901, "b");

@@ -11,7 +11,7 @@ import { bacaBarisPalsu } from "./palsu-asisten.ts";
 export const KODE_HITUNG_PALSU = "ContohKodeTautanHitungUntukDemoSaja01234567";
 export const AREA_HITUNG_PALSU = ["Gudang", "Toko"] as const;
 
-interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; area: string }
+interface BarisSimpan { barang_id: string; satuan_jual_id: string; qty: string; area: string; diketik_pada: string }
 
 /** The envelope of an answer of the count-link function (the fake has no request log of its own). */
 export function amplopHitung(aksi: string, kunci: string, ok: boolean, kode: string, data: unknown, rincian: M | null = null,
@@ -62,7 +62,7 @@ export class HitungPalsu {
   readonly barisAsisten: string[][] = [];
   /** whether the assistant is configured: false answers ASISTEN_TIDAK_TERSEDIA, as the function does without a key */
   asistenAktif = true;
-  /** the rows accepted from the sample link */
+  /** the rows accepted from the sample link, `diketik_pada` the count time as kirim_hitung stores it */
   barisTerima: BarisSimpan[] = [];
   /** "Tautan sudah dipakai": the sample link has had its count sent */
   private dipakai: { kunci: string; sidik: string; jawaban: Jawaban<DataKirimHitung> } | null = null;
@@ -111,7 +111,11 @@ export class HitungPalsu {
   }
 
   private async bukaIsi(kode: string, perangkat: string): Promise<HasilBukaTautan> {
-    if (kode !== KODE_HITUNG_PALSU) return this.dinamis?.buka(kode, perangkat) ?? { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
+    const waktu_server = this.sekarang().toISOString();      // [rev 3.56] with every ok, as the function
+    if (kode !== KODE_HITUNG_PALSU) {
+      const h = this.dinamis?.buka(kode, perangkat) ?? { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_TIDAK_BERLAKU", null) };
+      return h.jawaban.ok ? { ...h, waktu_server } : h;
+    }
     if (this.dipakai) return { jawaban: this.amplop("buka_tautan_hitung", "", false, "TAUTAN_SUDAH_DIPAKAI", null) };
     const data: DataBukaTautanHitung = {
       tautan: {
@@ -120,7 +124,7 @@ export class HitungPalsu {
         toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun", stok_opname_id: this.opnameId, hitung_ulang: this.hitungUlang,
       },
     };
-    return { jawaban: this.amplop("buka_tautan_hitung", "fresh", true, "OK", data), barang: this.daftar() };
+    return { jawaban: this.amplop("buka_tautan_hitung", "fresh", true, "OK", data), barang: this.daftar(), waktu_server };
   }
 
   async kirim(m: MasukanKirimTautan): Promise<HasilKirimTautan> {
@@ -128,7 +132,7 @@ export class HitungPalsu {
     this.kiriman.push(structuredClone(m));
     const aksi = "kirim_hitung";
     if (m.kode !== KODE_HITUNG_PALSU) return this.dinamis?.kirim(m) ?? { jawaban: this.amplop(aksi, m.kunci, false, "TAUTAN_TIDAK_BERLAKU", null) };
-    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.baris]);
+    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.selisih_jam_ms, m.baris]);
     // a send replays by its key (4.2): the stored answer; another key after use is TAUTAN_SUDAH_DIPAKAI
     if (this.dipakai) {
       if (this.dipakai.kunci === m.kunci) {
@@ -144,13 +148,23 @@ export class HitungPalsu {
       // a refusal binds nothing: the same key may be sent again
       return { jawaban: this.amplop(aksi, m.kunci, false, salah[0]!.kode, null, { indeks: salah[0]!.indeks, baris: salah }) };
     }
-    // a phone clock more than 2 minutes off the fake's clock: every row is flagged (the routine clamps only
-    // the rows that fall outside the link's window; the fake does not model the window)
-    const geser = Math.abs(this.sekarang().getTime() - Date.parse(m.waktu_kirim_ponsel));
-    const peringatan: Jawaban["peringatan"] = geser > 120_000
-      ? [{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "", rincian: { jumlah_baris: m.baris.length } }]
+    // [rev 3.56] step 4: the shift is the offset measured at the open; without it arrival minus waktu_kirim_ponsel, and
+    // then every row is marked when that is over 2 minutes. A row later than now is clamped and marked; the sample
+    // count has no start, so the lower clamp is not modelled.
+    const kini = this.sekarang().getTime();
+    let geser = m.selisih_jam_ms ?? kini - Date.parse(m.waktu_kirim_ponsel);
+    if (Math.abs(geser) <= 120_000) geser = 0;
+    const ragu = m.selisih_jam_ms === undefined && geser !== 0;
+    let disesuaikan = 0;
+    this.barisTerima = m.baris.map((r) => {
+      const ketik = Date.parse(r.diketik_pada) + geser;
+      if (ragu || ketik > kini) disesuaikan += 1;
+      return { barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim(),
+        diketik_pada: new Date(Math.min(ketik, kini)).toISOString() };
+    });
+    const peringatan: Jawaban["peringatan"] = disesuaikan
+      ? [{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "", rincian: { jumlah_baris: disesuaikan } }]
       : [];
-    this.barisTerima = m.baris.map((r) => ({ barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim() }));
     const data: DataKirimHitung = { tautan_hitung_id: this.tautanId, jumlah_baris: m.baris.length, diterima_pada: this.sekarang().toISOString() };
     const j = this.amplop(aksi, m.kunci, true, "OK", data, null, peringatan);
     this.dipakai = { kunci: m.kunci, sidik, jawaban: j };

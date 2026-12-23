@@ -7,8 +7,9 @@
 //   buka   {metode, kode, perangkat}
 //          -> lookup by hash; buka_tautan_hitung under a fresh key every time (_cek_tautan decides every open);
 //             only on a fresh ok: the store's active items (names, codes, categories, units; no price, cost or
-//             stock). Answer {jawaban, barang?}.
-//   kirim  {metode, kode, perangkat, kunci, waktu_kirim_ponsel, baris}
+//             stock). Answer {jawaban, barang?, waktu_server?}; [rev 3.56] waktu_server is this function's clock as it
+//             answers (ISO), from which the page measures how wrong the phone's clock is.
+//   kirim  {metode, kode, perangkat, kunci, waktu_kirim_ponsel, selisih_jam_ms?, baris}
 //          -> lookup by hash; kirim_hitung under the phone's key (a resend replays). Answer {jawaban}.
 //
 // Throttle (7.6, per instance, in memory): (a) per client IP, 20 non-ok answers (lookup misses and link
@@ -35,7 +36,7 @@
 //   * buka and kirim both answer an object {jawaban, barang?} so the page reads one shape.
 // The functions never log req.data, the code or the device secret; each logs {metode, kode, ms} only.
 import { createHmac, randomUUID } from "node:crypto";
-import { BarisHitungMuatan, Id, type Jawaban, PESAN_KODE, Waktu } from "@pos/kontrak";
+import { BarisHitungMuatan, Id, type Jawaban, PESAN_KODE, SelisihJam, Waktu } from "@pos/kontrak";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getDataConnect } from "firebase-admin/data-connect";
 import { type CallableRequest, HttpsError } from "firebase-functions/https";
@@ -148,13 +149,15 @@ const Rahasia43 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const PERMINTAAN = z.discriminatedUnion("metode", [
   z.object({ metode: z.literal("buka"), kode: Rahasia43, perangkat: Rahasia43 }),
   z.object({ metode: z.literal("kirim"), kode: Rahasia43, perangkat: Rahasia43, kunci: Id, waktu_kirim_ponsel: Waktu,
-    baris: z.array(BarisHitungMuatan).min(1).max(1500) }),
+    selisih_jam_ms: SelisihJam, baris: z.array(BarisHitungMuatan).min(1).max(1500) }),
 ]);
 
 export type PermintaanTautan = Pick<CallableRequest<unknown>, "data"> & { rawRequest?: { ip?: string; headers?: Record<string, unknown> } };
 export interface HasilTautan {
   jawaban: Jawaban;
   barang?: BarangTautan[];
+  /** [rev 3.56] with `barang`: the function's clock at the moment it answers (ISO) */
+  waktu_server?: string;
 }
 
 /** [rev 3.10] (decision 246) The client's IP, the throttle's key: the rightmost X-Forwarded-For entry, the one
@@ -330,7 +333,7 @@ const PEMBATAS = new PembatasTautan();
 
 export interface OpsiTautan {
   pembatas?: PembatasTautan;
-  /** the function's clock (ms), for the throttle only */
+  /** the function's clock (ms), for the throttle, CariTautan and [rev 3.56] waktu_server */
   sekarang?: () => number;
   /** the environment the app's origins are read from at request time (default process.env) */
   env?: Lingkungan;
@@ -403,7 +406,8 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
     const j = await dalamTenggat(d.metode === "buka"
       ? portal.ajukanAksiTautan(aksi, uid, t.toko_id, randomUUID(), { versi: 1, tautan_hitung_id: t.id, perangkat_hash })
       : portal.ajukanAksiTautan(aksi, uid, t.toko_id, d.kunci, { versi: 1, tautan_hitung_id: t.id, perangkat_hash,
-        waktu_kirim_ponsel: d.waktu_kirim_ponsel, baris: d.baris }), tenggat);
+        waktu_kirim_ponsel: d.waktu_kirim_ponsel, ...(d.selisih_jam_ms === undefined ? {} : { selisih_jam_ms: d.selisih_jam_ms }),
+        baris: d.baris }), tenggat);
     log(j.kode);
     if (!j.ok) {
       pembatas.gagalIp(ip, sekarang);
@@ -411,7 +415,11 @@ export async function tanganiTautan(req: PermintaanTautan, portal: PortalTautan,
       return { jawaban: j };
     }
     pembatas.berhasil(jalanTautan, d.metode, sekarang);
-    if (d.metode === "buka" && j.ulangan === false) return { jawaban: j, barang: await dalamTenggat(portal.daftarBarangTautan(t.toko_id), tenggat) };
+    if (d.metode === "buka" && j.ulangan === false) {
+      const barang = await dalamTenggat(portal.daftarBarangTautan(t.toko_id), tenggat);
+      // [rev 3.56] read last, so the time spent here is not taken for an error of the phone's clock
+      return { jawaban: j, barang, waktu_server: new Date((opsi.sekarang ?? Date.now)()).toISOString() };
+    }
     return { jawaban: j };
   } catch (e) {
     if (e instanceof HttpsError) throw e;

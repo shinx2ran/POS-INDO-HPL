@@ -406,6 +406,33 @@ describe("Cetak PO (A4)", () => {
     }
   });
 
+  it("[rev 3.56] the sheet of a PO that is not in force says its status; an approved or received one says none", async () => {
+    let ids!: [string, string | null][];
+    const a = await siap("pemilik@contoh.test", async (x) => {
+      const akhiri = (nama: string, idPo: string) => aksiOk(x, nama, { versi: 1, po_id: idPo, alasan: "Salah barang" });
+      const disetujui = await buatPo(x);
+      const batal = await buatPo(x);
+      await akhiri("batalkan_po", batal.id);
+      const tutup = await buatPo(x);
+      await akhiri("tutup_po", tutup.id);
+      const selesai = await buatPo(x, { qty: "1" });
+      await aksiOk(x, "simpan_pembelian", muatanTerima(selesai, "INV-HPL-357", "1", 100_000, 111_000));
+      penuh(x);
+      await x.masuk("admin@contoh.test", "sandi123");
+      const menunggu = await buatPo(x);
+      const tolak = await buatPo(x);
+      await x.masuk("pemilik@contoh.test", "sandi123");
+      await aksiOk(x, "putuskan_po", { versi: 1, po_id: tolak.id, keputusan: "ditolak", catatan: null });
+      ids = [[disetujui.id, null], [selesai.id, null], [batal.id, "Dibatalkan"], [tutup.id, "Ditutup"], [menunggu.id, "Menunggu persetujuan"], [tolak.id, "Ditolak"]];
+    });
+    for (const [idPo, status] of ids) {
+      const v = pasang(a, `/po/${idPo}`);
+      const lembar = await screen.findByRole("region", { name: "Lembar PO" });
+      expect(within(lembar).queryByTestId("cetak-status-po")?.textContent ?? null).toBe(status);
+      v.unmount();
+    }
+  });
+
   it("a store that is not PKP prints no NPWP", async () => {
     let po: Awaited<ReturnType<typeof buatPo>> | null = null;
     const a = await siap("pemilik@contoh.test", async (x) => {

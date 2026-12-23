@@ -4,7 +4,7 @@
 import { MUATAN } from "@pos/kontrak";
 import { describe, expect, it } from "vitest";
 import {
-  bacaHarga, barisKonfirmasi, formBaru, formDari, hitungPerubahan, isiMasukan, isiTampil, muatanHarga, muatanSimpan, type SatuanHarga, SUPPLIER_KOSONGKAN, teksHarga,
+  aturAktifkanLagi, bacaHarga, barisKonfirmasi, formBaru, formDari, hitungPerubahan, isiMasukan, isiTampil, muatanHarga, muatanSimpan, type SatuanHarga, SUPPLIER_KOSONGKAN, teksHarga,
 } from "../src/data/barang-form.ts";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import { rupiah } from "../src/data/waktu.ts";
@@ -316,5 +316,16 @@ describe("the item form's active flags from the catalogue's combined flag", () =
     expect(f.aktifTidakPasti).toBe(true);
     // nothing can be sent from flags that are not known: saving with nothing else changed sends nothing
     expect(muatanSimpan(f)).toEqual({ muatan: null, masalah: "Tidak ada yang berubah" });
+  });
+  it("[rev 3.56] 'Aktifkan lagi' sends the item's flag and the flag of every stored unit; taken back, nothing is sent", () => {
+    const r = rows();
+    for (const x of r) x.aktif = false;
+    const f = aturAktifkanLagi(formDari(r), true);
+    expect(muatanSimpan(f)).toEqual({ muatan: null, masalah: "Centang paling sedikit satu satuan yang dijual lagi" });
+    f.satuan[1]!.aktif = true;
+    const m = muatanSimpan(f).muatan;
+    expect(m).toEqual({ versi: 1, barang: { id: ID_B, aktif: true }, satuan: [{ id: ID_S1, satuan: "lembar", isi: "1", aktif: false }, { id: ID_S2, satuan: "dus", isi: "12", aktif: true }] });
+    sah("simpan_barang", m);
+    expect(muatanSimpan(aturAktifkanLagi(f, false))).toEqual({ muatan: null, masalah: "Tidak ada yang berubah" });
   });
 });

@@ -4,6 +4,7 @@
 // [rev 3.13] The store's brand (merek), when set, is the first line, centred, in the brand font (Racing Sans
 // One, bundled through @fontsource and imported once in main.tsx; class merek-cetak in app.css). Footer lines
 // are keyed by position: the owner's message may hold two equal lines.
+import { JENIS_PERSETUJUAN_KASIR } from "@pos/kontrak";
 import type { KwitansiCetak, NotaCetak } from "../data/cetak.ts";
 import { labelPindahLaci } from "../data/kas-kantor.ts";
 import { labelJenisKas } from "../data/sesi-kas.ts";
@@ -119,12 +120,20 @@ function DaftarRingkas({ judul, baris }: { judul: string; baris: BarisRingkas[] 
   );
 }
 
+/**
+ * [rev 3.56] The approvals the slip may name: the till's own kinds, as the database's list in _ringkasan_sesi. Kept here too, so that an answer of
+ * a database not yet updated never puts a purchase, supplier or payroll figure on a paper the kasir prints.
+ */
+const JENIS_DI_KASIR: ReadonlySet<string> = new Set([...JENIS_PERSETUJUAN_KASIR, "nota_kertas", "pindah_uang"]);
+/** [rev 3.56] The kinds whose nilai_banding is the approved amount itself; for a discount, freight, price, level or tempo approval it is the cart's total. */
+const JENIS_BERNILAI: ReadonlySet<string> = new Set(["koreksi", "batalkan", "kas_keluar", "nota_kertas", "pindah_uang"]);
+
 /** What the slip reads of the answer; every list may be missing (an older stored answer). */
 interface IsiRingkasan {
-  per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number;
+  per_jenis?: Record<string, number>; jumlah_nota?: number; total_penjualan?: number; nota_hari_lalu_diakhiri?: number;
   koreksi_batal?: { nomor: string; jenis: string; nota_pengganti?: string | null; alasan?: string | null }[];
   persetujuan?: { jenis_aksi: string; nomor?: string | null; nilai_banding?: number | null; keputusan?: string; catatan?: string | null; sendiri?: boolean }[];
-  kas_keluar?: { jenis: string; jumlah: number; catatan?: string | null }[];
+  kas_keluar?: { jenis: string; jumlah: number; catatan?: string | null; nomor?: string | null }[];
   bayar_supplier?: { supplier_nama: string; jumlah: number; referensi?: string | null }[];
   diskon?: { nomor: string; jumlah: number }[];
   tempo_hari_ini?: { nomor: string; pembeli_nama: string; jumlah: number }[];
@@ -132,7 +141,7 @@ interface IsiRingkasan {
 
 /**
  * The closing summary (tutup_sesi_kas answer) on the same 80 mm page: the figures, then what needs the owner's eye. Every number is
- * the answer's own; nothing is added up here. Staff are never named: the answer holds only their ids, and only the owner may read names.
+ * the answer's own; only the day's net sales is worked out here (one subtraction). Staff are never named: the answer holds only their ids, and only the owner may read names.
  * `r.toko.nama_nota` is added by Kas harian (the answer does not carry the store's header).
  */
 export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string, unknown> }) {
@@ -140,6 +149,7 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
   const ring = (r.ringkasan ?? {}) as IsiRingkasan;
   const namaNota = (r.toko as { nama_nota?: string } | undefined)?.nama_nota;
   const f = (n: number | null | undefined) => (n ?? 0).toLocaleString("id-ID");
+  const hariLalu = ring.nota_hari_lalu_diakhiri ?? 0;
   // [rev 3.38] a session closed automatically was not counted: uang_dihitung and selisih are null, never printed as 0
   const fDihitung = (n: number | null | undefined) => (n === null ? "Tidak dihitung" : f(n));
   return (
@@ -149,24 +159,30 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
       {sesi.ditutup_pada ? <div className="text-center">Ditutup {waktuTampil(sesi.ditutup_pada)}</div> : null}
       <div className="garis" />
       <table className="w-full"><tbody>
-        <tr><td>Jumlah nota</td><td className="text-right">{ring.jumlah_nota ?? 0}</td></tr>
-        <tr><td>Total penjualan</td><td className="text-right">{f(ring.total_penjualan)}</td></tr>
+        <tr><td>Jumlah nota</td><td className="text-right whitespace-nowrap">{ring.jumlah_nota ?? 0}</td></tr>
+        <tr><td>Total penjualan</td><td className="text-right whitespace-nowrap">{f(ring.total_penjualan)}</td></tr>
+        {/* [rev 3.56] a replacement made today counts in full above, so the earlier day's nota it replaces (or a cancelled one) is taken off here */}
+        {hariLalu > 0 ? <>
+          <tr><td>Nota hari lalu yang diganti/dibatalkan hari ini</td><td className="text-right whitespace-nowrap align-bottom">{f(-hariLalu)}</td></tr>
+          <tr><td>Penjualan bersih hari ini</td><td className="text-right whitespace-nowrap">{f((ring.total_penjualan ?? 0) - hariLalu)}</td></tr>
+        </> : null}
         {/* [rev 3.49] (decision 340) a transfer with the office cash is named by its direction ("Pindah ke kas kantor" / "Pindah dari kas kantor") */}
-        {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k === "pindah" ? labelPindahLaci(v) : k.replaceAll("_", " ")}</td><td className="text-right">{f(v)}</td></tr>)}
-        <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right">{f(sesi.uang_seharusnya)}</td></tr>
-        <tr><td>Uang dihitung</td><td className="text-right">{fDihitung(sesi.uang_dihitung)}</td></tr>
-        <tr className="font-bold"><td>Selisih</td><td className="text-right">{fDihitung(sesi.selisih)}</td></tr>
+        {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k === "pindah" ? labelPindahLaci(v) : k.replaceAll("_", " ")}</td><td className="text-right whitespace-nowrap">{f(v)}</td></tr>)}
+        <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right whitespace-nowrap">{f(sesi.uang_seharusnya)}</td></tr>
+        <tr><td>Uang dihitung</td><td className="text-right whitespace-nowrap">{fDihitung(sesi.uang_dihitung)}</td></tr>
+        <tr className="font-bold"><td>Selisih</td><td className="text-right whitespace-nowrap">{fDihitung(sesi.selisih)}</td></tr>
       </tbody></table>
       <DaftarRingkas judul="Nota diganti atau dibatalkan" baris={(ring.koreksi_batal ?? []).map((k) => ({
         nomor: k.nomor, teks: k.jenis === "dibatalkan" ? "Dibatalkan" : "Diganti", nomorLain: k.nota_pengganti, catatan: k.alasan,
       }))} />
       {/* a request its own asker turned down is `sendiri` too, but nothing was approved */}
-      <DaftarRingkas judul="Persetujuan atas permintaan sendiri" baris={(ring.persetujuan ?? []).filter((p) => p.sendiri === true && p.keputusan !== "ditolak").map((p) => ({
-        nomor: p.nomor, teks: JUDUL_JENIS[p.jenis_aksi] ?? p.jenis_aksi.replaceAll("_", " "), ...(p.nilai_banding ? { nilai: f(p.nilai_banding) } : {}), catatan: p.catatan,
+      <DaftarRingkas judul="Persetujuan atas permintaan sendiri" baris={(ring.persetujuan ?? []).filter((p) => p.sendiri === true && p.keputusan !== "ditolak" && JENIS_DI_KASIR.has(p.jenis_aksi)).map((p) => ({
+        nomor: p.nomor, teks: JUDUL_JENIS[p.jenis_aksi] ?? p.jenis_aksi.replaceAll("_", " "), ...(p.nilai_banding && JENIS_BERNILAI.has(p.jenis_aksi) ? { nilai: f(p.nilai_banding) } : {}), catatan: p.catatan,
       }))} />
       {/* the same group as "Keluar" on Kas harian: supplier payments belong to it; a bank deposit and a transfer to the office cash do not (decision 340) */}
+      {/* [rev 3.56] jumlah is minus the drawer's own sign: a cancelled commission comes with a negative jumlah and reads "Pembatalan komisi" */}
       <DaftarRingkas judul="Kas keluar" baris={[
-        ...(ring.kas_keluar ?? []).map((k) => ({ teks: awalBesar(labelJenisKas(k.jenis)), nilai: f(k.jumlah), catatan: k.catatan })),
+        ...(ring.kas_keluar ?? []).map((k) => ({ nomor: k.nomor, teks: awalBesar(labelJenisKas(k.jenis, -k.jumlah)), nilai: f(k.jumlah), catatan: k.catatan })),
         ...(ring.bayar_supplier ?? []).map((b) => ({ teks: `${labelJenisKas("bayar_supplier")} ${b.supplier_nama}`, nilai: f(b.jumlah), catatan: b.referensi })),
       ]} />
       <DaftarRingkas judul="Diskon" baris={(ring.diskon ?? []).map((d) => ({ nomor: d.nomor, nilai: f(d.jumlah) }))} />

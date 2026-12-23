@@ -16,7 +16,7 @@ import {
   BATAS_BARIS_KIRIM, bacaQty, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, gabungDaftar, hapusKunci, hapusSimpanan,
   type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan, type KirimTertunda, kunciSimpanan,
   type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, simpanKode, type Simpanan,
-  simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan,
+  simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurSelisihJam,
 } from "../data/hitung.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { denganBatas, kunciBaru } from "../data/kirim.ts";
@@ -32,6 +32,8 @@ const teksKode = (kode: string): string =>
   (kode === "KETIKAN_SALAH" ? "Tulis angka saja, misalnya 12 atau 12,5" : PESAN_KODE[kode] ?? PESAN_KODE.GALAT_SISTEM ?? kode);
 /** The text of an entry that is not valid: the reader's own sentence when it made one, else the code's. */
 const teksQtySalah = (q: { kode: string; pesan?: string }): string => q.pesan ?? teksKode(q.kode);
+/** [rev 3.56] On a recount link: its rows replace the area's earlier ones, so an item left out counts for nothing there. */
+const PESAN_HITUNG_ULANG = "Hitung ulang: hitung SEMUA barang di area ini. Hitungan lama area ini diganti; barang yang tidak diisi tidak dipakai lagi.";
 const PESAN_KUNCI = "Pengiriman sebelumnya belum pasti. Kirim ulang dulu; setelah ada jawaban, Anda bisa mengubah hitungan.";
 const kunciIsian = (area: string, barangId: string) => `${area}\u0000${barangId}`;
 const sibukGalat = (e: unknown): boolean => e instanceof GalatTransport && (e.kode === "resource-exhausted" || e.message === "SIBUK");
@@ -141,13 +143,18 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     setBuka({ s: "memuat" });
     void (async () => {
       try {
+        const dikirim = Date.now();
         const h = await adapter.bukaTautanHitung(kode, perangkat);
+        const tiba = Date.now();
         if (batal) return;
         if (h.jawaban.ok && h.jawaban.data) {
           const info = h.jawaban.data.tautan;
           const daftar = h.barang ?? [];
           const peta = new Map(daftar.map((b) => [b.barang_id, b]));
-          const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area, stok_opname_id: info.stok_opname_id };
+          // [rev 3.56] kept with the list (written with its next change), so a reload does not lose it
+          const selisih_jam_ms = ukurSelisihJam(h.waktu_server, dikirim, tiba, simpananRef.current.tautan?.selisih_jam_ms);
+          const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area, stok_opname_id: info.stok_opname_id,
+            ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }) };
           metaRef.current = meta;
           setBuka({ s: "ok", info, barang: daftar });
           setAreaAktif((a) => a ?? info.area[0] ?? null);
@@ -276,7 +283,10 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       const baris = susunBaris(simpanan.isian, barang);
       // [rev 3.12] over the function's cap: refused here, before a key is made (the summary says so)
       if (!baris || baris.length > BATAS_BARIS_KIRIM) return;
-      t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), baris, tak_pasti: true };
+      // [rev 3.56] the offset measured at the open is frozen with the body: never measured again on a resend
+      const selisih_jam_ms = metaRef.current?.selisih_jam_ms;
+      t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }), baris,
+        tak_pasti: true };
       ubahSimpanan((s) => ({ ...s, kirim: t }));
     } else if (!t.tak_pasti) {
       t = { ...t, tak_pasti: true };
@@ -384,6 +394,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       <Kerangka>
         <h1 className="text-xl font-bold">Periksa hitungan</h1>
         <p className="text-sm text-slate-700">{info.toko_nama} · {info.judul} · {info.nama_penghitung}</p>
+        {info.hitung_ulang ? <Kotak warna="kuning">{PESAN_HITUNG_ULANG}</Kotak> : null}
         {info.area.map((a) => {
           const daftar = terisi.filter((x) => x.area === a);
           return (
@@ -437,6 +448,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <p className="text-sm text-slate-700">{info.toko_nama}</p>
         <p className="text-sm text-slate-700">Penghitung: <span className="font-semibold">{info.nama_penghitung}</span></p>
       </header>
+      {info.hitung_ulang ? <Kotak warna="kuning">{PESAN_HITUNG_ULANG}</Kotak> : null}
       <div role="group" aria-label="Tampilan" className="flex gap-2">
         {([["chat", "Chat"], ["daftar", "Daftar"]] as const).map(([v, nama]) => (
           <button key={v} type="button" aria-pressed={tampilan === v} onClick={() => setTampilan(v)}

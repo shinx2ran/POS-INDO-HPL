@@ -1005,8 +1005,18 @@ export class PembelianPalsu {
         const idB = String(m.pembelian_id).toLowerCase();
         const total = this.pembelian.find((b) => b.id === idB && b.tokoId === c.toko && b.jenis === "pembelian")?.total ?? 0;
         const r = this.balikPembelian(c, idB, alasan, String(m.persetujuan_id), "batalkan_pembelian", total, { rujukan_id: idB });
-        if (r.dibayar > 0) per("LEBIH_BAYAR_SUPPLIER", { jumlah: r.dibayar });
-        return { pembelian: { id: idB, status: "dibalik" }, pembalikan_id: r.pembalikanId, kredit_supplier: r.dibayar, penyelesaian: [] };
+        // [rev 3.56] the drawer cash attached to this bill is freed: a negative kas_tunai allocation per cash-out, up to the bill's credit
+        let kredit = r.dibayar;
+        const kas = new Map<string, number>();
+        for (const x of this.alokasi) if (x.pembelianId === idB && x.sumber === "kas_tunai") kas.set(x.mutasiId!, (kas.get(x.mutasiId!) ?? 0) + x.jumlah);
+        for (const [mu, jumlah] of kas) {
+          const j = Math.min(jumlah, kredit);
+          if (j <= 0) continue;
+          this.alokasiBaru(c, r.lama.supplierId, { pembelian_id: idB, pembagian_ongkir_id: null }, -j, "kas_tunai", null, mu, null);
+          kredit -= j;
+        }
+        if (kredit > 0) per("LEBIH_BAYAR_SUPPLIER", { jumlah: kredit });
+        return { pembelian: { id: idB, status: "dibalik" }, pembalikan_id: r.pembalikanId, kredit_supplier: kredit, penyelesaian: [] };
       }
       case "koreksi_pembelian": {
         const alasan = this.alasan(m);
@@ -1482,7 +1492,8 @@ export class PembelianPalsu {
         const t = this.tagihan(c.toko, d)!;
         const keluar = this.alokasi.some((x) => x.sumber === "pindahan" && x.jumlah < 0 && x.pembelianId === a.pembelianId && x.ongkirId === a.ongkirId
           && x.waktu >= ps.waktu && x.aksi !== ps.aksi);
-        if (t.dibalik || keluar) {
+        // [rev 3.56] or the bill has been paid less than what is taken back (an earlier tarik took it)
+        if (t.dibalik || keluar || t.total - t.sisa < a.jumlah) {
           pindah.push({ id: dokKunci(d), nomor: t.nomor, dipindah_ke: [...new Set(this.alokasi.filter((y) => y.sumber === "pindahan" && y.jumlah > 0
             && ((a.pembelianId && y.dariPembelianId === a.pembelianId) || (a.ongkirId && y.dariOngkirId === a.ongkirId)))
             .map((y) => (y.pembelianId ?? y.ongkirId)!))] });

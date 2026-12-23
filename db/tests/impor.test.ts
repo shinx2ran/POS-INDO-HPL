@@ -24,8 +24,8 @@ const imporPelanggan = (pelanggan: Baris[], uid = PEMILIK) =>
 const galat = (j: { kode: string; rincian: { baris?: { lembar: string; baris: number; kolom: string; kode: string }[] } }) =>
   (j.rincian?.baris ?? []).map((g) => `${g.lembar}:${g.baris}:${g.kolom}:${g.kode}`);
 // every key of the kontrak report types, so an answer key added or dropped on one side fails here
-const KUNCI_LAPORAN_BARANG = Object.keys({ barang_baru: 1, barang_diubah: 1, satuan_baru: 1, harga_baru: 1, kode_toqoo_dipindah: 1,
-  supplier_belum_cocok: 1, peringatan: 1 } satisfies Record<keyof DataImporBarang["laporan"], 1>).sort();
+const KUNCI_LAPORAN_BARANG = Object.keys({ barang_baru: 1, barang_diubah: 1, satuan_baru: 1, satuan_diubah: 1, harga_baru: 1, kode_toqoo_dipindah: 1,
+  supplier_belum_cocok: 1, peringatan: 1 } satisfies Record<keyof DataImporBarang["laporan"] | "satuan_diubah", 1>).sort();
 const KUNCI_LAPORAN_PELANGGAN = Object.keys({ pelanggan_baru: 1, pelanggan_diubah: 1, syarat_baru: 1, syarat_diubah: 1, diturunkan: 1,
   peringatan: 1 } satisfies Record<keyof DataImporPelanggan["laporan"], 1>).sort();
 const brg = async (kode: string) => (await k.query("SELECT * FROM barang WHERE kode_kunci = lower($1)", [kode])).rows[0];

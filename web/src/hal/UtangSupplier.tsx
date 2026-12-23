@@ -12,7 +12,7 @@
 // locked; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible. It comes back frozen after leaving
 // the screen (the form as it was sent is kept in the intent's display copy), and an ok that landed meanwhile is shown once on return.
 import type { Aksi, DataBayarSupplier, Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PembayaranSupplierBaris, SaldoSupplier, TagihanSupplier } from "../data/jenis.ts";
 import { labelTempat } from "../data/label-laporan.ts";
 import { dokTagihan, usulTarik } from "../data/pembelian.ts";
@@ -93,6 +93,11 @@ function IsiUtang() {
   const [pilih, setPilih] = useState<string>(pulih?.supplierId ?? "");
   const [tagihan, setTagihan] = useState<TagihanSupplier[]>([]);
   const [bayarList, setBayarList] = useState<PembayaranSupplierBaris[]>([]);
+  // [rev 3.56] the bills and payments on screen are always the chosen supplier's: an answer for another supplier, or an older read of this
+  // one, is dropped, and `muat` says whether the chosen supplier's rows are on screen yet
+  const dipilih = useRef(pilih);
+  const bacaKe = useRef(0);
+  const [muat, setMuat] = useState<"memuat" | "siap" | "gagal">("memuat");
   const [isi, setIsi] = useState<Record<string, number>>(pulih?.isi ?? {});
   // a restored request shows the place it was sent with (also "laci" for a member who became admin since: the resend sends the stored payload)
   const [tempat, setTempat] = useState<Tempat>(pulih?.tempat ?? "rekening");
@@ -122,11 +127,14 @@ function IsiUtang() {
     else setPesan(h.pesan);
   }, [adapter, baca, toko]);
   const muatSupplier = useCallback(async (sid: string) => {
-    if (!sid) { setTagihan([]); setBayarList([]); return; }
+    if (!sid || sid !== dipilih.current) return;
+    const ke = ++bacaKe.current;
     const h = await baca(() => Promise.all([adapter.tagihanSupplier(toko, sid), adapter.daftarPembayaranSupplier(toko, geserHari(hari, -365))]));
-    if (!h.ok) return setPesan(h.pesan);
+    if (ke !== bacaKe.current || sid !== dipilih.current) return;
+    if (!h.ok) { setMuat((m) => (m === "siap" ? m : "gagal")); return setPesan(h.pesan); }
     setTagihan(h.nilai[0]);
     setBayarList(h.nilai[1].filter((p) => p.supplierId === sid));
+    setMuat("siap");
   }, [adapter, baca, toko, hari]);
   useEffect(() => { void muatSaldo(); }, [muatSaldo]);
   useEffect(() => { void muatSupplier(pilih); }, [muatSupplier, pilih]);
@@ -281,9 +289,21 @@ function IsiUtang() {
               <td><Tombol varian="kedua" aria-label={`Buka ${s.supplierNama}`} disabled={kunciForm} onClick={() => {
                 setHasil(null);
                 setTolak(null);
-                // another supplier starts an empty form; the one already open keeps what was typed
-                if (s.supplierId !== pilih) { setIsi({}); setKredit(KREDIT_KOSONG); }
-                setPilih(s.supplierId);
+                setPesan(null);
+                // another supplier starts an empty form with no row of the previous one; the one already open keeps what was typed and is read again
+                if (s.supplierId !== pilih) {
+                  dipilih.current = s.supplierId;
+                  setIsi({});
+                  setKredit(KREDIT_KOSONG);
+                  setTagihan([]);
+                  setBayarList([]);
+                  setBatal(null);
+                  setMuat("memuat");
+                  setPilih(s.supplierId);
+                } else {
+                  setMuat((m) => (m === "gagal" ? "memuat" : m));
+                  void muatSupplier(s.supplierId);
+                }
               }}>Buka</Tombol></td>
             </tr>
           ))}
@@ -326,7 +346,7 @@ function IsiUtang() {
                 <label className="flex flex-col">Catatan<input aria-label="Catatan pembayaran" maxLength={200} className="rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
                 <Tombol disabled={jumlah <= 0} onClick={bayar}>{senior ? "Minta persetujuan & bayar" : "Bayar"} {rupiah(jumlah)}</Tombol>
               </div>
-            ) : <p className="text-slate-500">Tidak ada tagihan yang belum lunas.</p>}
+            ) : <p className="text-slate-500">{muat === "siap" ? "Tidak ada tagihan yang belum lunas." : muat === "gagal" ? "Tagihan belum terbaca. Tekan Buka lagi." : "Memuat…"}</p>}
             {pemilik && lebih.length && owed.length ? (
               <div className="flex flex-wrap items-end gap-2 border-t pt-2">
                 <label className="flex flex-col">Pakai kredit dari
@@ -377,7 +397,7 @@ function IsiUtang() {
       ) : null}
       {batal?.tahap === "minta" ? (
         <DialogPersetujuan toko={toko} jenisAksi="batalkan_pembayaran_supplier" rujukanId={batal.p.id} rincian={{ jumlah: batal.p.jumlah, tempat: batal.p.tempat }}
-          alasanAwal={batal.alasan} keterangan={`Pembayaran ${rupiah(batal.p.jumlah)} ${tanggalTampil(batal.p.tanggal)}`} onTutup={() => setBatal({ ...batal, tahap: "alasan" })}
+          alasanAwal={batal.alasan} keterangan={`${batal.p.supplierNama} · Pembayaran ${rupiah(batal.p.jumlah)} ${tanggalTampil(batal.p.tanggal)}`} onTutup={() => setBatal({ ...batal, tahap: "alasan" })}
           onDisetujui={(pid) => void kirimBatal(batal, pid, null)} />
       ) : null}
       {batal?.tahap === "tarik" ? (

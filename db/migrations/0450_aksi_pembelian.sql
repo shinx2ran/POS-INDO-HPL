@@ -1362,9 +1362,15 @@ BEGIN
 END $$;
 
 -- batalkan_pembelian (4.6): {versi, pembelian_id, alasan, persetujuan_id}.
+-- [rev 3.56] The drawer cash attached to the cancelled bill (sumber 'kas_tunai') is freed: one negative kas_tunai
+-- allocation per cash-out, oldest attachment first, together never more than the credit the bill still has (part of it may
+-- have been taken back by a tarik). The cash can then be attached to the purchase entered again, also under another
+-- supplier. Only here: koreksi_pembelian carries the payment to the replacement. kredit_supplier and
+-- LEBIH_BAYAR_SUPPLIER give the credit that is left after it.
 CREATE OR REPLACE FUNCTION _aksi_batalkan_pembelian(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_pid uuid; v_total bigint; v_r jsonb; v_peringatan jsonb := '[]';
+  v_sup uuid; v_kredit bigint; v_k record; v_j bigint; v_ida uuid;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -1374,17 +1380,29 @@ BEGIN
   v_pid := _m_uuid(m, 'persetujuan_id', true, 'persetujuan_id');
   PERFORM _kunci_toko(v_toko);
   PERFORM _cek_masa_terbuka(v_toko, (ctx ->> 'tanggal')::date);
-  SELECT total INTO v_total FROM pembelian WHERE id = v_id AND toko_id = v_toko AND jenis = 'pembelian';
+  SELECT total, supplier_id INTO v_total, v_sup FROM pembelian WHERE id = v_id AND toko_id = v_toko AND jenis = 'pembelian';
   v_r := _balik_pembelian(ctx, v_id, v_alasan, v_pid, 'batalkan_pembelian', coalesce(v_total, 0),
     jsonb_build_object('rujukan_id', v_id));
-  IF (v_r ->> 'dibayar')::bigint > 0 THEN
-    v_peringatan := jsonb_build_array(_peringatan('LEBIH_BAYAR_SUPPLIER', jsonb_build_object('jumlah', (v_r ->> 'dibayar')::bigint)));
+  -- [rev 3.56] free the drawer cash of this bill, up to its credit
+  v_kredit := (v_r ->> 'dibayar')::bigint;
+  FOR v_k IN SELECT a.mutasi_uang_id, sum(a.jumlah)::bigint AS jumlah FROM alokasi_utang_supplier a
+              WHERE a.pembelian_id = v_id AND a.sumber = 'kas_tunai'
+              GROUP BY a.mutasi_uang_id HAVING sum(a.jumlah) > 0 ORDER BY min(a.dibuat_pada), a.mutasi_uang_id LOOP
+    v_j := least(v_k.jumlah, v_kredit);
+    EXIT WHEN v_j <= 0;
+    v_ida := _alokasi_supplier(ctx, v_toko, v_sup, jsonb_build_object('pembelian_id', v_id), -v_j, 'kas_tunai', NULL, v_k.mutasi_uang_id, NULL);
+    PERFORM _audit(ctx, v_toko, 'alokasi_utang_supplier', v_ida::text, NULL, jsonb_build_object('pembelian_id', v_id,
+      'pembagian_ongkir_id', NULL, 'mutasi_uang_id', v_k.mutasi_uang_id, 'jumlah', -v_j, 'sumber', 'kas_tunai'));
+    v_kredit := v_kredit - v_j;
+  END LOOP;
+  IF v_kredit > 0 THEN
+    v_peringatan := jsonb_build_array(_peringatan('LEBIH_BAYAR_SUPPLIER', jsonb_build_object('jumlah', v_kredit)));
   END IF;
   IF jsonb_array_length(v_r -> 'penyelesaian') > 0 THEN
     v_peringatan := v_peringatan || jsonb_build_array(_peringatan('STOK_MINUS_DISELESAIKAN', jsonb_build_object('barang', v_r -> 'penyelesaian')));
   END IF;
   RETURN jsonb_build_object('data', jsonb_build_object('pembelian', jsonb_build_object('id', v_id, 'status', 'dibalik'),
-      'pembalikan_id', v_r -> 'pembalikan_id', 'kredit_supplier', (v_r ->> 'dibayar')::bigint, 'penyelesaian', v_r -> 'penyelesaian'),
+      'pembalikan_id', v_r -> 'pembalikan_id', 'kredit_supplier', v_kredit, 'penyelesaian', v_r -> 'penyelesaian'),
     'peringatan', v_peringatan);
 END $$;
 
@@ -1909,6 +1927,8 @@ END $$;
 -- [Builder decisions] "A pindahan row out of a bill made after the payment" is one written by a later action
 -- (another permintaan_aksi, at or after the payment's instant). tarik is accepted whenever it is sent, within the
 -- caps of step 6 ([rev 3.8] decision 221: a bill not reversed gives back at most what it has been paid).
+-- [rev 3.56] The same cap holds without tarik: a bill that has been paid less than the amount to take back (an earlier
+-- tarik took this money from it) is PEMBAYARAN_SUDAH_DIPINDAH too, and the owner chooses the tarik.
 CREATE OR REPLACE FUNCTION _aksi_batalkan_pembayaran_supplier(ctx jsonb, m jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_id uuid; v_alasan text; v_setuju uuid; v_ps pembayaran_supplier; v_sesi uuid;
@@ -1947,7 +1967,9 @@ BEGIN
     FOR v_a IN SELECT a.pembelian_id, a.pembagian_ongkir_id, a.jumlah FROM alokasi_utang_supplier a
                 WHERE a.pembayaran_supplier_id = v_id ORDER BY a.dibuat_pada, a.id LOOP
       v_t := _tagihan(v_toko, v_a.pembelian_id, v_a.pembagian_ongkir_id);
-      IF (v_t ->> 'dibalik')::boolean OR EXISTS (
+      IF (v_t ->> 'dibalik')::boolean
+         OR (v_t ->> 'total')::bigint - (v_t ->> 'sisa')::bigint < v_a.jumlah      -- [rev 3.56] paid less than what is taken back
+         OR EXISTS (
            SELECT 1 FROM alokasi_utang_supplier x WHERE x.sumber = 'pindahan' AND x.jumlah < 0
               AND x.pembelian_id IS NOT DISTINCT FROM v_a.pembelian_id AND x.pembagian_ongkir_id IS NOT DISTINCT FROM v_a.pembagian_ongkir_id
               AND x.dibuat_pada >= v_ps.waktu AND x.permintaan_aksi_id IS DISTINCT FROM v_ps.permintaan_aksi_id) THEN

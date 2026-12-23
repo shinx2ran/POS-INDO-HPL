@@ -398,13 +398,20 @@ export interface RingkasanSesi {
   /** signed sum of the session's drawer rows per jenis */
   per_jenis: Record<string, number>;
   jumlah_nota: number;
+  /** the notas dated that day that have not ended; a replacement made today of an earlier day's nota counts in full */
   total_penjualan: number;
+  /** [rev 3.56] the totals of the notas dated before the session's day that were replaced or cancelled on it (0 when none);
+   *  total_penjualan minus this is the day's net sales, as Laporan penjualan. Optional: an older answer has none. */
+  nota_hari_lalu_diakhiri?: number;
   diskon: { nomor: string; jumlah: number; persetujuan_id: string | null }[];
   ongkir_disetujui: { nomor: string; ongkir: number; persetujuan_id: string }[];
+  /** [rev 3.56] only the till's own kinds (never a purchase, supplier payment, office expense or payroll approval) */
   persetujuan: { id: string; jenis_aksi: string; nomor: string | null; nilai_banding: number | null; diminta_oleh: string;
     diputuskan_oleh: string; keputusan: string; cara: string; catatan: string | null; sendiri: boolean }[];
+  /** jumlah is positive for money out; [rev 3.56] a cancelled commission payment ('komisi_dibayar') is a row with a negative
+   *  jumlah, and `nomor` is the nota of the row (a refund; optional: an older answer has none). */
   kas_keluar: { jenis: string; jumlah: number; catatan: string | null; dibuat_oleh: string; persetujuan_id: string | null;
-    utang_supplier_lama: boolean }[];
+    utang_supplier_lama: boolean; nomor?: string | null }[];
   bayar_supplier: { supplier_nama: string; jumlah: number; referensi: string | null; dibuat_oleh: string }[];
   /** [rev 3.49] (decision 340) the drawer's transfers with the office cash: jumlah signed (plus from kas, minus to kas).
    *  Optional: a ringkasan printed before rev 3.49 has none. */

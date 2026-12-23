@@ -348,7 +348,7 @@ describe("the cash-out form", () => {
     pasang(a, "/kas");
     await u.click(await screen.findByRole("button", { name: "Kas keluar" }));
     const pilih = screen.getByLabelText("Jenis kas keluar");
-    expect(within(pilih).getAllByRole("option").map((o) => o.textContent)).toEqual(["Biaya", "Pembelian tunai", "Prive", "Lainnya"]);
+    expect(within(pilih).getAllByRole("option").map((o) => o.textContent)).toEqual(["Biaya", "Pembelian tunai", "Prive", "Pengembalian barang Toqoo", "Lainnya"]);
     expect(a).toBeTruthy();
   });
 });

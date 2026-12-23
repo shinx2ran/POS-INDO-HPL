@@ -1,7 +1,7 @@
 // The count-link phone page's own logic (spec 4.9, 7.6): the device secret, the link code from the address,
 // the kept list (localStorage), the quantity entry rule and the shapes the two function calls speak.
 // Nothing here knows about sign-in: the page is the one route served without it.
-import type { DataBukaTautanHitung, DataKirimHitung, Jawaban } from "@pos/kontrak";
+import { type DataBukaTautanHitung, type DataKirimHitung, type Jawaban, SELISIH_JAM_MAKS_MS } from "@pos/kontrak";
 
 // ---- what the function sends and takes (functions/src/tautan-hitung.ts) ----
 
@@ -30,6 +30,8 @@ export type InfoTautanHitung = DataBukaTautanHitung["tautan"];
 export interface HasilBukaTautan {
   jawaban: Jawaban<DataBukaTautanHitung>;
   barang?: BarangTautanHitung[];
+  /** [rev 3.56] the function's clock as it answered an ok (ISO) */
+  waktu_server?: string;
 }
 
 /** One row of kirim_hitung (kontrak's BarisHitungMuatan): qty is text with up to 3 decimals. */
@@ -46,6 +48,8 @@ export interface MasukanKirimTautan {
   perangkat: string;
   kunci: string;
   waktu_kirim_ponsel: string;
+  /** [rev 3.56] server time minus phone time, measured when the link was opened (ukurSelisihJam) */
+  selisih_jam_ms?: number;
   baris: BarisKirimHitung[];
 }
 
@@ -104,6 +108,26 @@ export const simpanKode = (kode: string): void => {
   } catch { /* the page still works until it is reloaded */ }
 };
 
+// ---- [rev 3.56] the phone's clock ----
+
+/** An open whose answer took longer than this on the phone's clock measures nothing (the phone slept, or its clock was
+ *  set meanwhile). It is the 2 minutes under which kirim_hitung treats an offset as none. */
+const UKUR_JAM_MAKS_MS = 120_000;
+
+/**
+ * [rev 3.56] Server time minus phone time, in whole milliseconds, when the answer of an open arrives. Measured at the
+ * open and never at a send: a send may arrive long after it was made, and that delay is not an error of the clock.
+ * `tersimpan` (the offset kept with the list) stands when this open measured none. An offset over 24 hours is not
+ * sent (kirim_hitung refuses it): undefined, and the database then goes by the time of the send and marks the rows.
+ */
+export function ukurSelisihJam(waktuServer: string | undefined, dikirim: number, tiba: number, tersimpan?: number): number | undefined {
+  const server = Date.parse(waktuServer ?? "");
+  const lama = tiba - dikirim;
+  if (Number.isNaN(server) || lama < 0 || lama > UKUR_JAM_MAKS_MS) return tersimpan;
+  const selisih = server - tiba;
+  return Math.abs(selisih) <= SELISIH_JAM_MAKS_MS ? selisih : undefined;
+}
+
 // ---- the kept list (per link) ----
 
 /** A short fingerprint of the code (cyrb53), so the code itself is not a storage key. Not a secret-keeping
@@ -139,6 +163,8 @@ export interface IsianHitung {
 export interface KirimTertunda {
   kunci: string;
   waktu_kirim_ponsel: string;
+  /** [rev 3.56] frozen with the key like the rest of the body: a resend that arrives late says the same */
+  selisih_jam_ms?: number;
   baris: BarisKirimHitung[];
   /** [rev 3.12] (decision 260) true from the first try until a definite answer (a refusal): the send may have
    *  arrived, so the list is locked and only a resend with this key is allowed */
@@ -157,6 +183,8 @@ export interface MetaTautan {
   judul: string;
   area: string[];
   stok_opname_id?: string;
+  /** [rev 3.56] the phone's clock offset of the newest open that measured one */
+  selisih_jam_ms?: number;
 }
 
 // ---- the chat (decisions 277-279): kept with the typed list of the link ----

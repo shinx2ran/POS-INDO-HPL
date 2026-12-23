@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALASAN_TOKO_LAIN, bagiBagian, bandingkanHarga, BATAS_BYTE_BAGIAN, cekBarang, desimalTeks, type GrupItem, JUDUL_BARANG, JUDUL_HARGA, type KatalogDikenal, kodeTokoDariLabel, LEMBAR_BARANG,
-  LEMBAR_HARGA, muatanBagian, periksaJudul,
+  LEMBAR_HARGA, muatanBagian, periksaJudul, tandaiUbahIsi,
 } from "../src/data/barang-impor.ts";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import { type Sel, SelTandai } from "../src/data/xlsx.ts";
@@ -468,12 +468,25 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     ]);
   });
 
-  it("counts a change to 0 and a price in an inactive unit, and an older file shows the old prices coming back", () => {
+  it("counts a price in an inactive unit, and an older file shows the old prices coming back; a price of 0 is never compared: it is no price", () => {
     const k: KatalogDikenal = { CV: [rk("ZZ-A", "lembar", { hargaStandar: 150000, aktif: false })] };
     const lama = bandingkanHarga(grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 100000 })]), k);
     expect(lama.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 100000]]);
-    const nol = bandingkanHarga(grupDari([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 0 })]), k);
-    expect(nol.perubahan.map((p) => [p.lama, p.baru])).toEqual([[150000, 0]]);
+    // [rev 3.56] a Standar of 0 is a bad row; a tier of 0 is left out of the row that is sent and listed
+    const std = cek([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 0 })]);
+    expect([std.grup, std.hargaNol, alasan(std, LEMBAR_HARGA, 2).map((x) => [x.kolom, x.alasan])]).toEqual([[], [], [["D", "Harga Standar harus lebih dari 0"]]]);
+    const nol = cek([barang("ZZ-A")], [satuan("ZZ-A", "lembar", { standar: 150000, tukang: 0, langganan: "0" })]);
+    expect(nol.hargaNol.map((x) => [x.toko, x.baris, x.kode, x.satuan, x.tingkat])).toEqual([["CV", 2, "ZZ-A", "lembar", "Tukang"], ["CV", 2, "ZZ-A", "lembar", "Langganan"]]);
+    expect([nol.grup[0]!.harga, Object.keys(nol.grup[0]!.satuan[0]!).sort()]).toEqual([1, ["a", "b", "baris", "c", "d"]]);
+    expect(bandingkanHarga(nol.grup, k).perubahan).toEqual([]);
+  });
+
+  it("[rev 3.56] lists the Isi of a stored unit that changes, active or not, never a new unit's; tandaiUbahIsi marks exactly those rows", () => {
+    const g = grupDari([barang("ZZ-A"), barang("ZZ-N")], [satuan("ZZ-A", "lembar"), satuan("zz-a", "DUS", { isi: "2,5", standar: 1100000 }), satuan("ZZ-A", "ikat", { isi: 5 }), satuan("ZZ-N", "lembar")]);
+    const x = bandingkanHarga(g, { CV: [rk("ZZ-A", "lembar", { isi: "1.000" }), rk("ZZ-A", "dus", { isi: "12.000", aktif: false, hargaStandar: 1100000 })] });
+    expect(x.perubahanIsi).toEqual([{ toko: "CV", baris: 3, kode: "ZZ-A", nama: "Barang Katalog ZZ-A", satuan: "dus", lama: 12, baru: 2.5 }]);
+    expect(tandaiUbahIsi(g, x.perubahanIsi).flatMap((y) => y.satuan).map((r) => [r.baris, (r as Record<string, unknown>).ubah_isi])).toEqual([[2, undefined], [3, true], [4, undefined], [5, undefined]]);
+    expect(g.flatMap((y) => y.satuan).some((r) => "ubah_isi" in r)).toBe(false);
   });
 
   it("reads the catalogue's unit name with the same trim as the file's cells (spaces, tabs, line breaks, U+00A0), not JavaScript's", () => {
@@ -490,7 +503,7 @@ describe("the file against the catalogue (bandingkanHarga)", () => {
     expect(bandingkanHarga(g, katalog).perubahan).toEqual([]);
     expect(bandingkanHarga(g, katalog).perToko.CV).toMatchObject({ hargaBerubah: 0, hargaSama: 1 });
     expect(bandingkanHarga(g, {}).perToko.CV).toMatchObject({ tersedia: false, hargaSama: 0, hargaBaru: 0 });
-    expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [] });
+    expect(bandingkanHarga([], katalog)).toEqual({ perToko: {}, perubahan: [], perubahanIsi: [] });
   });
 });
 

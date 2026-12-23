@@ -703,7 +703,7 @@ describe("Barang: the grid against prices that changed meanwhile", () => {
 });
 
 describe("Barang: the active flags are shown only as far as the catalogue knows them", () => {
-  it("an active item whose units are all off reads 'Nonaktif (barang atau satuannya)' and its form offers no tick that cannot work", async () => {
+  it("an active item whose units are all off reads 'Nonaktif (barang atau satuannya)' and its form offers only 'Aktifkan lagi'", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test", (x) => matikan(x, "LEM-0001", {}));
     expect(await teksBaris("LEM-0001")).toContain("Nonaktif (barang atau satuannya)");
@@ -723,6 +723,39 @@ describe("Barang: the active flags are shown only as far as the catalogue knows 
     expect(await teksBaris("SKR-0430")).not.toContain("(nonaktif)");
     const f = await bukaUbah(u, "SKR-0430");
     expect(within(f).queryByLabelText("Aktif")).toBeNull();
+  });
+
+  it("[rev 3.56] an item switched off in the form is switched on again with 'Aktifkan lagi'; its only unit is ticked by itself", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    let f = await bukaUbah(u, "SKR-0430");
+    await u.click(within(f).getByLabelText("Aktif"));
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    await screen.findByText("Barang SKR-0430 disimpan");
+    await waitFor(async () => expect(await teksBaris("SKR-0430")).toContain("Nonaktif (barang atau satuannya)"));
+    f = await bukaUbah(u, "SKR-0430");
+    await u.click(within(f).getByLabelText("Aktifkan lagi"));
+    expect(within(f).getByLabelText<HTMLInputElement>("Satuan 1 aktif").checked).toBe(true);
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    await waitFor(async () => expect((await satuanDari(a, CV, "SKR-0430")).aktif).toBe(true));
+    const sj = await satuanDari(a, CV, "SKR-0430");
+    expect(log(a, "simpan_barang").at(-1)!.muatan).toEqual({ versi: 1, barang: { id: sj.barangId, aktif: true }, satuan: [{ id: sj.satuanJualId, satuan: sj.satuan, isi: "1", aktif: true }] });
+    await waitFor(async () => expect(await teksBaris("SKR-0430")).not.toContain("Nonaktif"));
+  });
+
+  it("[rev 3.56] with several units the owner ticks those to sell again (at least one); a unit left unticked is saved as off", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", (x) => matikan(x, "LEM-0001", { barang: true }));
+    const f = await bukaUbah(u, "LEM-0001");
+    await u.click(within(f).getByLabelText("Aktifkan lagi"));
+    expect([1, 2].map((i) => within(f).getByLabelText<HTMLInputElement>(`Satuan ${i} aktif`).checked)).toEqual([false, false]);
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    expect(await screen.findByText("Centang paling sedikit satu satuan yang dijual lagi")).toBeTruthy();
+    expect(log(a, "simpan_barang")).toHaveLength(1);        // only the set-up above
+    await u.click(within(f).getByLabelText("Satuan 1 aktif"));
+    await u.click(within(f).getByRole("button", { name: "Simpan barang" }));
+    await screen.findByText("Barang LEM-0001 disimpan");
+    expect([(await satuanDari(a, CV, "LEM-0001", "kaleng")).aktif, (await satuanDari(a, CV, "LEM-0001", "dus")).aktif]).toEqual([true, false]);
   });
 
   it("an item with one active unit is known to be active: its off unit is off by itself and can be ticked", async () => {

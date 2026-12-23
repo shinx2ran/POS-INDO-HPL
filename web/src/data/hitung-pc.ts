@@ -1,7 +1,7 @@
 // Counting on the PC (4.9 kirim_hitung_pc, decision 291): the draft kept on this device while the cashier types, the search over the
 // item list, and the rows of the payload. The quantity rule is the phone page's (`bacaQty` of kontrak). The database decides every
 // rule again; nothing here knows a stock or a cost (the read HitungPc gives none).
-import { bacaQty, CATATAN_HITUNG_PC_MAKS } from "@pos/kontrak";
+import { bacaQty, CATATAN_HITUNG_PC_MAKS, UMUR_HITUNG_PC_MAKS_MS } from "@pos/kontrak";
 import { BATAS_BARIS_PC, type BarangHitungPc, type BarisKirimanPc, type KirimanPc, type SatuanHitungPc } from "./opname.ts";
 
 /** The key of the base-unit box in `IsianPc.jumlah`; any other key is a selling unit's id. */
@@ -9,9 +9,11 @@ export const SATUAN_DASAR = "";
 
 /**
  * What is typed for one item: the count per box as text (`jumlah`, keyed by `SATUAN_DASAR` or by selling unit id; [rev 3.22] an item with no
- * selling unit in its base unit has one box per active unit) and an optional short note, which is per item.
+ * selling unit in its base unit has one box per active unit) and an optional short note, which is per item. [rev 3.56] When the item was
+ * counted, at most one of: `diubah`, this device's clock (ms) when a quantity of the item was last edited on the sheet; `asal`, the count time
+ * of the earlier row(s) the item was prefilled from, as read, while no quantity of it was touched. A note is not a count: it moves neither.
  */
-export interface IsianPc { jumlah: Record<string, string>; catatan: string }
+export interface IsianPc { jumlah: Record<string, string>; catatan: string; diubah?: number; asal?: string }
 export type DrafPc = Record<string, IsianPc>;
 
 /**
@@ -40,13 +42,15 @@ export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | n
     if (!o || !isian || typeof isian !== "object") return kosong;
     const draf: DrafPc = {};
     for (const [id, v] of Object.entries(isian as Record<string, unknown>)) {
-      const t = (v ?? {}) as { teks?: unknown; jumlah?: unknown; catatan?: unknown };
+      const t = (v ?? {}) as { teks?: unknown; jumlah?: unknown; catatan?: unknown; diubah?: unknown; asal?: unknown };
       if (typeof t.catatan !== "string") continue;
       const jumlah: Record<string, string> = {};
       if (t.jumlah && typeof t.jumlah === "object") {
         for (const [k, q] of Object.entries(t.jumlah as Record<string, unknown>)) if (typeof q === "string" && q !== "") jumlah[k] = q;
       } else if (typeof t.teks === "string" && t.teks !== "") jumlah[SATUAN_DASAR] = t.teks;
-      if (Object.keys(jumlah).length > 0 || t.catatan !== "") draf[id] = { jumlah, catatan: t.catatan };
+      if (Object.keys(jumlah).length > 0 || t.catatan !== "") {
+        draf[id] = { jumlah, catatan: t.catatan, ...(typeof t.diubah === "number" ? { diubah: t.diubah } : typeof t.asal === "string" ? { asal: t.asal } : {}) };
+      }
     }
     const perlu: PerluPc = {};
     if (o.perlu && typeof o.perlu === "object") {
@@ -84,6 +88,20 @@ export function cocokBarangPc(b: BarangHitungPc, cari: string): boolean {
 export const BATAS_CATATAN_PC = CATATAN_HITUNG_PC_MAKS;
 
 export interface BarisPc { barang_id: string; satuan_jual_id?: string; qty: string; area: string; catatan?: string }
+
+/**
+ * [rev 3.56] The rows as they are sent at `kini` (this device's clock at the press of "Kirim"), each with when it was counted: `umur_ms` for an
+ * item edited on the sheet (press minus last edit, one clock, so its error drops out; kept inside what the database takes: a clock set back
+ * gives 0, a draft older than 24 hours gives 24 hours), `diketik_pada` for a prefilled item nobody touched, neither for an item of a draft
+ * stored before this revision or prefilled from a read without the time (the database then uses the time of the call).
+ */
+export function barisDenganWaktu(baris: readonly BarisPc[], draf: DrafPc, kini: number): (BarisPc & { umur_ms?: number; diketik_pada?: string })[] {
+  return baris.map((r) => {
+    const x = draf[r.barang_id];
+    if (x?.diubah !== undefined) return { ...r, umur_ms: Math.min(Math.max(Math.round(kini - x.diubah), 0), UMUR_HITUNG_PC_MAKS_MS) };
+    return x?.asal !== undefined ? { ...r, diketik_pada: x.asal } : { ...r };
+  });
+}
 
 /** One box of an item's row on the sheet: `kunci` is `SATUAN_DASAR` or the selling unit's id; `isi` is the base units in one. */
 export interface KotakPc { kunci: string; label: string; satuan: string; isi: string }
@@ -241,7 +259,8 @@ export function kirimanBerlaku<T extends KirimanUrut>(kiriman: readonly T[], are
  *     were: their base quantity is put into the active unit with the smallest `isi` when it divides exactly (at most 3 decimals) and the box
  *     then passes that unit's quantity rule. Otherwise NO box of the item is filled and the item's whole earlier total (base units) is returned in
  *     `perlu` (the screen asks to type it again or to tick "Tidak dihitung ulang"), so no part of the count is lost unseen.
- * Nothing is written to the device from here.
+ * Nothing is written to the device from here. [rev 3.56] Each filled item keeps its count time (`asal`): of several rows the latest, which is
+ * the one the review compares the item at; none when a row came without it.
  */
 export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, barang: readonly BarangHitungPc[] = []): { draf: DrafPc; perlu: PerluPc } {
   const peta = new Map(barang.map((b) => [b.id, b]));
@@ -298,7 +317,9 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
         }
       }
     }
-    if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan };
+    const waktu = rows.map((r) => r.diketikPada);
+    const asal = waktu.every((w): w is string => w !== null) ? waktu.reduce((x, y) => (waktuMs(y) - waktuMs(x) || y.localeCompare(x)) > 0 ? y : x) : null;
+    if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan, ...(asal !== null && Object.keys(jumlah).length > 0 ? { asal } : {}) };
   }
   return { draf, perlu };
 }

@@ -96,15 +96,16 @@ export const uang = (n: number | null | undefined) => (n === null || n === undef
 /** The fields of a faktur pajak masukan (nomor, tanggal, DPP, PPN, NPWP penjual), shared by the forms. */
 export function IsianFaktur({ nilai, ubah, awalan = "" }: {
   nilai: { nomor: string; tanggal: string; dpp: number; ppn: number; npwp: string };
-  ubah: (n: { nomor: string; tanggal: string; dpp: number; ppn: number; npwp: string }) => void;
+  /** `bidang`: [rev 3.56] which money box was typed in, for a caller that fills them in until then */
+  ubah: (n: { nomor: string; tanggal: string; dpp: number; ppn: number; npwp: string }, bidang?: "dpp" | "ppn") => void;
   awalan?: string;
 }) {
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
       <label className="flex flex-col text-sm">Nomor faktur<input aria-label={`${awalan}Nomor faktur`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.nomor} onChange={(e) => ubah({ ...nilai, nomor: e.target.value })} /></label>
       <label className="flex flex-col text-sm">Tanggal faktur<input aria-label={`${awalan}Tanggal faktur`} type="date" className="rounded border px-2 py-1" value={nilai.tanggal} onChange={(e) => ubah({ ...nilai, tanggal: e.target.value })} /></label>
-      <InputUang id={`${awalan}dpp-faktur`} label={`${awalan}DPP faktur`} nilai={nilai.dpp} ubah={(n) => ubah({ ...nilai, dpp: n })} />
-      <InputUang id={`${awalan}ppn-faktur`} label={`${awalan}PPN faktur`} nilai={nilai.ppn} ubah={(n) => ubah({ ...nilai, ppn: n })} />
+      <InputUang id={`${awalan}dpp-faktur`} label={`${awalan}DPP faktur`} nilai={nilai.dpp} ubah={(n) => ubah({ ...nilai, dpp: n }, "dpp")} />
+      <InputUang id={`${awalan}ppn-faktur`} label={`${awalan}PPN faktur`} nilai={nilai.ppn} ubah={(n) => ubah({ ...nilai, ppn: n }, "ppn")} />
       <label className="flex flex-col text-sm">NPWP penjual<input aria-label={`${awalan}NPWP penjual`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.npwp} onChange={(e) => ubah({ ...nilai, npwp: e.target.value })} /></label>
     </div>
   );

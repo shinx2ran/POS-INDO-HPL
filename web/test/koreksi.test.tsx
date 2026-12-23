@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
+import { keranjangDariNota } from "../src/data/keranjang.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -220,6 +221,8 @@ describe("Koreksi from Riwayat", () => {
     await setujuiKoreksi(u, "uid-senior-1", "111111");
     expect((await screen.findByRole("alert")).textContent).toContain("KOREKSI_SELISIH_TIDAK_VALID");
     await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toMatch(/Uang kembali/));
+    // [rev 3.56] Tempo cannot give money back: it is not turned into Tunai unseen, the cashier chooses
+    await u.click(screen.getByRole("button", { name: "Tunai" }));
     // Simpan asks a new approval (a dialog), it is not sent on the old one
     await setujuiKoreksi(u, "uid-senior-1", "111111");
     await mintaDua(a);
@@ -229,6 +232,7 @@ describe("Koreksi from Riwayat", () => {
     const u = userEvent.setup();
     const a = await masukDanBuka();
     await koreksiTempoDuaJadiSatu(u, a);
+    await u.click(screen.getByRole("button", { name: "Tunai" }));   // [rev 3.56] the Koreksi of an unpaid tempo nota opens on Tempo
     await setujuiKoreksi(u, "uid-senior-1", "111111");
     expect((await screen.findByRole("alert")).textContent).toContain("PERSETUJUAN_TIDAK_COCOK");
     await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toMatch(/Uang kembali/));
@@ -253,6 +257,213 @@ describe("Koreksi from Riwayat", () => {
     expect(within(detail).queryByRole("button", { name: "Koreksi nota" })).toBeNull();
     expect(within(detail).queryByRole("button", { name: "Batalkan nota" })).toBeNull();
   });
+});
+
+// [rev 3.56] The Koreksi of a nota that is still owed opens on Tempo: what the cashier does not touch leaves the debt a debt, and no cash is
+// booked that nobody paid. Money back, or a method the old nota does not tell, is chosen by the cashier; nothing is switched unseen.
+describe("[rev 3.56] the payment method a Koreksi opens with", () => {
+  const TEMPO = [{ metode: "tempo", jumlah: 0, uang_diterima: null, referensi: null }];
+  const ditekan = () => screen.queryAllByRole("button", { pressed: true }).map((x) => x.textContent!.replace("\u2713", ""));
+  const buku = async (a: AdapterPalsu, pid: string) => ({
+    utang: (await a.tagihanPelanggan(CV, pid)).reduce((s, t) => s + t.sisa, 0), laci: (await a.sesiKasAktif(CV)).sesi!.uangSeharusnya,
+  });
+  async function tempoAndi(qty: string) {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const lama = await jual(a, qty, { pelanggan_id: andi.pelangganId, pembayaran: structuredClone(TEMPO) });
+    return { u, a, andi, lama };
+  }
+  async function bukaAndi(u: U, nomor: string, nama: string) {
+    await bukaKoreksi(u, nomor);
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe(nama));
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+  }
+
+  it("unpaid tempo nota of Rp 500.000 opened and saved without a change: the debt stays Rp 500.000 and no cash is booked", async () => {
+    const { u, a, andi, lama } = await tempoAndi("10");
+    expect(lama.total).toBe(500_000);
+    expect(await buku(a, andi.pelangganId)).toEqual({ utang: 500_000, laci: 500_000 });
+    pasang(a);
+    await bukaAndi(u, lama.nomor, andi.nama);
+    await waitFor(() => expect(ditekan()).toEqual(["Tempo"]));
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    await screen.findByTestId("kertas-nota");
+    expect(a.log.filter((x) => x.aksi === "koreksi_nota")[0]!.muatan.selisih).toEqual({ metode: "tempo", uang_diterima: null, referensi: null });
+    expect(await buku(a, andi.pelangganId)).toEqual({ utang: 500_000, laci: 500_000 });
+  }, 30_000);
+
+  it("unpaid tempo nota, only the quantity corrected (down and up): the debt follows the new total; the approval names the method", async () => {
+    for (const [dari, ke, total] of [["2", "1", 50_000], ["1", "2", 100_000]] as const) {
+      const { u, a, andi, lama } = await tempoAndi(dari);
+      const { unmount } = pasang(a);
+      await bukaAndi(u, lama.nomor, andi.nama);
+      await ubahQty(u, ke);
+      await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toBe(`Kurang bayar Rp ${total.toLocaleString("id-ID")}`));
+      await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+      const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+      expect(d.textContent).toContain(`menjadi Rp ${total.toLocaleString("id-ID")}. Cara bayar: Tempo Rp ${total.toLocaleString("id-ID")}`);
+      await u.click(within(d).getByRole("button", { name: "Batal" }));
+      await setujuiKoreksi(u, "uid-senior-1", "111111");
+      await screen.findByTestId("kertas-nota");
+      expect(await buku(a, andi.pelangganId)).toEqual({ utang: total, laci: 500_000 });
+      unmount();
+    }
+  }, 60_000);
+
+  it("the customer lost his tempo terms: Tempo stays pressed, the reason is shown, and the cashier chooses", async () => {
+    const { u, a, andi, lama } = await tempoAndi("1");
+    (a as unknown as { pelanggan: { kode: string; syarat: Record<string, { tempoBoleh: boolean }> }[] }).pelanggan.find((p) => p.kode === andi.kode)!.syarat[CV]!.tempoBoleh = false;
+    pasang(a);
+    await bukaAndi(u, lama.nomor, andi.nama);
+    await waitFor(() => expect(ditekan()).toEqual(["Tempo"]));
+    expect(screen.getByText("Pelanggan ini tidak boleh tempo di toko ini")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Proses koreksi/ }).matches(":disabled")).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Tunai" }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    expect((await screen.findByRole("dialog", { name: "Persetujuan" })).textContent).toContain("Cara bayar: Tunai Rp 50.000");
+  }, 30_000);
+
+  it("a partly paid tempo nota lowered below what was paid: no method is pressed for the money back and the cashier has to choose", async () => {
+    const { u, a, andi, lama } = await tempoAndi("4");
+    const b = await a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), { versi: 1, nota_id: lama.id, metode: "transfer", jumlah: 150_000,
+      uang_diterima: null, referensi: "TRF-UJI-9", minta_cetak: false, perangkat: "PC kasir" });
+    expect(b.ok).toBe(true);
+    pasang(a);
+    await bukaAndi(u, lama.nomor, andi.nama);
+    await waitFor(() => expect(ditekan()).toEqual(["Tempo"]));
+    await ubahQty(u, "1");
+    await waitFor(() => expect(screen.getByTestId("selisih-koreksi").textContent).toBe("Uang kembali Rp 100.000"));
+    expect(ditekan()).toEqual([]);
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(screen.getAllByText("Pilih cara mengembalikan uang: Tunai atau Transfer").length).toBeGreaterThan(0);
+    await u.click(screen.getByRole("button", { name: "Tunai" }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    expect((await screen.findByRole("dialog", { name: "Persetujuan" })).textContent).toContain("Uang kembali: Tunai Rp 100.000");
+  }, 30_000);
+
+  it("a transfer nota opens on Transfer (the reference is asked), a cash nota on Tunai", async () => {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const lama = await jual(a, "1", { pembayaran: [{ metode: "transfer", jumlah: 0, uang_diterima: null, referensi: "TRF-UJI-1" }] });
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await ubahQty(u, "2");
+    await waitFor(() => expect(ditekan()).toEqual(["Transfer"]));
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    await screen.findByText("Isi referensi transfer");
+  });
+
+  it("a nota paid with two methods, or only with money carried from an older one: no method is preset, the cashier chooses", async () => {
+    const a = await masukDanBuka();
+    const lama = (await a.notaById(CV, (await jual(a, "1")).id))!;
+    const baris = (jenis: "pada_nota" | "pindahan", metode: "tunai" | "transfer" | "tempo" | "pindahan") => ({ ...lama.pembayaran[0]!, jenis, metode });
+    const cara = (p: ReturnType<typeof baris>[], sisa = 0) => keranjangDariNota({ ...lama, pembayaran: p }, kunciBaru(), sisa).metode;
+    expect(cara([baris("pada_nota", "tunai"), baris("pada_nota", "transfer")])).toBe("campur");
+    expect(cara([baris("pindahan", "pindahan")])).toBe("campur");
+    expect(cara([baris("pindahan", "pindahan"), baris("pada_nota", "transfer")])).toBe("transfer");
+    expect(cara([baris("pindahan", "pindahan"), baris("pada_nota", "tempo")], 10_000)).toBe("tempo");
+    expect(cara([baris("pada_nota", "tunai")])).toBe("tunai");
+  });
+
+  it("another method after the approval is another decision: a new approval is asked", async () => {
+    const { u, a, andi, lama } = await tempoAndi("1");
+    const asli = a.aksiSekali.bind(a);
+    let sekali = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === "koreksi_nota" && sekali) {
+        sekali = false;
+        return { ok: false, kode: "SIBUK", pesan: "Sistem sibuk, coba lagi", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: null, peringatan: [] };
+      }
+      return asli(ak, toko, kunci, muatan);
+    });
+    pasang(a);
+    await bukaAndi(u, lama.nomor, andi.nama);
+    await ubahQty(u, "2");
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    expect((await screen.findByRole("alert")).textContent).toContain("SIBUK");
+    await u.click(screen.getByRole("button", { name: "Tunai" }));
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    expect((await screen.findByRole("dialog", { name: "Persetujuan" })).textContent).toContain("Cara bayar: Tunai Rp 100.000");
+    vi.restoreAllMocks();
+  }, 30_000);
+});
+
+describe("[rev 3.56] a cart approval inside a Koreksi that no longer fits", () => {
+  /** Riwayat -> Koreksi of a nota of 2, with a discount of 20 % approved for it; then the quantity is raised to 3. */
+  async function diskonBasi() {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const lama = await jual(a, "2");
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await u.type(screen.getByLabelText("Diskon nota"), String(lama.total / 5));
+    await setujuiDiskon(u);
+    await ubahQty(u, "3");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    return { u, a, lama };
+  }
+  async function setujuiDiskon(u: U) {
+    await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.type(within(d).getByLabelText("Alasan"), "langganan");
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await screen.findByText("Diskon disetujui");
+  }
+
+  it("the refusal names the discount approval: it is dropped, said, and asked again; then the Koreksi is saved", async () => {
+    const { u, a, lama } = await diskonBasi();
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    expect((await screen.findByRole("alert")).textContent).toContain("PERSETUJUAN_TIDAK_COCOK");
+    expect(await screen.findByText("Persetujuan diskon tidak berlaku lagi. Minta persetujuan lagi, lalu tekan Proses.")).toBeTruthy();
+    expect(screen.queryByText("Diskon disetujui")).toBeNull();
+    await setujuiDiskon(u);
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    await screen.findByTestId("kertas-nota");
+    expect(screen.getByTestId("nomor-nota").textContent).toBe(`${lama.nomor}-K`);
+    expect(a.log.filter((x) => x.aksi === "koreksi_nota")).toHaveLength(2);
+  }, 30_000);
+
+  it.each(["its own id", "no id"])("a refusal about the koreksi approval itself (%s) leaves the discount approval alone", async (kasus) => {
+    const { u, a } = await diskonBasi();
+    await ubahQty(u, "2");   // the approved total again
+    const asli = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "koreksi_nota") return asli(ak, toko, kunci, muatan);
+      return { ok: false, kode: "PERSETUJUAN_KEDALUWARSA", pesan: "Persetujuan sudah kedaluwarsa", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null,
+        rincian: kasus === "no id" ? {} : { persetujuan_id: muatan.persetujuan_id }, peringatan: [] };
+    });
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    expect((await screen.findByRole("alert")).textContent).toContain("PERSETUJUAN_KEDALUWARSA");
+    expect(screen.getByText("Diskon disetujui")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Diskon: perlu persetujuan" })).toBeNull();
+    // the koreksi approval itself is asked again
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    expect(await screen.findByRole("dialog", { name: "Persetujuan" })).toBeTruthy();
+    vi.restoreAllMocks();
+  }, 30_000);
+
+  it("the free discount was lowered after the Koreksi was opened: the refusal brings the discount button here too", async () => {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const lama = await jual(a, "2");
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    const i = a.toko.findIndex((t) => t.id === CV);
+    (a.toko as unknown[])[i] = { ...a.toko[i]!, batasDiskonBebasPersen: 1 };
+    await u.type(screen.getByLabelText("Diskon nota"), String(lama.total / 20));
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await setujuiKoreksi(u, "uid-senior-1", "111111");
+    expect((await screen.findByRole("alert")).textContent).toContain("DISKON_PERLU_PERSETUJUAN");
+    expect(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" })).toBeTruthy();
+  }, 30_000);
 });
 
 // A Koreksi whose answer is lost locks the entry (Periksa banner) until its outcome is settled. A definite refusal of the resend

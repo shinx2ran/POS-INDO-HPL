@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
@@ -46,8 +47,8 @@ async function jual(a: AdapterPalsu, ekstra: M = {}) {
   return (j.data as { nota: { id: string; nomor: string; total: number } }).nota;
 }
 
-/** Riwayat -> the nota -> reason and refund method -> Batalkan nota -> the owner's PIN at the counter. */
-async function batalkan(u: U, nomor: string, cara: "tunai" | "transfer", referensi = "") {
+/** Riwayat -> the nota -> reason and refund method -> Batalkan nota -> the owner's PIN at the counter; answers the open detail panel. */
+async function kirimBatal(u: U, nomor: string, cara: "tunai" | "transfer", referensi = "") {
   await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(nomor));
   const detail = await screen.findByRole("dialog", { name: "Detail nota" });
   await u.type(await within(detail).findByLabelText("Alasan batal"), "pembeli batal");
@@ -62,8 +63,34 @@ async function batalkan(u: U, nomor: string, cara: "tunai" | "transfer", referen
   await u.selectOptions(pilih, "uid-pemilik-1");
   await u.type(within(d).getByLabelText("PIN penyetuju"), "222222");
   await u.click(within(d).getByRole("button", { name: "Setujui" }));
-  expect(await within(detail).findByText(`Nota ${nomor} dibatalkan`)).toBeTruthy();
+  return detail;
 }
+async function batalkan(u: U, nomor: string, cara: "tunai" | "transfer", referensi = "") {
+  const detail = await kirimBatal(u, nomor, cara, referensi);
+  expect(await within(detail).findByText(`Nota ${nomor} dibatalkan`)).toBeTruthy();
+  return detail;
+}
+const TEMPO = [{ metode: "tempo", jumlah: 0, uang_diterima: null, referensi: null }];
+const bayarNanti = (a: AdapterPalsu, nota_id: string, jumlah: number) => a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), {
+  versi: 1, nota_id, metode: "tunai", jumlah, uang_diterima: jumlah, referensi: null, minta_cetak: false, perangkat: "PC kasir" });
+/** The connection of Batalkan: "jawaban_hilang" the database does it and no answer arrives; "tidak_sampai" the request never arrives. */
+function putuskan(a: AdapterPalsu, awal: "jawaban_hilang" | "tidak_sampai") {
+  const s: { keadaan: "jawaban_hilang" | "tidak_sampai" | "tersambung"; kunci: string[]; muatan: M[] } = { keadaan: awal, kunci: [], muatan: [] };
+  const asli = a.aksiSekali.bind(a);
+  a.aksiSekali = async (...x) => {
+    if (x[0] !== "batalkan_nota") return asli(...x);
+    s.kunci.push(x[2]);
+    s.muatan.push(x[3]);
+    if (s.keadaan === "tidak_sampai") throw new GalatTransport("Failed to fetch");
+    const j = await asli(...x);
+    if (s.keadaan === "jawaban_hilang") throw new GalatTransport("Failed to fetch");
+    return j;
+  };
+  return s;
+}
+const barisDaftar = (nomor: string) => within(screen.getByRole("table", { name: "Daftar nota" })).getByText(nomor).closest("tr")!;
+const mati = (d: HTMLElement, nama: string) => (within(d).getByRole("button", { name: nama }) as HTMLButtonElement).disabled;
+const pengembalian = async (a: AdapterPalsu, id: string) => (await a.notaById(CV, id))!.pembayaran.filter((p) => p.jenis === "pengembalian").map((p) => [p.metode, p.jumlah]);
 
 describe("Batalkan from Riwayat", () => {
   it("a cash nota refunded by transfer: the method and reference go with the request, the refund is a transfer row", async () => {
@@ -105,5 +132,174 @@ describe("Batalkan from Riwayat", () => {
     expect(kirim.at(-1)!.muatan.pengembalian).toEqual({ metode: "transfer", referensi: "TRF-BALIK-8" });
     expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
     expect((await a.notaById(CV, n.id))!.pembayaran.find((p) => p.jenis === "pengembalian")).toMatchObject({ metode: "transfer", jumlah: 10_000 });
+  });
+});
+
+// [rev 3.56] the green message also says what must be handed back (the answer's `pengembalian`): a tempo nota paid in part later shows
+// that sum nowhere else on the way.
+describe("[rev 3.56] the money that goes back is told after Batalkan", () => {
+  it("a tempo nota with Rp 30.000 paid later in cash: 'Kembalikan Rp 30.000 tunai dari laci', and the drawer goes down by exactly that", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const n = await jual(a, { pelanggan_id: andi.pelangganId, pembayaran: TEMPO });
+    expect((await bayarNanti(a, n.id, 30_000)).ok).toBe(true);
+    const laci = async () => (await a.sesiKasAktif(CV)).sesi!.uangSeharusnya;
+    const sebelum = await laci();
+    const detail = await batalkan(u, n.nomor, "tunai");
+    expect(within(detail).getByText("Kembalikan Rp 30.000 tunai dari laci")).toBeTruthy();
+    expect(sebelum - (await laci())).toBe(30_000);
+  });
+
+  it("by transfer it says 'lewat transfer'; with nothing paid it says nothing about money", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const n = await jual(a, { pelanggan_id: andi.pelangganId, pembayaran: TEMPO });
+    const n2 = await jual(a, { pelanggan_id: andi.pelangganId, pembayaran: TEMPO });
+    expect((await bayarNanti(a, n.id, 30_000)).ok).toBe(true);
+    const detail = await batalkan(u, n.nomor, "transfer", "TRF-BALIK-9");
+    expect(within(detail).getByText("Kembalikan Rp 30.000 lewat transfer")).toBeTruthy();
+    await u.click(within(detail).getByRole("button", { name: "Tutup" }));
+    const detail2 = await batalkan(u, n2.nomor, "tunai");
+    expect(detail2.textContent).not.toContain("Kembalikan Rp");
+  });
+});
+
+// [rev 3.56] (6.3 rule 2) no answer after every resend: the panel is locked with its request; "Periksa nota ini" asks the database, "Kirim
+// ulang" sends the same request (same key, same approval).
+describe("[rev 3.56] Batalkan whose outcome is unknown", () => {
+  it("the cancel was recorded, the answer lost: the panel is locked; Periksa nota ini tells it and the money, and the list shows it", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = await jual(a);
+    const s = putuskan(a, "jawaban_hilang");
+    const detail = await kirimBatal(u, n.nomor, "tunai");
+    const tombol = await within(detail).findByRole("button", { name: "Periksa nota ini" });
+    expect(detail.textContent).toContain("Hasil pembatalan belum diketahui.");
+    for (const t of ["Batalkan nota", "Koreksi nota", "Cetak ulang", "Surat jalan"]) expect(mati(detail, t), t).toBe(true);
+    expect((within(detail).getByLabelText("Alasan batal") as HTMLInputElement).disabled).toBe(true);
+    expect((within(detail).getByLabelText("Cara pengembalian") as HTMLSelectElement).disabled).toBe(true);
+    const terkirim = s.kunci.length;
+    s.keadaan = "tersambung";
+    await u.click(tombol);
+    expect(await within(detail).findByText(`Nota ${n.nomor} dibatalkan`)).toBeTruthy();
+    expect(within(detail).getByText(`Kembalikan Rp ${n.total.toLocaleString("id-ID")} tunai dari laci`)).toBeTruthy();
+    await waitFor(() => expect(barisDaftar(n.nomor).textContent).toContain("dibatalkan"));
+    expect(within(detail).queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
+    expect(within(detail).queryByRole("button", { name: "Batalkan nota" })).toBeNull();
+    expect(s.kunci).toHaveLength(terkirim);   // a check sends nothing
+    expect(await pengembalian(a, n.id)).toEqual([["tunai", n.total]]);
+  });
+
+  it("the request never arrived: Periksa says so and stays locked; Kirim ulang sends the same key, approval and payload, once", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = await jual(a);
+    const s = putuskan(a, "tidak_sampai");
+    const detail = await kirimBatal(u, n.nomor, "transfer", "TRF-BALIK-1");
+    await u.click(await within(detail).findByRole("button", { name: "Periksa nota ini" }));
+    expect(await within(detail).findByText("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).")).toBeTruthy();
+    expect(mati(detail, "Batalkan nota")).toBe(true);
+    s.keadaan = "tersambung";
+    await u.click(within(detail).getByRole("button", { name: "Kirim ulang" }));
+    expect(await within(detail).findByText(`Nota ${n.nomor} dibatalkan`)).toBeTruthy();
+    expect(within(detail).getByText(`Kembalikan Rp ${n.total.toLocaleString("id-ID")} lewat transfer`)).toBeTruthy();
+    expect(new Set(s.kunci).size).toBe(1);
+    expect(new Set(s.muatan.map((m) => m.persetujuan_id)).size).toBe(1);
+    expect(new Set(s.muatan.map((m) => JSON.stringify(m))).size).toBe(1);
+    expect(a.log.filter((x) => x.aksi === "batalkan_nota")).toHaveLength(1);
+    expect(await pengembalian(a, n.id)).toEqual([["transfer", n.total]]);
+  });
+
+  it("closed and opened again it is still locked, not offered as an ordinary nota; Kirim ulang replays the stored answer, no second refund", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = await jual(a);
+    const s = putuskan(a, "jawaban_hilang");
+    const detail = await kirimBatal(u, n.nomor, "tunai");
+    await within(detail).findByRole("button", { name: "Periksa nota ini" });
+    await u.click(within(detail).getByRole("button", { name: "Tutup" }));
+    s.keadaan = "tersambung";
+    await u.click(barisDaftar(n.nomor));
+    const lagi = await screen.findByRole("dialog", { name: "Detail nota" });
+    await within(lagi).findByRole("button", { name: "Periksa nota ini" });
+    await waitFor(() => expect(mati(lagi, "Batalkan nota")).toBe(true));
+    await u.click(within(lagi).getByRole("button", { name: "Kirim ulang" }));
+    expect(await within(lagi).findByText(`Nota ${n.nomor} dibatalkan`)).toBeTruthy();
+    expect(within(lagi).getByText(`Kembalikan Rp ${n.total.toLocaleString("id-ID")} tunai dari laci`)).toBeTruthy();
+    expect(new Set(s.kunci).size).toBe(1);
+    expect(await pengembalian(a, n.id)).toEqual([["tunai", n.total]]);
+  });
+
+  it("paid at another till while the outcome was unknown: Kirim ulang follows the database's answer (PENGEMBALIAN_WAJIB) on the same key; the approval was for no money back, so it is refused, nothing is cancelled and the panel is free again", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;
+    const n = await jual(a, { pelanggan_id: andi.pelangganId, pembayaran: TEMPO });
+    // the first send (with a refund) is refused, the resend without one is the request that never arrives
+    const asli = a.aksiSekali.bind(a);
+    const kirim: [string, M][] = [];
+    let putus = true;
+    a.aksiSekali = async (...x) => {
+      if (x[0] !== "batalkan_nota") return asli(...x);
+      kirim.push([x[2], x[3]]);
+      if (putus && x[3].pengembalian === null) throw new GalatTransport("Failed to fetch");
+      return asli(...x);
+    };
+    const detail = await kirimBatal(u, n.nomor, "tunai");
+    await within(detail).findByRole("button", { name: "Periksa nota ini" });
+    expect((await bayarNanti(a, n.id, 30_000)).ok).toBe(true);   // paid at the other till meanwhile
+    putus = false;
+    await u.click(within(detail).getByRole("button", { name: "Kirim ulang" }));
+    expect((await within(detail).findByRole("alert")).textContent).toContain("PERSETUJUAN_TIDAK_COCOK");
+    expect(kirim.slice(-2).map(([, m]) => m.pengembalian)).toEqual([null, { metode: "tunai", referensi: null }]);
+    expect(new Set(kirim.map(([k]) => k)).size).toBe(1);
+    expect(new Set(kirim.map(([, m]) => m.persetujuan_id)).size).toBe(1);
+    expect((await a.riwayatNota(CV, n.id))!.status).toBe("aktif");
+    expect(within(detail).queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
+    expect(mati(detail, "Batalkan nota")).toBe(false);
+  });
+
+  it("the ok lands after the page was left: opening the nota again tells it and the money, once", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = await jual(a);
+    let lepas!: () => void;
+    const tahanan = new Promise<void>((r) => { lepas = r; });
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => { if (x[0] === "batalkan_nota") await tahanan; return asli(...x); };
+    const detail = await kirimBatal(u, n.nomor, "tunai");
+    await waitFor(() => expect(mati(detail, "Tutup")).toBe(true));
+    await u.click(screen.getByRole("link", { name: "Ditahan" }));
+    await screen.findByText("Tidak ada nota ditahan");
+    lepas();
+    await waitFor(async () => expect((await a.riwayatNota(CV, n.id))!.status).toBe("dibatalkan"));
+    await u.click(screen.getByRole("link", { name: "Riwayat" }));
+    await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(n.nomor));
+    const lagi = await screen.findByRole("dialog", { name: "Detail nota" });
+    expect(await within(lagi).findByText(`Kembalikan Rp ${n.total.toLocaleString("id-ID")} tunai dari laci`)).toBeTruthy();
+    await u.click(within(lagi).getByRole("button", { name: "Tutup" }));
+    await u.click(barisDaftar(n.nomor));
+    const lagi2 = await screen.findByRole("dialog", { name: "Detail nota" });
+    await within(lagi2).findByText("Nota ini sudah dibatalkan.");
+    expect(lagi2.textContent).not.toContain("Kembalikan Rp");
+  });
+
+  it("while the cancel is on its way the panel cannot be closed or used, and the store cannot be switched", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    const n = await jual(a);
+    let lepas!: () => void;
+    const tahanan = new Promise<void>((r) => { lepas = r; });
+    const asli = a.aksiSekali.bind(a);
+    a.aksiSekali = async (...x) => { if (x[0] === "batalkan_nota") await tahanan; return asli(...x); };
+    const detail = await kirimBatal(u, n.nomor, "tunai");
+    await waitFor(() => expect(mati(detail, "Tutup")).toBe(true));
+    for (const t of ["Batalkan nota", "Koreksi nota", "Cetak ulang", "Surat jalan"]) expect(mati(detail, t), t).toBe(true);
+    expect((screen.getByRole("combobox", { name: "Toko" }) as HTMLSelectElement).disabled).toBe(true);
+    lepas();
+    expect(await within(detail).findByText(`Nota ${n.nomor} dibatalkan`)).toBeTruthy();
+    expect(mati(detail, "Tutup")).toBe(false);
   });
 });

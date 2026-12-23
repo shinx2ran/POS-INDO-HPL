@@ -84,10 +84,13 @@ END $$;
 -- [Builder decision] The summary's lists, for the store and the session's business date (sesi.tanggal):
 --   per_jenis        Σ jumlah per mutasi_uang.jenis of this session's drawer rows (signed, as booked);
 --   jumlah_nota, total_penjualan   the notas dated that day that have not ended (Koreksi/Batalkan);
+--   nota_hari_lalu_diakhiri   [rev 3.56] Σ total of the notas dated BEFORE that day replaced or cancelled on it (0 when
+--                    none); total_penjualan minus it is the day's net sales, as VLaporanPenjualan;
 --   diskon           those notas with a discount; ongkir_disetujui those whose fee used an 'ongkir' approval;
---   persetujuan      every decision ('putusan') made that day in the store, with sendiri = decided by the
+--   persetujuan      every decision ('putusan') made that day in the store on the till's own kinds, with sendiri = decided by the
 --                    asker, and the nota that used it (by the using request), if any;
---   kas_keluar       this session's drawer rows of the money-out kinds, jumlah as a positive amount;
+--   kas_keluar       this session's drawer rows of the money-out kinds, jumlah as a positive amount, nomor = the nota of
+--                    the row, if any; a cancelled commission payment as a negative one ([rev 3.56]);
 --   bayar_supplier   this session's drawer payments to suppliers (4.8);
 --   koreksi_batal    kejadian_nota 'diganti' / 'dibatalkan' dated that day;
 --   tempo_hari_ini   the tempo payments on notas dated that day;
@@ -136,6 +139,9 @@ END $$;
 -- the owner kinds bayar_pinjaman, beli_aset and setor_pajak (8.6 (3), decision 325).
 -- [rev 3.49] (decision 340) pindah: the session's transfers with the office cash (jenis 'pindah' on laci), each with its
 -- signed amount (plus from kas, minus to kas) and the header's dari and ke; never in kas_keluar (not money spent).
+-- [rev 3.56] persetujuan lists only the kinds the till itself asks for (the list of the read PersetujuanMenunggu, and
+-- pindah_uang): the answer goes to a kasir's device, who reads nothing of payroll (decision 372), purchases, supplier
+-- payments or office expenses. An allowlist, so a later kind stays out until it is added here.
 CREATE OR REPLACE FUNCTION _ringkasan_sesi(p_sesi uuid) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   WITH s AS (SELECT * FROM sesi_kas WHERE id = p_sesi),
@@ -146,6 +152,9 @@ LANGUAGE sql STABLE AS $$
     'per_jenis', coalesce((SELECT jsonb_object_agg(q.jenis, q.j) FROM (SELECT jenis, sum(jumlah)::bigint AS j FROM u GROUP BY jenis) q), '{}'::jsonb),
     'jumlah_nota', (SELECT count(*) FROM n),
     'total_penjualan', (SELECT coalesce(sum(total), 0)::bigint FROM n),
+    'nota_hari_lalu_diakhiri', (SELECT coalesce(sum(x.total), 0)::bigint FROM s JOIN kejadian_nota k ON k.toko_id = s.toko_id   -- [rev 3.56]
+                                AND k.tanggal = s.tanggal AND k.jenis IN ('diganti', 'dibatalkan')
+                              JOIN nota x ON x.id = k.nota_akhir AND x.tanggal < s.tanggal),
     'diskon', coalesce((SELECT jsonb_agg(jsonb_build_object('nomor', nomor, 'jumlah', diskon, 'persetujuan_id', diskon_persetujuan_id)
                                 ORDER BY nomor) FROM n WHERE diskon > 0), '[]'::jsonb),
     'ongkir_disetujui', coalesce((SELECT jsonb_agg(jsonb_build_object('nomor', n.nomor, 'ongkir', n.ongkir, 'persetujuan_id', p.permintaan_id)
@@ -162,13 +171,17 @@ LANGUAGE sql STABLE AS $$
                                 ORDER BY pt.dibuat_pada, pt.id)
                               FROM s JOIN permintaan_persetujuan pt ON pt.toko_id = s.toko_id AND pt.jenis_baris = 'putusan'
                                 AND tanggal_wib(pt.dibuat_pada) = s.tanggal
-                              JOIN permintaan_persetujuan mr ON mr.id = pt.permintaan_id), '[]'::jsonb),
+                              JOIN permintaan_persetujuan mr ON mr.id = pt.permintaan_id
+                                AND mr.jenis_aksi IN ('koreksi', 'batalkan', 'harga_manual', 'diskon', 'ongkir', 'tingkat_murah',   -- [rev 3.56]
+                                                      'tempo_lewat', 'kas_keluar', 'nota_kertas', 'pindah_uang')), '[]'::jsonb),
     'kas_keluar', coalesce((SELECT jsonb_agg(jsonb_build_object('jenis', jenis, 'jumlah', -jumlah, 'catatan', catatan,
-                                'dibuat_oleh', dibuat_oleh, 'persetujuan_id', persetujuan_id, 'utang_supplier_lama', utang_supplier_lama)
+                                'dibuat_oleh', dibuat_oleh, 'persetujuan_id', persetujuan_id, 'utang_supplier_lama', utang_supplier_lama,
+                                'nomor', (SELECT x.nomor FROM nota x WHERE x.id = u.nota_id))   -- [rev 3.56]
                                 ORDER BY waktu, id) FROM u
                               WHERE jenis IN ('biaya', 'pembelian_tunai', 'prive', 'komisi_dibayar', 'pengembalian', 'kas_keluar_lain',
                                               'bayar_pinjaman', 'beli_aset', 'setor_pajak')   -- [rev 3.45]
-                                AND jumlah < 0), '[]'::jsonb),
+                                -- [rev 3.56] a plus 'komisi_dibayar' row (batalkan_bayar_komisi) too, as bayar_supplier lists its reversals
+                                AND (jumlah < 0 OR jenis = 'komisi_dibayar')), '[]'::jsonb),
     'pindah', coalesce((SELECT jsonb_agg(jsonb_build_object('jumlah', u.jumlah, 'dari', h.dari, 'ke', h.ke, 'catatan', u.catatan,
                                 'dibuat_oleh', u.dibuat_oleh) ORDER BY u.waktu, u.id)
                               FROM u JOIN pindah_uang h ON h.id = u.pindah_uang_id WHERE u.jenis = 'pindah'), '[]'::jsonb),
@@ -317,12 +330,14 @@ END $$;
 -- setor_bank (4.5): {jumlah, referensi, catatan}: two rows, − on today's drawer, + on the bank account.
 -- [Builder decision] mutasi_uang has no reference column: the stored catatan is "Ref <referensi>" and the
 -- catatan joined by '; ' (≤ 200 together, else MUATAN_TIDAK_VALID {kolom: 'catatan'}).
+-- [rev 3.56] Never more than the drawer's expected cash (as pindah_uang out of 'laci', decision 350): SALDO_LACI_KURANG
+-- {saldo: _uang_seharusnya_sesi, jumlah}; exactly 0 left is allowed. Read under the store lock.
 CREATE OR REPLACE FUNCTION _aksi_setor_bank(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
   v_toko uuid := (ctx ->> 'toko_id')::uuid; v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_tanggal date := (ctx ->> 'tanggal')::date;
-  v_jumlah bigint; v_ref text; v_catatan text; v_s sesi_kas; v_laci mutasi_uang; v_rek mutasi_uang;
+  v_jumlah bigint; v_ref text; v_catatan text; v_s sesi_kas; v_saldo bigint; v_laci mutasi_uang; v_rek mutasi_uang;
 BEGIN
   PERFORM _cek_pemanggil(ctx);
   PERFORM _m_versi(m, 1);
@@ -332,6 +347,8 @@ BEGIN
   IF char_length(v_catatan) > 200 THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'catatan')); END IF;
   PERFORM _kunci_toko(v_toko);
   v_s := _sesi_hari_ini(ctx, v_toko);
+  v_saldo := _uang_seharusnya_sesi(v_s.id);                              -- [rev 3.56]
+  IF v_saldo < v_jumlah THEN PERFORM _tolak('SALDO_LACI_KURANG', jsonb_build_object('saldo', v_saldo, 'jumlah', v_jumlah)); END IF;
   INSERT INTO mutasi_uang (id, toko_id, tempat, sesi_kas_id, jenis, jumlah, tanggal, waktu, nota_id, pembayaran_id,
       piutang_awal_id, pembayaran_supplier_id, persetujuan_id, catatan, utang_supplier_lama, retur_toqoo,
       dibuat_oleh, permintaan_aksi_id, dibuat_pada)

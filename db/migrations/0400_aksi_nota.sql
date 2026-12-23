@@ -56,7 +56,9 @@ BEGIN
       'barang_id', _m_uuid(v_b, 'barang_id', true, v_l || '.barang_id'),
       'satuan_jual_id', _m_uuid(v_b, 'satuan_jual_id', true, v_l || '.satuan_jual_id'),
       'qty', _m_qty(v_b, 'qty', v_l || '.qty'),
-      'harga_manual', v_hm));
+      'harga_manual', v_hm,
+      -- [rev 3.56] optional: the big unit this line was split from by the old-stock split (an older device sends no key)
+      'satuan_asal_id', _m_uuid(v_b, 'satuan_asal_id', false, v_l || '.satuan_asal_id')));
   END LOOP;
   v_hasil := v_hasil || jsonb_build_object('baris', v_baris);
   -- diskon_nota: null or {jumlah >= 0, persetujuan_id}
@@ -285,7 +287,8 @@ BEGIN
     v_baris := v_baris || jsonb_build_array(jsonb_build_object('no_baris', i, 'barang_id', v_b.id, 'satuan_jual_id', v_sj.id,
       'kode', v_b.kode, 'nama', v_b.nama, 'satuan', v_sj.satuan, 'isi', v_sj.isi, 'qty', v_qty, 'qty_dasar', v_qd,
       'harga', v_harga, 'sumber', v_sumber, 'tingkat_dipakai', v_tingkat_dipakai, 'harga_persetujuan_id', v_setuju_harga,
-      'kode_barang_djp', v_b.kode_barang_djp, 'kode_satuan_djp', v_sj.kode_satuan_djp));
+      'kode_barang_djp', v_b.kode_barang_djp, 'kode_satuan_djp', v_sj.kode_satuan_djp,
+      'satuan_asal_id', v_bn ->> 'satuan_asal_id'));
     v_masuk_hitung := v_masuk_hitung || jsonb_build_array(jsonb_build_object('qty', v_bn ->> 'qty', 'harga_satuan', v_harga));
     v_subtotal := v_subtotal + bagi_bulat(v_qty * 1000 * v_harga, 1000);
   END LOOP;
@@ -451,10 +454,21 @@ BEGIN
   -- price) is hitung_komisi's harga_dasar, on the line results of step 11 (ongkir never counts). A payload amount
   -- that differs from the computed one is KOMISI_BERUBAH {komisi, selisih}: the device shows the new figure. The stored
   -- amount is the computed one; [rev 3.53] jumlah 0 with a computed 0 stores no commission (decision 398).
+  -- [rev 3.56] A line that names satuan_asal_id is part of a big unit the till filled from both stores (old stock first):
+  -- its harga_dasar is the recipient's price of THAT unit x the line unit's isi / the big unit's isi, rounded half up as
+  -- the buyer's split price is, or NULL when the big unit has no price. The unit must be an active one of the line's item
+  -- with a whole isi above the line unit's (SATUAN_TIDAK_VALID {baris}), with or without a recipient. It changes the
+  -- commission only (never price, tax or stock) and is not stored on the line.
   IF p_n ->> 'proyek_id' IS NOT NULL THEN
     SELECT * INTO v_proyek FROM proyek WHERE id = (p_n ->> 'proyek_id')::uuid;
     IF NOT FOUND THEN PERFORM _tolak('PROYEK_TIDAK_VALID', jsonb_build_object('proyek_id', p_n ->> 'proyek_id')); END IF;
   END IF;
+  FOR v_x IN SELECT value FROM jsonb_array_elements(v_baris) LOOP
+    CONTINUE WHEN v_x ->> 'satuan_asal_id' IS NULL;
+    PERFORM 1 FROM satuan_jual s WHERE s.id = (v_x ->> 'satuan_asal_id')::uuid AND s.barang_id = (v_x ->> 'barang_id')::uuid
+       AND s.aktif AND s.isi = trunc(s.isi) AND s.isi > (v_x ->> 'isi')::numeric;
+    IF NOT FOUND THEN PERFORM _tolak('SATUAN_TIDAK_VALID', jsonb_build_object('baris', (v_x ->> 'no_baris')::int)); END IF;
+  END LOOP;
   v_k := p_n -> 'komisi';
   IF jsonb_typeof(v_k) = 'object' THEN
     SELECT * INTO v_kp FROM pelanggan WHERE id = (v_k ->> 'penerima_id')::uuid;
@@ -465,11 +479,17 @@ BEGIN
     v_tingkat_komisi := coalesce((SELECT s.tingkat_harga FROM syarat_pelanggan_toko s
                                    WHERE s.pelanggan_id = v_kp.id AND s.toko_id = p_toko), 'standar');
     SELECT jsonb_agg(jsonb_build_object('jumlah', (h ->> 'jumlah')::bigint, 'qty', h ->> 'qty',
-             'harga_dasar', _harga_dasar_komisi((v_baris -> ((h ->> 'no_baris')::int - 1) ->> 'satuan_jual_id')::uuid,
-                                                v_tingkat_komisi, v_waktu_harga))
+             'harga_dasar', CASE WHEN a.id IS NULL
+               THEN _harga_dasar_komisi((b.x ->> 'satuan_jual_id')::uuid, v_tingkat_komisi, v_waktu_harga)
+               -- [rev 3.56] isi has 3 decimals: x 1000 on both sides keeps bagi_bulat's arguments whole
+               ELSE bagi_bulat(_harga_dasar_komisi(a.id, v_tingkat_komisi, v_waktu_harga) * (b.x ->> 'isi')::numeric * 1000,
+                               a.isi * 1000)::bigint END)
              ORDER BY (h ->> 'no_baris')::int)
       INTO v_masuk_komisi
-      FROM jsonb_array_elements(v_h -> 'baris') h WHERE h ->> 'jenis_baris' = 'barang';
+      FROM jsonb_array_elements(v_h -> 'baris') h
+      CROSS JOIN LATERAL (SELECT v_baris -> ((h ->> 'no_baris')::int - 1) AS x) b
+      LEFT JOIN satuan_jual a ON a.id = (b.x ->> 'satuan_asal_id')::uuid
+     WHERE h ->> 'jenis_baris' = 'barang';
     v_hk := hitung_komisi(jsonb_build_object('pajak', v_pajak_h, 'selisih_penuh', v_p.komisi_selisih_penuh,
                                              'baris', v_masuk_komisi));
     -- [rev 3.53] (decision 398) The device names the recipient even when its own figure is 0, so the amount is always
@@ -490,8 +510,9 @@ BEGIN
     v_k := NULL;
   END IF;
 
-  -- 15. Stock in blokir mode
-  IF v_t.stok_minus = 'blokir' THEN
+  -- 15. Stock in blokir mode. [rev 3.56] Not for a paper nota: its sale already happened (as decision 303 (3)), so a
+  -- shortage becomes an open movement with the STOK_MINUS warning, as in peringatan mode.
+  IF v_t.stok_minus = 'blokir' AND v_asal <> 'kertas' THEN
     SELECT coalesce(jsonb_agg(jsonb_build_object('barang_id', q.barang_id, 'kode', q.kode, 'butuh', q.butuh::text, 'ada', q.ada::text)
                               ORDER BY q.barang_id), '[]') INTO v_kurang
       FROM (SELECT g.barang_id, g.kode, g.butuh,

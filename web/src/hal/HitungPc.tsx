@@ -12,7 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   BATAS_CATATAN_PC, type DrafPc, type IsianPc, type PerluPc, bacaDrafLengkap, bacaKotak, cocokBarangPc, drafDariKiriman, hapusDraf, jumlahBarangPc, kirimanBerlaku, kotakBarang, kunciDraf,
-  perluBelum, susunBarisPc, tidakDihitung, totalDasarPc, tulisDraf, type BarisPc,
+  barisDenganWaktu, perluBelum, susunBarisPc, tidakDihitung, totalDasarPc, tulisDraf, type BarisPc,
 } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
 import { type BarangHitungPc, type DataHitungPc, type KirimanPc, type OpnameRingkas } from "../data/opname.ts";
@@ -169,7 +169,10 @@ function HitungPc({ toko }: { toko: string }) {
     setBerhasil(null);
     const t: Tampil = { opname: r.opname, area: r.area, jumlah: jumlahBarangPc(r.ajuan.baris) };
     // `berlaku_sebelum`: the count this send replaces, as the user accepted it; the database refuses the send when the area has another count by then
-    const muatan = { versi: 1, stok_opname_id: r.opname, baris: r.ajuan.baris, berlaku_sebelum: { [r.area]: r.kiriman?.id ?? null } };
+    // [rev 3.56] when each row was counted, measured at this press and frozen with the key: a resend sends the same body
+    const kini = Date.now();
+    const muatan = { versi: 1, stok_opname_id: r.opname, baris: barisDenganWaktu(r.ajuan.baris, r.ajuan.draf, kini), berlaku_sebelum: { [r.area]: r.kiriman?.id ?? null },
+      waktu_kirim_pc: new Date(kini).toISOString() };
     const h = await niat.tulis(nama(r.opname, r.area), "kirim_hitung_pc", muatan, t);
     if (h.jenis === "tolak" && h.jawaban.kode === "TAUTAN_AREA_BENTROK") { await bentrokDariDatabase(r, h.jawaban); return; }
     urus(h, t);
@@ -310,10 +313,12 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
   // `awalId` is the count this sheet was started against (kept with the stored draft; null for a sheet that started empty or an old draft)
   const [mulai] = useState(() => {
     const simpan = bacaDrafLengkap(kunci);
-    if (simpan.ada) return { draf: simpan.draf, perlu: simpan.perlu, diambil: false, awalId: simpan.awal };
-    if (!awal) return { draf: {} as DrafPc, perlu: {} as PerluPc, diambil: false, awalId: null };
+    if (simpan.ada) return { draf: simpan.draf, perlu: simpan.perlu, diambil: false, berwaktu: false, awalId: simpan.awal };
+    if (!awal) return { draf: {} as DrafPc, perlu: {} as PerluPc, diambil: false, berwaktu: false, awalId: null };
     const dari = drafDariKiriman(awal.baris, area, barang);
-    return { draf: dari.draf, perlu: dari.perlu, diambil: Object.keys(dari.draf).length > 0 || Object.keys(dari.perlu).length > 0, awalId: awal.id };
+    return { draf: dari.draf, perlu: dari.perlu, diambil: Object.keys(dari.draf).length > 0 || Object.keys(dari.perlu).length > 0, awalId: awal.id,
+      // [rev 3.56] the count times came with the read, so an untouched row keeps its own (said on the sheet only when it is so)
+      berwaktu: awal.baris.every((r) => r.area !== area || r.diketikPada !== null) };
   });
   const [mengerti, setMengerti] = useState(false);
   const [draf, setDraf] = useState<DrafPc>(mulai.draf);
@@ -341,11 +346,11 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
     const jumlah = { ...lama.jumlah };
     if (nilai === "") delete jumlah[kotak]; else jumlah[kotak] = nilai;
-    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan }), perluRef.current);
+    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan, diubah: Date.now() }), perluRef.current);   // [rev 3.56] counted now
   }, [simpan]);
   const ubahCatatan = useCallback((id: string, nilai: string) => {
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
-    simpan(taruh(drafRef.current, id, { jumlah: lama.jumlah, catatan: nilai }), perluRef.current);
+    simpan(taruh(drafRef.current, id, { ...lama, catatan: nilai }), perluRef.current);
   }, [simpan]);
   const ubahLewati = useCallback((id: string, nilai: boolean) => {
     const lama = perluRef.current[id];
@@ -378,7 +383,7 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
             className={`rounded border px-3 py-1 font-semibold ${hanyaIsi ? "border-blue-800 bg-blue-100" : "border-slate-300 bg-white"}`}>Sudah diisi</button>
         </div>
         <p className="text-xs text-slate-600">Barang yang jumlahnya dikosongkan tidak ikut dikirim. Tulis 0 bila barang sudah dilihat dan ternyata tidak ada. Satuan: satuan dasar barang, atau satuan jualnya bila tertulis di kotak.</p>
-        {mulai.diambil && awal ? <p className="text-xs text-blue-800">Isian diambil dari hitungan terakhir area ini (oleh {awal.namaPenghitung}, {waktuTampil(awal.dipakaiPada)}). Ubah yang perlu, lalu kirim lagi.</p> : null}
+        {mulai.diambil && awal ? <p className="text-xs text-blue-800">Isian diambil dari hitungan terakhir area ini (oleh {awal.namaPenghitung}, {waktuTampil(awal.dipakaiPada)}). Ubah yang perlu, lalu kirim lagi.{mulai.berwaktu ? " Baris yang tidak diubah tetap memakai waktu hitungan sebelumnya. Baris yang diubah dianggap dihitung saat diubah." : ""}</p> : null}
         <ul aria-label="Daftar barang" className="flex flex-col divide-y divide-slate-200">
           {cocok.slice(0, tampil).map((b) => <BarisBarang key={b.id} b={b} isian={draf[b.id]} perlu={perlu[b.id]} ubahJumlah={ubahJumlah} ubahCatatan={ubahCatatan} ubahLewati={ubahLewati} ke={ke} />)}
         </ul>

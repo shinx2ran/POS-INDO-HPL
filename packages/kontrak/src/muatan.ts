@@ -144,7 +144,9 @@ export const MuatanImporBarang = z.object({
   barang: z.array(Baris(HURUF("o"))).optional(),
   // A..F and H (Catatan, read only for the CONTOH marker); G (Harga modal) is never sent (rev 3.4): the
   // SQL refuses the whole call when a row carries it, and so does this schema
-  satuan_harga: z.array(Baris([...HURUF("f"), "h"], { g: z.never().optional() })).optional(),
+  // [rev 3.56] ubah_isi true: the owner saw the old and the new Isi of this stored unit and said yes; without it the
+  // SQL refuses a row whose Isi (C) differs from the stored one (ISI_SATUAN_BERUBAH)
+  satuan_harga: z.array(Baris([...HURUF("f"), "h"], { g: z.never().optional(), ubah_isi: z.boolean().optional() })).optional(),
   toqoo: z.array(z.object({ baris: NomorBaris, kode_toqoo: Sel.optional(), nama_toqoo: Sel.optional() })).optional(),
 });
 
@@ -194,6 +196,9 @@ export const BarisNotaMuatan = z.object({
   barang_id: Id, satuan_jual_id: Id, qty: Qty,
   // [rev 3.16] persetujuan_id no longer required (decision 286); one still sent is checked and used as before
   harga_manual: z.union([z.object({ harga: Uang, persetujuan_id: IdAtauNull.optional() }), z.null()]).optional(),
+  /** [rev 3.56] the big selling unit this line was split from by the old-stock split of twin items; absent or null = none.
+   *  It changes only the commission base (the recipient's price of that unit per unit of the line), never the price. */
+  satuan_asal_id: IdAtauNull.optional(),
 });
 export const PembayaranNotaMuatan = z.object({
   metode: z.enum(["tunai", "transfer", "tempo"]), jumlah: Uang.min(1),
@@ -826,9 +831,13 @@ export const MuatanBukaTautanHitung = z.object({ versi: Versi, tautan_hitung_id:
 export const BarisHitungMuatan = z.object({
   barang_id: Id, satuan_jual_id: Id, qty: QtyHitung, area: TeksIsi(200), diketik_pada: Waktu,
 });
-/** kirim_hitung (jalur H): 1..1,500 rows (BARIS_HITUNG_TERLALU_BANYAK above). */
+/** [rev 3.56] Server time minus phone time in whole milliseconds, measured when the link was opened; at most 24 hours. */
+export const SELISIH_JAM_MAKS_MS = 86_400_000;
+export const SelisihJam = z.union([z.number().int().min(-SELISIH_JAM_MAKS_MS).max(SELISIH_JAM_MAKS_MS), z.null()]).optional();
+/** kirim_hitung (jalur H): 1..1,500 rows (BARIS_HITUNG_TERLALU_BANYAK above). [rev 3.56] selisih_jam_ms is absent from
+ *  a page loaded before that revision. */
 export const MuatanKirimHitung = z.object({
-  versi: Versi, tautan_hitung_id: Id, perangkat_hash: Hash, waktu_kirim_ponsel: Waktu,
+  versi: Versi, tautan_hitung_id: Id, perangkat_hash: Hash, waktu_kirim_ponsel: Waktu, selisih_jam_ms: SelisihJam,
   baris: z.array(BarisHitungMuatan).min(1).max(1500),
 });
 
@@ -838,16 +847,22 @@ export const MuatanKirimHitung = z.object({
  *  characters (blank or null = none). 1..1,500 rows. */
 /** [rev 3.21] (decision 291) The longest note of a row counted on the PC (kirim_hitung_pc), in characters after trimming. */
 export const CATATAN_HITUNG_PC_MAKS = 80;
+/** [rev 3.56] The largest umur_ms: 24 hours. */
+export const UMUR_HITUNG_PC_MAKS_MS = 86_400_000;
+/** [rev 3.56] The count time of a row, at most one of: diketik_pada, an untouched prefilled row's earlier count time as read;
+ *  umur_ms, how long before the press of "Kirim" the row was last edited. Neither (an older page) = the call's time. */
 export const BarisHitungPcMuatan = z.object({
   barang_id: Id, satuan_jual_id: IdAtauNull.optional(), qty: QtyHitung, area: TeksIsi(200),
   catatan: z.union([z.string().refine((s) => [...s.trim()].length <= CATATAN_HITUNG_PC_MAKS), z.null()]).optional(),
-});
-/** [rev 3.22] (decision 292) berlaku_sebelum (optional): per area of the call, the link whose rows counted for it when the
+  diketik_pada: Waktu.nullable().optional(), umur_ms: z.number().int().min(0).max(UMUR_HITUNG_PC_MAKS_MS).nullable().optional(),
+}).refine((r) => (r.diketik_pada ?? null) === null || (r.umur_ms ?? null) === null, { path: ["umur_ms"] });
+/** [rev 3.56] waktu_kirim_pc (optional): the PC's clock at the press; over 2 minutes from the call marks the umur_ms rows.
+ *  [rev 3.22] (decision 292) berlaku_sebelum (optional): per area of the call, the link whose rows counted for it when the
  *  sheet was started (null = none). The database refuses TAUTAN_AREA_BENTROK when an area was counted again meanwhile;
  *  its keys must be exactly the call's areas (MUATAN_TIDAK_VALID otherwise, checked by the database). */
 export const MuatanKirimHitungPc = z.object({
   versi: Versi, stok_opname_id: Id, baris: z.array(BarisHitungPcMuatan).min(1).max(1500),
-  berlaku_sebelum: z.record(z.string(), IdAtauNull).optional(),
+  berlaku_sebelum: z.record(z.string(), IdAtauNull).optional(), waktu_kirim_pc: Waktu.nullable().optional(),
 });
 
 export const MuatanTutupHitungOpname = z.object({ versi: Versi, stok_opname_id: Id, buka_lagi: z.boolean().optional() });

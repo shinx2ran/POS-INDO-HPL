@@ -33,6 +33,7 @@ Version 6 of templat-barang (Thu 10 Dec 2026): Barang column N 'Merek' (exactly 
 a long brand wins over the duplicate Toqoo ID message) and Cek moved to column O; the status block still counts it.
 Version 7 of templat-barang (Fri 11 Dec 2026): Barang column O 'Kembaran' (no Cek rule: a code, spaces only and the item's
 own code all stay OK), Cek moved to column P; headers N, O, P and the status block (which counts column P) are checked.
+Spec rev 3.56 (Wed 23 Dec 2026): a price of 0 is red in Harga Standar, Tukang and Langganan (Harga modal 0 stays allowed).
 Usage: python3 test_checks.py [folder with the two templates, default: docs/templat]
        (writes test copies and CSVs to tools/templat/test/checks-v2/, which git ignores)
 """
@@ -57,6 +58,7 @@ MODAL = "Harga modal empty (by Thu 31 Dec)"
 MODAL_TWICE = "Harga modal on two rows of this item: keep one"
 MODAL_BAD = "Harga modal must be whole rupiah, 0 or more"
 MODAL_HIGH = "Check: Harga modal above Harga Standar"
+HARGA_BAD = "Price must be whole rupiah, 1 or more (0 is not a price)"
 PECAHAN_BAD = "Boleh dijual pecahan must be Ya or Tidak"
 PECAHAN_METER = "Check: meter item not sold in fractions (Tidak)"
 PECAHAN_YA = "Check: sold in fractions, but the base unit is not meter"
@@ -181,8 +183,13 @@ S_ROWS = [  # (values A..H, expected Cek, expected Toko (otomatis) or None); G =
     (dict(A="T-BASE", B="lembar", C=2, D=1000, F=1000, G=500), "Base unit row must have Isi 1", "CV"),
     (dict(A="T-OK", B="pcs", C=1, F=1000), "Harga Standar missing", None),
     (dict(A="T-OK", B="meter", C=1, D="350.000", F=1000), "Price must be a number (digits only)", None),
-    (dict(A="T-OK", B="sak", C=1, D=350000.5, F=1000), "Price must be whole rupiah, 0 or more", None),
-    (dict(A="T-OK", B="kg", C=1, D=5000, E=-1, F=1000), "Price must be whole rupiah, 0 or more", None),
+    (dict(A="T-OK", B="sak", C=1, D=350000.5, F=1000), HARGA_BAD, None),
+    (dict(A="T-OK", B="kg", C=1, D=5000, E=-1, F=1000), HARGA_BAD, None),
+    # spec rev 3.56: 0 is not a price, in any of the three columns (an empty Tukang or Langganan stays fine)
+    (dict(A="T-NOMODAL", B="dus", C=10, D=0, E=4000, F=4000), HARGA_BAD, "CV"),
+    (dict(A="T-NOMODAL", B="kotak", C=10, D=50000, E=0, F=40000), HARGA_BAD, "CV"),
+    (dict(A="T-NOMODAL", B="roll", C=10, D=50000, F=0), HARGA_BAD, "CV"),
+    (dict(A="T-NOMODAL", B="sak", C=10, D=50000, F=40000), "OK", "CV"),
     (dict(A="T-OK", B="keping", C=1, D=5000, E=6000, F=4000), "Check: Tukang or Langganan above Standar", None),
     (dict(A="T-OK", B="kaleng", C=1, D=350, E=300, F=300), "Check: a price below Rp 1,000", None),
     (dict(A="T-OK", B="lembar", C=2.5, D=5000, E=4000, F=4000), "Check: Isi is not a whole number (needs Boleh dijual pecahan Ya)", None),

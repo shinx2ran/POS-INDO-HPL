@@ -14,7 +14,7 @@
 // (riwayatStokOpname) follows VRiwayatStokOpname's rules on the same list, split at the item's count time.
 // All data here is invented.
 import type { DataBukaTautanHitung, DataKirimHitung, DataSetujuiOpname, Jawaban } from "@pos/kontrak";
-import { CATATAN_HITUNG_PC_MAKS, PESAN_KODE } from "@pos/kontrak";
+import { CATATAN_HITUNG_PC_MAKS, PESAN_KODE, UMUR_HITUNG_PC_MAKS_MS, Waktu } from "@pos/kontrak";
 import type { BarangTautanHitung, HasilBukaTautan, HasilKirimTautan, MasukanKirimTautan } from "./hitung.ts";
 import { rahasiaBaru } from "./hitung.ts";
 import type { Toko } from "./jenis.ts";
@@ -208,7 +208,7 @@ export class OpnamePalsu implements TautanDinamis {
           dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
           baris: t.baris.map((r, i) => {
             const x = this.o.barang.find((c) => c.id === r.barang_id)?.satuan.find((c) => c.id === r.satuan_jual_id);
-            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: r.isi ?? x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null };
+            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: r.isi ?? x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null, diketikPada: r.diketik_pada };
           }),
         })),
     };
@@ -359,6 +359,8 @@ export class OpnamePalsu implements TautanDinamis {
   /** kirim_hitung_pc: one call = one internal used link; any counter may replace any area (decision 292): per area a PC call or recount link counts before a phone link, the newest first. */
   private kirimPc(c: Ctx, m: M) {
     if (c.peran !== "kasir" && c.peran !== "kasir_senior" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { aksi: "kirim_hitung_pc", peran: c.peran, toko_id: c.toko });
+    const kosong = (x: unknown) => x === undefined || x === null;
+    if (!kosong(m.waktu_kirim_pc) && !Waktu.safeParse(m.waktu_kirim_pc).success) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "waktu_kirim_pc" });
     const baris = Array.isArray(m.baris) ? (m.baris as M[]) : null;
     if (!baris) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "baris" });
     if (baris.length > 1500) throw new Tolak("BARIS_HITUNG_TERLALU_BANYAK", { jumlah: baris.length, batas: 1500 });
@@ -370,6 +372,12 @@ export class OpnamePalsu implements TautanDinamis {
       const su = r.satuan_jual_id;
       if (su !== undefined && su !== null && (typeof su !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(su))) {
         throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].satuan_jual_id` });
+      }
+      // [rev 3.56] the row's count time: at most one of diketik_pada and umur_ms
+      if (!kosong(r.diketik_pada) && !Waktu.safeParse(r.diketik_pada).success) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].diketik_pada` });
+      const umur = r.umur_ms;
+      if (!kosong(umur) && (typeof umur !== "number" || !Number.isInteger(umur) || umur < 0 || umur > UMUR_HITUNG_PC_MAKS_MS || !kosong(r.diketik_pada))) {
+        throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].umur_ms` });
       }
     });
     // [rev 3.22] berlaku_sebelum (optional; an absent key is no check): an object, a link id or null per key, keys exactly the call's areas (the rows' trimmed areas)
@@ -429,13 +437,21 @@ export class OpnamePalsu implements TautanDinamis {
       }
     }
     const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
+    // [rev 3.56] step 6: the count time of a row, kept inside [the count's start - 5 minutes, the call]
+    const kini = Date.parse(c.waktu);
+    const bawah = Date.parse(o.dimulaiPada) - 5 * 60_000;
+    const ragu = !kosong(m.waktu_kirim_pc) && Math.abs(kini - Date.parse(String(m.waktu_kirim_pc))) > 120_000;
+    const waktuBaris = (r: M) => {
+      const hitung = !kosong(r.diketik_pada) ? Date.parse(String(r.diketik_pada)) : !kosong(r.umur_ms) ? kini - Number(r.umur_ms) : kini;
+      return { diketik_pada: new Date(Math.max(Math.min(hitung, kini), bawah)).toISOString(), disesuaikan: (ragu && !kosong(r.umur_ms)) || hitung > kini || hitung < bawah };
+    };
     const t: TautanRow = {
       id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,
       dibuat: c.waktu, kedaluwarsa: c.waktu, dibuka: null, perangkat: null, perangkatKirim: null, dipakai: c.waktu, ditarik: null, penghitungUid: c.uid, kirim: null,
       baris: baris.map((r) => {
         const su = satuanBaris(r, this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko))!;   // checked above
-        return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), diketik_pada: c.waktu,
-          qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, disesuaikan: false, isi: su.isi, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
+        return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), ...waktuBaris(r),
+          qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, isi: su.isi, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
       }),
     };
     this.tautan.push(t);
@@ -652,7 +668,7 @@ export class OpnamePalsu implements TautanDinamis {
     const aksi = "kirim_hitung";
     const o = this.opname.find((x) => x.id === t.opnameId);
     const tolak = (kode: string, rincian: M | null = null): HasilKirimTautan => ({ jawaban: amplopHitung(aksi, m.kunci, false, kode, null, rincian) as Jawaban<DataKirimHitung> });
-    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.baris]);
+    const sidik = JSON.stringify([m.waktu_kirim_ponsel, m.selisih_jam_ms, m.baris]);
     // a send replays by its key (4.2) while the link is not withdrawn and the count has not ended
     if (t.kirim && o && !t.ditarik && !this.selesai(o) && t.kirim.kunci === m.kunci) {
       return t.kirim.sidik === sidik ? { jawaban: { ...structuredClone(t.kirim.jawaban), ulangan: true } } : tolak("KUNCI_SUDAH_DIPAKAI");
@@ -665,18 +681,20 @@ export class OpnamePalsu implements TautanDinamis {
     // a refusal binds nothing, so the first device is recorded only now
     t.perangkat ??= m.perangkat;
     t.dibuka ??= this.waktu();
-    // phone time (4.9 step 4): an offset over 2 minutes is corrected, then the row is kept inside the link's open window
+    // phone time (4.9 step 4), [rev 3.56] as kirim_hitung: the shift is the offset measured at the open; without it arrival minus
+    // waktu_kirim_ponsel, and over 2 minutes every row is then marked. The row is kept inside [the count's start - 5 minutes, now].
     const sekarang = this.sekarang();
-    let geser = sekarang - Date.parse(m.waktu_kirim_ponsel);
+    let geser = m.selisih_jam_ms ?? sekarang - Date.parse(m.waktu_kirim_ponsel);
     if (Math.abs(geser) <= 120_000) geser = 0;
-    const bawah = Date.parse(t.dibuka ?? t.dibuat) - 5 * 60_000;
+    const ragu = m.selisih_jam_ms === undefined && geser !== 0;
+    const bawah = Date.parse(o!.dimulaiPada) - 5 * 60_000;
     let disesuaikan = 0;
     const baris: BarisHitungRow[] = m.baris.map((r) => {
       const b = this.o.barang.find((x) => x.id === r.barang_id)!;
       const s = b.satuan.find((x) => x.id === r.satuan_jual_id)!;
       let w = Date.parse(r.diketik_pada) + geser;
       const jepit = Math.min(Math.max(w, bawah), sekarang);
-      const kena = jepit !== w;
+      const kena = ragu || jepit !== w;
       if (kena) disesuaikan += 1;
       w = jepit;
       return { barang_id: r.barang_id, satuan_jual_id: r.satuan_jual_id, qty: r.qty, area: r.area.trim(), diketik_pada: new Date(w).toISOString(),

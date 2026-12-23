@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakBaris, Supplier } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
-import { type FormBeli, formDariPembelian, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
+import { type FormBeli, formDariPembelian, ikutHitungan, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
 import { type BedaPo, bedaPo, formDariPo, LABEL_BEDA, LABEL_STATUS_PO, type PoDetail } from "../data/po.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulTolakSupplier, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
@@ -211,6 +211,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
 
   const pratinjau = useMemo(() => (f.baris.length && sup ? pratinjauPembelian(pajak, f, pkpEfektif) : null), [pajak, f, sup, pkpEfektif]);
   const total = pratinjau?.ok ? pratinjau.hasil.total : 0;
+  // [rev 3.56] the form as shown and sent (a purchase restored frozen shows exactly what was sent)
+  const fKini = beku ? f : ikutHitungan(f, pratinjau);
   // the shared search (packages/cari), as Kasir and Penyesuaian call it: this store's active items, by code, name, words in any order and the
   // old Toqoo name; one entry per active selling unit of each item found, as the list always had
   const versiKat = kat.nomorVersi;
@@ -246,7 +248,10 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     // unit first, then one of another unit.
     const dipakai = new Set(f.baris.map((x) => x.poBarisId).filter((x): x is string => !!x));
     const bebas = lama?.poId ? lama.baris.filter((x) => x.barangId === b.barangId && x.poBarisId && !dipakai.has(x.poBarisId)) : [];
-    const poBarisId = (bebas.find((x) => x.satuanJualId === b.satuanJualId) ?? bebas[0])?.poBarisId ?? null;
+    // [rev 3.56] also on "Terima barang": an item added again takes back the PO's first open line of the same item and unit that no line links
+    // (only the same unit: outside a Koreksi the database refuses another unit on a PO line)
+    const terbuka = idPo && po?.po.id === idPo ? po.baris.find((x) => x.barangId === b.barangId && x.satuanJualId === b.satuanJualId && Number(x.qtySisa) > 0 && !dipakai.has(x.id)) : undefined;
+    const poBarisId = terbuka?.id ?? (bebas.find((x) => x.satuanJualId === b.satuanJualId) ?? bebas[0])?.poBarisId ?? null;
     ubah({ baris: [...f.baris, { kunci: kunciBaru(), barangId: b.barangId, satuanJualId: b.satuanJualId, kode: b.kode, nama: b.nama, satuan: b.satuan,
       isi: b.isi, qty: "1", qtyTeks: "1", harga: 0, ...(poBarisId ? { poBarisId } : {}) }] });
     setCari("");
@@ -315,8 +320,9 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
 
   const kirimMuatan = async (muatan: Record<string, unknown>) => {
     setTolak(null);
+    setF(fKini);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
-    const salinan: Tampil = { label: `${lama ? "Koreksi pembelian" : "Pembelian"} nota ${f.nomorNota.trim()}, ${rupiah(total)}`, f, alasan };
+    const salinan: Tampil = { label: `${lama ? "Koreksi pembelian" : "Pembelian"} nota ${f.nomorNota.trim()}, ${rupiah(total)}`, f: fKini, alasan };
     urus(await niat.tulis(NAMA, lama ? "koreksi_pembelian" : "simpan_pembelian", muatan, salinan), muatan);
   };
   const ulang = async () => {
@@ -343,11 +349,11 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     if (lama && !alasan.trim()) return setPesan("Alasan koreksi wajib diisi");
     const diketahui = sup.pkp !== null;
     if (lama) {
-      const pengganti = muatanPembelian(f, total, { supplierPkpDiketahui: diketahui, dokumenLain, pengganti: true });
+      const pengganti = muatanPembelian(fKini, total, { supplierPkpDiketahui: diketahui, dokumenLain, pengganti: true });
       setMinta({ jenis: "koreksi_pembelian", rincian: { pengganti }, muatan: { versi: 1, pembelian_id: lama.id, alasan: alasan.trim(), pengganti } });
       return;
     }
-    const muatan = muatanPembelian(formBeliBaru(f, admin), total, { supplierPkpDiketahui: diketahui, dokumenLain });
+    const muatan = muatanPembelian(formBeliBaru(fKini, admin), total, { supplierPkpDiketahui: diketahui, dokumenLain });
     if (perluSetuju) {
       const { versi: _v, ...rincian } = muatan;
       setMinta({ jenis: "pembelian", rincian, muatan });
@@ -501,9 +507,9 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
         {bisaFaktur ? (
           <section aria-label="Faktur pajak masukan" className="flex flex-col gap-2 rounded bg-white p-3">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
-              onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: pratinjau?.ok ? pratinjau.hasil.dpp_nilai_lain : 0,
-                ppn: pratinjau?.ok ? pratinjau.hasil.ppn : 0, npwp: sup?.npwp ?? "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
-            {f.faktur ? <IsianFaktur nilai={f.faktur} ubah={(n) => ubah({ faktur: n })} /> : null}
+              // [rev 3.56] DPP and PPN follow the lines until typed (ikutHitungan); the NPWP is only what is typed from the faktur (decision 332)
+              onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: 0, ppn: 0, npwp: "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
+            {fKini.faktur ? <IsianFaktur nilai={fKini.faktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /> : null}
           </section>
         ) : null}
 
@@ -512,12 +518,13 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
             <div className="flex flex-wrap items-end gap-2">
               <label className="flex flex-col text-sm">Bayar sekarang
                 <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
-                  onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah || total, referensi: f.bayar?.referensi ?? "" } : null })}>
+                  onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah ?? 0, referensi: f.bayar?.referensi ?? "",
+                    diketik: !!f.bayar?.diketik && f.bayar.jumlah > 0 } : null })}>
                   <option value="">Tidak</option>{admin && !(beku && f.bayar?.tempat === "laci") ? null : <option value="laci">Dari laci kasir</option>}<option value="rekening">Dari rekening bank</option>
                 </select>
               </label>
               {f.bayar ? <>
-                <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={f.bayar.jumlah} ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n } })} />
+                <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={fKini.bayar!.jumlah} ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n, diketik: true } })} />
                 <label className="flex flex-col text-sm">Referensi<input aria-label="Referensi bayar" maxLength={100} className="rounded border px-2 py-1" value={f.bayar.referensi} onChange={(e) => ubah({ bayar: { ...f.bayar!, referensi: e.target.value } })} /></label>
               </> : null}
             </div>

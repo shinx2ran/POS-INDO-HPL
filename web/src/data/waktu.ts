@@ -65,9 +65,14 @@ export function qtyKaliIsi(qty: string, isi: string): string | null {
   return f ? `${u}.${f}` : u;
 }
 
-/** Digits typed into a money box ("1.250.000", "Rp 50000") -> 1250000; empty -> 0; anything else -> null. */
+/**
+ * Digits typed into a money box ("1.250.000", "Rp 50000") -> 1250000; empty -> 0; anything else -> null.
+ * [rev 3.56] A comma or a space counts as a thousands mark only where it cannot be anything else: the whole text in strict groups of three
+ * ("50,000", "1 250 000"). One comma right after the last digit ("50,") is dropped, as a dot is. "50.000,00", "1,5" and "50,00" stay refused.
+ */
 export function uangMasukan(s: string): number | null {
-  const t = s.replace(/^\s*Rp\.?\s*/i, "").replace(/\./g, "").trim();
+  const u = s.replace(/^\s*Rp\.?\s*/i, "").trim();
+  const t = (/^\d{1,3}([, ]\d{3})+$/.test(u) ? u.replace(/[, ]/g, "") : u.replace(/(\d),$/, "$1")).replace(/\./g, "").trim();
   if (t === "") return 0;
   if (!/^[0-9]{1,13}$/.test(t)) return null;
   return Number(t);

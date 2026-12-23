@@ -3,9 +3,10 @@
 import type { Aksi, DataBayarKomisi } from "@pos/kontrak";
 import { useCallback } from "react";
 import { GalatTransport } from "../data/adapter.ts";
-import { type HasilKirim, kirimAksi, type OpsiKirim } from "../data/kirim.ts";
+import { type HasilKirim, jawabanLokal, kirimAksi, type OpsiKirim } from "../data/kirim.ts";
 import { catatBayaran } from "../data/kabar-komisi.ts";
 import { useApp } from "../konteks.tsx";
+import { adaUangSalah, fokusUangSalah } from "./umum.tsx";
 
 /** 8.5.2: the device's own actions after whose ok the copy is refreshed (only those the web sends). */
 export const UBAH_KATALOG: ReadonlySet<string> = new Set(["simpan_nota", "simpan_keranjang", "simpan_nota_kertas", "koreksi_nota", "batalkan_nota", "sesuaikan_stok", "ubah_harga", "simpan_barang", "impor_barang",
@@ -17,11 +18,40 @@ export const UBAH_KATALOG: ReadonlySet<string> = new Set(["simpan_nota", "simpan
 /** Tests make the resend waits short. */
 export const pengaturanKirim: { opsi: OpsiKirim } = { opsi: {} };
 
+/**
+ * [rev 3.56] The requests whose outcome is unknown (key -> payload as sent). Sending such a request again is not a new save: it repeats what
+ * was sent, so a red money box elsewhere on the page must not refuse it. A local refusal would even be taken for the database's answer
+ * (niat.ts: "wrote nothing"), the request would be unlocked and could be recorded twice. After a reload of the page the frozen intents of
+ * niat.ts are still in this tab's sessionStorage: they are read once, before anything is sent.
+ */
+const takPasti = new Map<string, string>();
+try {
+  for (let i = 0; i < sessionStorage.length; i++) {
+    const k = sessionStorage.key(i);
+    if (!k?.startsWith("niat:")) continue;
+    try {
+      const x = JSON.parse(sessionStorage.getItem(k) ?? "null") as { kunci?: unknown; muatan?: unknown; selesai?: unknown } | null;
+      if (x && !x.selesai && typeof x.kunci === "string" && x.muatan) takPasti.set(x.kunci, JSON.stringify(x.muatan));
+    } catch { /* an unreadable entry is ignored */ }
+  }
+} catch { /* no storage: nothing was kept */ }
+/** Kasir's own saves: it knows a local refusal and stays in doubt after it, and its red boxes belong to the very cart it sends. */
+const AKSI_KASIR: ReadonlySet<string> = new Set(["simpan_nota", "simpan_keranjang", "koreksi_nota"]);
+
 export function useKirim() {
   const { adapter, tandaiKoneksi, katalog } = useApp();
   return useCallback(
     async <T = Record<string, unknown>>(aksi: Aksi, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<HasilKirim<T>> => {
+      const sidik = JSON.stringify(muatan);
+      // [rev 3.56] a money box on show holds text that is not an amount: the payload has its last accepted amount, not what is on the screen.
+      // Nothing is sent. The focus goes to the box once the screen has unlocked its form again.
+      if (adaUangSalah() && (AKSI_KASIR.has(aksi) || takPasti.get(kunci) !== sidik)) {
+        setTimeout(fokusUangSalah, 0);
+        return { jenis: "jawaban", jawaban: jawabanLokal<T>(aksi, kunci, "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }) };
+      }
       const h = await kirimAksi<T>(adapter, aksi, toko, kunci, muatan, pengaturanKirim.opsi);
+      if (h.jenis !== "jawaban" || h.jawaban.kode === "KUNCI_SUDAH_DIPAKAI") takPasti.set(kunci, sidik);
+      else takPasti.delete(kunci);
       tandaiKoneksi(h.jenis === "periksa");
       if (h.jenis === "jawaban" && h.jawaban.ok && UBAH_KATALOG.has(aksi)) {
         // a two-store cart moved stock in both stores: both copies are refreshed (the envelope store is one of them)

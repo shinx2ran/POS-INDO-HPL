@@ -30,14 +30,30 @@ export function IsiBarisDitahan({ d }: { d: NotaDitahan }) {
   );
 }
 
+type StatusUbah = "dilanjutkan" | "dibuang";
 /**
- * The store's held carts. `daftar` is null until read. `diam` (the count on Kasir's button): a failed read does not mark the connection as
- * lost, and it empties `daftar` (the button then shows no number) instead of keeping an old one.
+ * [rev 3.56] (6.3 rule 1) The key of each Lanjutkan / Buang that has no answer yet, per signed-in user, store, held cart and status. It is
+ * kept here, not in a component, so it outlives the F8 dialog and the Ditahan screen: the next press sends the same key and gets the stored
+ * answer with the cart, where a new key would be refused (the cart is used up). It ends at any answer, ok or refused.
+ */
+const belumDijawab = new Map<string, { kunci: string; d: NotaDitahan }>();
+const awalanBelum = (uid: string, toko: string, status: StatusUbah) => `${uid}|${toko}|${status}|`;
+/** The list as read, plus the carts whose Lanjutkan has no answer yet: the database may have used them up, and only their row brings them back. */
+function denganBelumDijawab(daftar: NotaDitahan[], uid: string, toko: string): NotaDitahan[] {
+  const awalan = awalanBelum(uid, toko, "dilanjutkan");
+  const hilang = [...belumDijawab].filter(([k, x]) => k.startsWith(awalan) && !daftar.some((d) => d.id === x.d.id)).map(([, x]) => x.d);
+  return hilang.length ? [...hilang, ...daftar] : daftar;
+}
+
+/**
+ * The store's held carts. `daftar` is null until read; [rev 3.56] it is only ever the list of `toko` (null again at once after a switch).
+ * `diam` (the count on Kasir's button): a failed read does not mark the connection as lost, and it empties `daftar` (the button then shows no number) instead of keeping an old one.
  */
 export function useDaftarDitahan(toko: string | null, diam = false) {
-  const { adapter, tandaiKoneksi } = useApp();
+  const { adapter, saya, tandaiKoneksi } = useApp();
+  const uid = saya?.uid ?? "";
   const baca = useBaca();
-  const [daftar, setDaftar] = useState<NotaDitahan[] | null>(null);
+  const [isi, setIsi] = useState<{ toko: string; daftar: NotaDitahan[] } | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const nomor = useRef(0);   // only the newest read may set the list
   const muat = useCallback(async () => {
@@ -48,30 +64,31 @@ export function useDaftarDitahan(toko: string | null, diam = false) {
         const nilai = await adapter.notaDitahan(toko);
         if (saya !== nomor.current) return;
         tandaiKoneksi(false);
-        setDaftar(nilai);
+        setIsi({ toko, daftar: denganBelumDijawab(nilai, uid, toko) });
         setPesan(null);
       } catch {
         if (saya !== nomor.current) return;
-        setDaftar(null);
+        setIsi(null);
         setPesan("Tidak ada koneksi");
       }
       return;
     }
     const h = await baca(() => adapter.notaDitahan(toko));
     if (saya !== nomor.current) return;
-    if (h.ok) setDaftar(h.nilai);
+    if (h.ok) setIsi({ toko, daftar: denganBelumDijawab(h.nilai, uid, toko) });
     else setPesan(h.pesan);
-  }, [adapter, baca, tandaiKoneksi, toko, diam]);
+  }, [adapter, baca, tandaiKoneksi, toko, uid, diam]);
   useEffect(() => { void muat(); }, [muat]);
-  return { daftar, pesan, setPesan, muat };
+  return { daftar: isi && isi.toko === toko ? isi.daftar : null, pesan, setPesan, muat };
 }
 
 /** What a list needs to know of Kasir: whether it still holds work, and the reservation of its place for the length of a request. */
 export interface PintuKasir { belumSelesai: boolean; serah: boolean; setSerah: (b: boolean) => void }
 
 /**
- * "Lanjutkan" (status dilanjutkan) and "Buang" (dibuang) of a held cart through `lanjutkan_nota_ditahan`, one new key per press (the
- * resends of one press reuse it, see kirimAksi). Lanjutkan is refused (`setPenuh(true)`) while Kasir holds work, and otherwise Kasir is
+ * "Lanjutkan" (status dilanjutkan) and "Buang" (dibuang) of a held cart through `lanjutkan_nota_ditahan`, [rev 3.56] one key per held cart
+ * and status until an answer arrives (`belumDijawab`; the resends of one press reuse it too, see kirimAksi).
+ * Lanjutkan is refused (`setPenuh(true)`) while Kasir holds work, and otherwise Kasir is
  * reserved until the request has ended, so the cart that is used up always has an empty Kasir to land in: a refusal or failure releases it,
  * and on success `serahkan` is told the cart and must hand it to Kasir and release the reservation (Kerangka does, for the screen).
  */
@@ -84,12 +101,15 @@ export function useUbahDitahan(o: {
   serahkan: (keranjang: Record<string, unknown>, toko: string) => void;
 }) {
   const { toko, kasir, muat, setPesan, setPenuh, serahkan } = o;
+  const { saya } = useApp();
+  const uid = saya?.uid ?? "";
   const kirim = useKirim();
   const sedang = useRef(false);   // a press is being answered (the state below is one render late)
   const [tolak, setTolak] = useState<Jawaban | null>(null);
-  const ubah = async (d: NotaDitahan, status: "dilanjutkan" | "dibuang") => {
+  const ubah = async (d: NotaDitahan, status: StatusUbah) => {
     if (!toko || sedang.current || kasir.serah) return;
     setTolak(null);
+    setPesan(null);
     setPenuh(false);
     // Kasir still holds work: the held cart is not taken (lanjutkan_nota_ditahan would use it up), so nothing is lost here
     if (status === "dilanjutkan" && kasir.belumSelesai) { setPenuh(true); return; }
@@ -99,15 +119,27 @@ export function useUbahDitahan(o: {
     const reservasi = status === "dilanjutkan";
     if (reservasi) kasir.setSerah(true);
     let diserahkan = false;
+    const nama = `${awalanBelum(uid, toko, status)}${d.id}`;
+    const namaLanjut = `${awalanBelum(uid, toko, "dilanjutkan")}${d.id}`;
+    const ragu = belumDijawab.has(namaLanjut);
+    const kunci = belumDijawab.get(nama)?.kunci ?? kunciBaru();
+    belumDijawab.set(nama, { kunci, d });
     try {
-      const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunciBaru(), { versi: 1, nota_ditahan_id: d.id, status });
+      const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunci, { versi: 1, nota_ditahan_id: d.id, status });
+      if (h.jenis === "jawaban") belumDijawab.delete(nama);
       if (h.jenis === "jawaban" && h.jawaban.ok) {
         if (status === "dilanjutkan") {
           diserahkan = true;
           serahkan(h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko);
-        } else void muat();
-      } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-      else setPesan("Tidak ada koneksi");
+        } else {
+          belumDijawab.delete(namaLanjut);
+          void muat();
+        }
+      } else if (h.jenis === "jawaban") {
+        setTolak(h.jawaban);
+        // an earlier Lanjutkan without an answer kept this row in the list; the cart is finished now, so the row goes (Buang asked for that)
+        if (ragu && h.jawaban.kode === "NOTA_DITAHAN_SUDAH_SELESAI") { belumDijawab.delete(namaLanjut); void muat(); }
+      } else setPesan("Tidak ada koneksi");
     } finally {
       sedang.current = false;
       if (reservasi && !diserahkan) kasir.setSerah(false);

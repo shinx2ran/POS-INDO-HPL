@@ -1,7 +1,7 @@
 // Riwayat (8.2 RiwayatHariIni / Riwayat): today's notas of the store in the top bar, or a date range;
 // a nota opens from NotaById and can be printed again (the same 5.4 object) or cancelled with approval.
 import type { Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { alamatKirimAwal, notaUntukCetak, suratJalanUntukCetak, type NotaLengkapKontrak } from "../data/cetak.ts";
 import type { BarisRiwayat, CatatanCoretax, NotaLengkap } from "../data/jenis.ts";
@@ -12,11 +12,13 @@ import { metodeTampil } from "../data/metode.ts";
 import { ambilPeringatan } from "../data/titipan-peringatan.ts";
 import { bidangTanggal, miripNomorNota, saring } from "../data/saring.ts";
 import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { periksaNiat } from "../komponen/beli.tsx";
 import { CatatCoretax } from "../komponen/CatatCoretax.tsx";
 import { Kertas } from "../komponen/Kertas.tsx";
 import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
 import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -74,6 +76,12 @@ function DetailArsip({ toko, baris, tutup, arsip }: { toko: string; baris: Baris
   );
 }
 
+/** Batalkan's request (useNiat): its name, the ok answer read here, and the copy kept with it (the refund method chosen, for a resend or the message). */
+const NIAT_BATAL = "batal";
+type DataBatal = { pengembalian: { jumlah: number } | null };
+type Pengembalian = { metode: "tunai" | "transfer"; referensi: string | null };
+type TampilBatal = { alasan: string; kembali: Pengembalian };
+
 function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: BarisRiwayat; tutup: () => void; muatUlang: () => void }) {
   const notaId = baris.notaId;
   const { adapter, aturCetakan, perangkat, tokoAktif } = useApp();
@@ -88,7 +96,11 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
-  const [kunciBatal] = useState(kunciBaru);
+  /** [rev 3.56] what the cashier must hand back after a Batalkan (the answer's `pengembalian`), under the green message */
+  const [kembalikan, setKembalikan] = useState<string | null>(null);
+  // [rev 3.56] (6.3 rules 1 and 2) one key per nota until ok; when no answer came the request is frozen with its key and approval, also after
+  // the panel is closed and opened again: only "Periksa nota ini" and "Kirim ulang" are left, and the store cannot be switched meanwhile
+  const niat = useNiat(toko, { simpan: `batalkan-nota-${notaId}` });
   // the warnings of a Batalkan's answer; one about a commission without its amount (decision 410)
   const [peringatan, setPeringatan] = useState<string[]>([]);
   const [caraKembali, setCaraKembali] = useState<"tunai" | "transfer">("tunai");
@@ -147,43 +159,94 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     navigate("/surat-jalan");
   };
 
+  /** The nota is cancelled (the ok answer of a send, of a Periksa, or one that landed after the panel was left). */
+  const selesaiBatal = (j: Jawaban<DataBatal>, tampil: TampilBatal | undefined) => {
+    const uang = j.data?.pengembalian;
+    setPeringatan(j.peringatan.map(teksPeringatan));
+    setPesan(`Nota ${baris.nomor} dibatalkan`);
+    setPesanOk(true);
+    setKembalikan(uang ? `Kembalikan ${rupiah(uang.jumlah)} ${tampil?.kembali.metode === "transfer" ? "lewat transfer" : "tunai dari laci"}` : null);
+    niat.selesai(NIAT_BATAL);
+    muatUlang();
+  };
+  useEffect(() => {
+    const x = niat.hasilTertunda(NIAT_BATAL);
+    if (!x) return;
+    niat.buangHasilTertunda(NIAT_BATAL);
+    selesaiBatal(x.jawaban as Jawaban<DataBatal>, x.tampil as TampilBatal | undefined);
+    // once, when the panel is opened
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * The answer of a send of Batalkan. The database refunds R = _dibayar(nota), which also counts tempo payments made later (pelunasan), not
+   * on this nota object (5.4). So the device guesses from what it sees (anything paid, or a tempo row that may have been paid since) and
+   * follows the database's answer, once: PENGEMBALIAN_WAJIB {jumlah} -> resend with the chosen method; MUATAN_TIDAK_VALID {kolom:
+   * 'pengembalian'} (nothing was paid) -> resend without. A refused send stores nothing, so the same key is sent again (6.3 rule 1).
+   */
+  const urusBatal = async (awal: HasilTulis<DataBatal>) => {
+    const tampil = niat.tampilnya(NIAT_BATAL) as TampilBatal | undefined;
+    let h = awal;
+    if (h.jenis === "tolak") {
+      const muatan = niat.tertahan(NIAT_BATAL)?.muatan;
+      const kolom = (h.jawaban.rincian as { kolom?: string } | null)?.kolom;
+      if (muatan && tampil && h.jawaban.kode === "PENGEMBALIAN_WAJIB") h = await niat.tulis(NIAT_BATAL, "batalkan_nota", { ...muatan, pengembalian: tampil.kembali });
+      else if (muatan && h.jawaban.kode === "MUATAN_TIDAK_VALID" && kolom === "pengembalian") h = await niat.tulis(NIAT_BATAL, "batalkan_nota", { ...muatan, pengembalian: null });
+    }
+    if (h.jenis === "ok") selesaiBatal(h.jawaban, tampil);
+    else if (h.jenis === "tolak") setTolak(h.jawaban);
+    else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
+    // "periksa": the request is frozen, the banner offers the way on; "tertunda": told when this nota is opened again
+    return h;
+  };
+  const bersihkanPesan = () => { setTolak(null); setPesan(null); setPesanOk(false); };
+
   const batalkan = async (persetujuanId: string) => {
     if (!nota) return;
     setMinta(false);
-    // The database refunds R = _dibayar(nota), which also counts tempo payments made later (pelunasan), not
-    // on this nota object (5.4). So the device guesses from what it sees (anything paid, or a tempo row that
-    // may have been paid since) and follows the database's answer: PENGEMBALIAN_WAJIB {jumlah} -> resend with
-    // the chosen method; MUATAN_TIDAK_VALID {kolom: 'pengembalian'} (nothing was paid) -> resend without.
-    // A refused send stores nothing, so the same key is sent again (6.3 rule 1).
-    const kembali = { metode: caraKembali, referensi: caraKembali === "transfer" ? (refKembali.trim() || null) : null };
+    bersihkanPesan();
+    const kembali: Pengembalian = { metode: caraKembali, referensi: caraKembali === "transfer" ? (refKembali.trim() || null) : null };
     const mungkinDibayar = nota.pembayaran.some((p) => p.jumlah > 0);
-    const kirimBatal = (pengembalian: typeof kembali | null) => kirim("batalkan_nota", toko, kunciBatal, {
-      versi: 1, nota_id: nota.id, alasan: alasan.trim(), persetujuan_id: persetujuanId, pengembalian,
-    });
-    let h = await kirimBatal(mungkinDibayar ? kembali : null);
-    if (h.jenis === "jawaban" && !h.jawaban.ok) {
-      const kolom = (h.jawaban.rincian as { kolom?: string } | null)?.kolom;
-      if (h.jawaban.kode === "PENGEMBALIAN_WAJIB") h = await kirimBatal(kembali);
-      else if (h.jawaban.kode === "MUATAN_TIDAK_VALID" && kolom === "pengembalian") h = await kirimBatal(null);
-    }
-    if (h.jenis === "jawaban" && h.jawaban.ok) {
-      setPeringatan(h.jawaban.peringatan.map(teksPeringatan));
-      setPesan(`Nota ${nota.nomor} dibatalkan`);
-      setPesanOk(true);
-      muatUlang();
-    } else if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else { setPesan(h.jenis === "masuk_ulang" ? "Masuk ulang" : "Periksa nota ini"); setPesanOk(false); }
+    await urusBatal(await niat.tulis<DataBatal>(NIAT_BATAL, "batalkan_nota", {
+      versi: 1, nota_id: nota.id, alasan: alasan.trim(), persetujuan_id: persetujuanId, pengembalian: mungkinDibayar ? kembali : null,
+    }, { alasan: alasan.trim(), kembali } satisfies TampilBatal));
   };
+  /** The frozen request again: the same key, the same approval, the same payload. */
+  const ulangBatal = async () => {
+    bersihkanPesan();
+    const h = await urusBatal(await niat.ulang<DataBatal>(NIAT_BATAL, "batalkan_nota"));
+    if (h.jenis === "tolak") muatUlang();   // e.g. ended at another till meanwhile: the row shows it
+  };
+  const periksaBatal = async () => {
+    bersihkanPesan();
+    const j = await periksaNiat(niat, NIAT_BATAL);
+    if (j === null) return;
+    if (typeof j === "string") { setPesan(j); muatUlang(); return; }
+    selesaiBatal(j as Jawaban<DataBatal>, niat.tampilnya(NIAT_BATAL) as TampilBatal | undefined);
+  };
+  const beku = niat.tidakPasti(NIAT_BATAL);
+  const tampilBeku = beku ? (niat.tampilnya(NIAT_BATAL) as TampilBatal | undefined) : undefined;
+  const kunciPanel = beku || niat.sibuk;
 
   return (
     <div role="dialog" aria-label="Detail nota" className="dialog-latar fixed inset-0 z-30 flex justify-end bg-black/30">
       <div className="dialog-panel-sisi flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
         <div className="flex gap-2">
-          <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
-          <Tombol disabled={!nota} onClick={cetakUlang}>Cetak ulang</Tombol>
-          {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota} onClick={suratJalan}>Surat jalan</Tombol> : null}
+          <Tombol varian="kedua" disabled={niat.sibuk} onClick={tutup}>Tutup</Tombol>
+          <Tombol disabled={!nota || kunciPanel} onClick={cetakUlang}>Cetak ulang</Tombol>
+          {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota || kunciPanel} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
-        {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
+        {beku ? (
+          <PesanInfo warna="kuning">
+            {tampilBeku ? <div className="mb-1 font-semibold">Batalkan {baris.nomor}: {tampilBeku.alasan}</div> : null}
+            <div>{niat.sibuk ? "Permintaan sebelumnya masih dikirim. Tunggu sebentar." : "Hasil pembatalan belum diketahui."}</div>
+            <div className="mt-2 flex gap-2">
+              <Tombol disabled={niat.sibuk} onClick={() => void periksaBatal()}>Periksa nota ini</Tombol>
+              <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void ulangBatal()}>Kirim ulang</Tombol>
+            </div>
+          </PesanInfo>
+        ) : null}
+        {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}{pesanOk && kembalikan ? <div className="mt-1 text-base font-bold">{kembalikan}</div> : null}</PesanInfo> : null}
         {peringatan.map((t) => <PesanInfo key={t} warna="kuning">{t}</PesanInfo>)}
         <PesanTolak jawaban={tolak} />
         {nota && (proyekId || penerimaId) ? (
@@ -221,7 +284,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
           <div className="flex flex-col gap-1 border-t pt-2">
-            <Tombol varian="kedua" disabled={kasir.serah} onClick={() => {
+            <Tombol varian="kedua" disabled={kasir.serah || kunciPanel} onClick={() => {
               // (disabled while Ditahan has Kasir reserved for a held cart on its way) Kasir still holds work: nothing is sent to it and this nota is left as it is
               if (kasir.belumSelesai) return setKasirPenuh(true);
               setKasirPenuh(false);
@@ -233,17 +296,17 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         {nota && baris.status !== "aktif" ? <PesanInfo>Nota ini sudah {baris.status}.</PesanInfo> : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           <div className="mt-4 flex flex-col gap-1 border-t pt-4">
-            <label className="text-sm">Alasan batal <input aria-label="Alasan batal" maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
+            <label className="text-sm">Alasan batal <input aria-label="Alasan batal" disabled={kunciPanel} maxLength={200} className="w-full rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
             <label className="text-sm">Uang dikembalikan lewat (bila sudah dibayar)
-              <select aria-label="Cara pengembalian" className="ml-2 rounded border border-slate-300 px-1" value={caraKembali}
+              <select aria-label="Cara pengembalian" disabled={kunciPanel} className="ml-2 rounded border border-slate-300 px-1" value={caraKembali}
                 onChange={(e) => setCaraKembali(e.target.value === "transfer" ? "transfer" : "tunai")}>
                 <option value="tunai">Tunai (laci)</option><option value="transfer">Transfer</option>
               </select>
             </label>
             {caraKembali === "transfer" ? (
-              <label className="text-sm">Referensi transfer <input aria-label="Referensi pengembalian" maxLength={100} className="w-full rounded border border-slate-300 px-2 py-1" value={refKembali} onChange={(e) => setRefKembali(e.target.value)} /></label>
+              <label className="text-sm">Referensi transfer <input aria-label="Referensi pengembalian" disabled={kunciPanel} maxLength={100} className="w-full rounded border border-slate-300 px-2 py-1" value={refKembali} onChange={(e) => setRefKembali(e.target.value)} /></label>
             ) : null}
-            <Tombol varian="bahaya" className="tombol-bahaya-garis mt-2" disabled={!alasan.trim()} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
+            <Tombol varian="bahaya" className="tombol-bahaya-garis mt-2" disabled={!alasan.trim() || kunciPanel} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
           </div>
         ) : null}
         {minta && nota ? (
@@ -255,8 +318,15 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   );
 }
 
+/** [rev 3.56] Keyed by store: a switch reopens the list (and the archives) empty, so no row, total, search or open nota of the other store stays. */
 export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
-  const { adapter, tokoAktif, saya } = useApp();
+  const { tokoAktif } = useApp();
+  if (!tokoAktif) return null;
+  return <RiwayatToko key={tokoAktif.toko.id} toko={tokoAktif.toko.id} arsip={arsip} />;
+}
+
+function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefined }) {
+  const { adapter, saya } = useApp();
   const baca = useBaca();
   const hari = tanggalWib(new Date());
   const [dari, setDari] = useState(hari);
@@ -273,12 +343,11 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
   const [luar, setLuar] = useState<BarisRiwayat | null>(null);
   const [infoCari, setInfoCari] = useState<string | null>(null);
   const [mencari, setMencari] = useState(false);
-  const toko = tokoAktif?.toko.id ?? null;
   // the warnings of a Koreksi saved just before coming back here (data/titipan-peringatan.ts)
   const uid = saya?.uid ?? null;
   const [titipan, setTitipan] = useState<{ toko: string; teks: string } | null>(null);
   useEffect(() => {
-    if (!toko || !uid) return;
+    if (!uid) return;
     const teks = ambilPeringatan(uid, toko);
     setTitipan((lama) => (teks ? { toko, teks } : lama?.toko === toko ? lama : null));
   }, [toko, uid]);
@@ -294,10 +363,12 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
     if (!daftar.some((r) => r.sisaTempo > 0)) setTempo("");
   }, [daftar]);
 
+  const nomorBaca = useRef(0);   // [rev 3.56] only the newest read may set the list: an older, slower one is of another date range
   const muat = useCallback(async () => {
-    if (!toko) return;
+    const nomor = ++nomorBaca.current;
     setPesan(null);
     const h = await baca(() => (dari === hari && sampai === hari ? adapter.riwayatHariIni(toko, BATAS_RIWAYAT, 0) : adapter.riwayat(toko, dari, sampai, BATAS_RIWAYAT, 0)));
+    if (nomor !== nomorBaca.current) return;
     if (h.ok) setDaftar(h.nilai);
     else setPesan(h.pesan);
   }, [adapter, baca, toko, dari, sampai, hari]);
@@ -305,13 +376,11 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
 
   /** The list row of a nota (status and what is left to pay). */
   const barisNota = async (notaId: string) => {
-    if (!toko) return null;
     // [rev 3.35] one row by the nota's id: a kasir of an owner-only-reports store may not read the list of an earlier date
     return baca(() => adapter.riwayatNota(toko, notaId)).then((h) => (h.ok ? { baris: h.nilai } : { pesan: h.pesan }));
   };
   /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
   const cariSemuaTanggal = async (nomorLangsung?: string) => {
-    if (!toko) return;
     const nomor = (nomorLangsung ?? cari).trim();
     setInfoCari(null);
     setMencari(true);
@@ -339,7 +408,7 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
   const notaDiminta = param.get("nota");
   const [dariLink, setDariLink] = useState(false);
   useEffect(() => {
-    if (!notaDiminta || !toko) return;
+    if (!notaDiminta) return;
     setDariLink(true);
     // the parameter goes (replace, not push) once the lookup is over, so a reload or a store switch does not open the nota again
     void cariSemuaTanggal(notaDiminta).finally(() => aturParam((p) => { const n = new URLSearchParams(p); n.delete("nota"); return n; }, { replace: true }));
@@ -347,7 +416,6 @@ export function Riwayat({ arsip }: { arsip?: ModeArsip } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notaDiminta, toko]);
 
-  if (!toko) return null;
   const ubahCari = (t: string) => { setCari(t); setInfoCari(null); setDariLink(false); };
   // options come from the loaded rows; a chosen value that no longer occurs (after a reload) counts as "Semua"
   const muatan = daftar ?? [];

@@ -55,9 +55,15 @@ export interface FormBarang {
   aktif: boolean;
   /**
    * The catalogue only has the COMBINED flag of a unit (the item's flag AND the unit's own). With no active row left, the item's own flag and
-   * each unit's own flag are not known: `aktif` and the units' flags are then placeholders that are never sent, and the form offers no tick.
+   * each unit's own flag are not known: `aktif` and the units' flags are then placeholders that are never sent, and the form offers only
+   * "Aktifkan lagi" (`aktifkanLagi`).
    */
   aktifTidakPasti: boolean;
+  /**
+   * [rev 3.56] "Aktifkan lagi" is ticked (only with `aktifTidakPasti`): the item is sent active, and EVERY stored unit is sent with the flag the
+   * form shows, so that what is active afterwards is exactly what the owner ticked. Set with aturAktifkanLagi.
+   */
+  aktifkanLagi: boolean;
   satuan: SatuanForm[];
   /** the item as loaded; null for a new item */
   awal: AwalBarang | null;
@@ -88,7 +94,7 @@ const stokTampil = (q: string | null): string => (q === null ? "" : (q.split("."
 /** An empty form for a new item: the first unit is the base unit (its name follows "Satuan dasar", its isi is 1). */
 export function formBaru(): FormBarang {
   return {
-    id: null, kode: "", nama: "", kategori: "", merek: "", satuanDasar: "", stokMinimum: "", supplier: "", pecahan: null, aktif: true, aktifTidakPasti: false,
+    id: null, kode: "", nama: "", kategori: "", merek: "", satuanDasar: "", stokMinimum: "", supplier: "", pecahan: null, aktif: true, aktifTidakPasti: false, aktifkanLagi: false,
     satuan: [{ kunci: kunciSatuanBaru(), id: null, satuan: "", isi: "1", aktif: true, awal: null }], awal: null,
   };
 }
@@ -105,10 +111,19 @@ export function formDari(rows: readonly BarisKatalog[]): FormBarang {
   };
   return {
     id: r.barangId, kode: r.kode, nama: awal.nama, kategori: awal.kategori, merek: awal.merek ?? "", satuanDasar: awal.satuanDasar, stokMinimum: awal.stokMinimum,
-    supplier: "", pecahan: awal.pecahan, aktif, aktifTidakPasti: !aktif,
+    supplier: "", pecahan: awal.pecahan, aktif, aktifTidakPasti: !aktif, aktifkanLagi: false,
     satuan: urutan.map((x) => ({ kunci: x.satuanJualId, id: x.satuanJualId, satuan: x.satuan, isi: isiTampil(x.isi), aktif: x.aktif, awal: { isi: isiRapi(x.isi), aktif: x.aktif } })),
     awal,
   };
+}
+
+/**
+ * [rev 3.56] The form with "Aktifkan lagi" ticked or not. An item's only unit is ticked with it; of several, which ones were on is not known, so
+ * the owner ticks them. Taken back, the stored units' flags are placeholders again.
+ */
+export function aturAktifkanLagi(f: FormBarang, ya: boolean): FormBarang {
+  const satu = f.satuan.filter((s) => s.id !== null).length === 1;
+  return { ...f, aktifkanLagi: ya, satuan: f.satuan.map((s) => (s.id === null ? s : { ...s, aktif: ya && satu })) };
 }
 
 const rapiTeks = (s: string) => s.replace(/^[ \t\r\n ]+|[ \t\r\n ]+$/g, "");
@@ -155,8 +170,10 @@ export function muatanSimpan(f: FormBarang): HasilMuatan {
     if (s.id === null) { dikirim.push({ id: null, satuan: sn, isi, ...(s.aktif ? {} : { aktif: false }) }); continue; }
     const a = s.awal!;
     const sama = Number(isi) === Number(a.isi) && s.aktif === a.aktif;
-    if (!sama) dikirim.push({ id: s.id, satuan: sn, isi, ...(s.aktif === a.aktif ? {} : { aktif: s.aktif }) });
+    if (f.aktifkanLagi) dikirim.push({ id: s.id, satuan: sn, isi, aktif: s.aktif });
+    else if (!sama) dikirim.push({ id: s.id, satuan: sn, isi, ...(s.aktif === a.aktif ? {} : { aktif: s.aktif }) });
   }
+  if (f.aktifkanLagi && !satuan.some((s) => s.aktif)) return gagal("Centang paling sedikit satu satuan yang dijual lagi");
   if (baru && dikirim.length === 0) return gagal("Barang baru perlu satuan jual");
 
   const barang: M = { id: f.id };
@@ -180,7 +197,8 @@ export function muatanSimpan(f: FormBarang): HasilMuatan {
     if (f.supplier === SUPPLIER_KOSONGKAN) barang.supplier_utama_id = null;
     else if (f.supplier !== "") barang.supplier_utama_id = f.supplier;
     if (f.pecahan !== null && f.pecahan !== a.pecahan) barang.qty_pecahan_boleh = f.pecahan;
-    if (f.aktif !== a.aktif) barang.aktif = f.aktif;
+    if (f.aktifkanLagi) barang.aktif = true;
+    else if (f.aktif !== a.aktif) barang.aktif = f.aktif;
     if (Object.keys(barang).length === 1 && dikirim.length === 0) return gagal("Tidak ada yang berubah");
   }
   const muatan: M = { versi: 1, barang };

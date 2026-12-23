@@ -11,6 +11,9 @@ import { tanggalWib } from "./waktu.ts";
 /** The kinds a cashier enters or sees in the closing anyway (8.4: VLaporanPengeluaran). */
 const JENIS_KASIR = ["biaya", "pembelian_tunai", "pengembalian", "komisi_dibayar", "kas_keluar_lain"];
 
+/** [rev 3.56] a kas keluar row that pays an old supplier bill (4.8: mutasi_uang.utang_supplier_lama); absent on every other row */
+export type MutasiKasKeluar = MutasiPalsu & { utangSupplierLama?: boolean };
+
 export interface DataKas {
   toko: string;
   mutasi: MutasiPalsu[];
@@ -28,7 +31,7 @@ function baris(d: DataKas, ambil: (m: MutasiPalsu) => boolean): BarisPengeluaran
     const nk = m.bayarKomisiId ? d.notaKomisi?.(m.bayarKomisiId) ?? null : null;
     return {
       mutasiUangId: m.id ?? `0c0f0000-0000-4000-8000-ee00${String(i).padStart(8, "0")}`, tanggal: tanggalWib(new Date(m.waktu)), waktu: m.waktu, tempat: m.tempat, sesiKasId: m.sesiId,
-      jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: m.persetujuanId ?? null, returToqoo: false, utangSupplierLama: false, notaId: nk?.id ?? null,
+      jenis: m.jenis, jumlah: BigInt(-m.jumlah), catatan: m.catatan, dibuatOleh: m.dibuatOleh, persetujuanId: m.persetujuanId ?? null, returToqoo: false, utangSupplierLama: (m as MutasiKasKeluar).utangSupplierLama === true, notaId: nk?.id ?? null,
       nomorNota: nk?.nomor ?? (m.jenis === "pengembalian" ? m.catatan : null), kategoriBiayaId: komisi ? null : k?.id ?? null,
       kategoriBiaya: komisi ? "Komisi" : k?.nama ?? null, supplierNama: null,
     };

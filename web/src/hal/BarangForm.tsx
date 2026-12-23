@@ -2,7 +2,7 @@
 // which owns the request keys, the sending and the answers; this file only draws them and edits their text.
 import type { Supplier } from "../data/jenis.ts";
 import {
-  barisKonfirmasi, type FormBarang, isiTampil, kunciSatuanBaru, kunciSel, PESAN_HARGA_NOL, type PerubahanHarga, type SatuanForm, type SatuanHarga, SUPPLIER_KOSONGKAN, TINGKAT, teksHarga, bacaHarga,
+  aturAktifkanLagi, barisKonfirmasi, type FormBarang, isiTampil, kunciSatuanBaru, kunciSel, PESAN_HARGA_NOL, type PerubahanHarga, type SatuanForm, type SatuanHarga, SUPPLIER_KOSONGKAN, TINGKAT, teksHarga, bacaHarga,
 } from "../data/barang-form.ts";
 import type { TingkatHarga } from "../data/jenis.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
@@ -80,7 +80,13 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
         <div className="flex flex-col justify-end gap-1">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Boleh dijual pecahan" checked={pecahan} onChange={(e) => set({ pecahan: e.target.checked })} />Boleh dijual pecahan (mis. 2,5 meter)</label>
           {f.aktifTidakPasti
-            ? <div className="text-sm text-amber-800" data-testid="aktif-tidak-pasti">Nonaktif (barang atau satuannya)</div>
+            ? (
+              <>
+                <div className="text-sm text-amber-800" data-testid="aktif-tidak-pasti">Nonaktif (barang atau satuannya)</div>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Aktifkan lagi" checked={f.aktifkanLagi} onChange={(e) => ubah(aturAktifkanLagi(f, e.target.checked))} />Aktifkan lagi (muncul lagi di kasir)</label>
+                {f.aktifkanLagi && f.satuan.length > 1 ? <span className="text-xs text-slate-500">Centang satuan yang dijual lagi di daftar Satuan jual.</span> : null}
+              </>
+            )
             : <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Aktif" checked={f.aktif} onChange={(e) => set({ aktif: e.target.checked })} />Aktif (nonaktif: tidak muncul di kasir; barang tidak pernah dihapus)</label>}
         </div>
 
@@ -108,7 +114,7 @@ export function FormBarangUI({ form: f, ubah, kunci, dasarTerkunci, namaToko, su
                       value={dasarDipakai(i) ? "1" : s.isi} onTeks={(t) => setSatuan(i, { isi: t })} />
                   </td>
                   <td>
-                    {f.aktifTidakPasti && s.id !== null
+                    {f.aktifTidakPasti && !f.aktifkanLagi && s.id !== null
                       ? <span className="text-slate-400">–</span>
                       : <input type="checkbox" aria-label={`Satuan ${i + 1} aktif`} checked={s.aktif} onChange={(e) => setSatuan(i, { aktif: e.target.checked })} />}
                   </td>

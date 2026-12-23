@@ -136,6 +136,7 @@ MODAL_MSG = "Harga modal empty (by Thu 31 Dec)"  # Barang reminder (no colour): 
 MODAL_TWICE_MSG = "Harga modal on two rows of this item: keep one"
 MODAL_BAD_MSG = "Harga modal must be whole rupiah, 0 or more"
 MODAL_HIGH_MSG = "Check: Harga modal above Harga Standar"
+HARGA_BAD_MSG = "Price must be whole rupiah, 1 or more (0 is not a price)"  # spec rev 3.56: the import refuses a 0
 PECAHAN_BAD_MSG = "Boleh dijual pecahan must be Ya or Tidak"
 MEREK_LONG_MSG = "Merek longer than 40 characters"
 PECAHAN_METER_MSG = "Check: meter item not sold in fractions (Tidak)"
@@ -564,27 +565,27 @@ def satuan_columns():
              meaning="Normal price for one selling unit, whole rupiah (harga standar). Type digits only, no 'Rp', dots "
                      "or commas. From Toqoo 'Harga Jual Standar'. CV items: the price the customer pays, PPN included.",
              example="350000", feeds="Harga: price, tier Standar",
-             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1",
                      prompt_title="Harga Standar (wajib)",
                      prompt="Whole rupiah, digits only (350000). CV items: PPN included.",
-                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+                     error="Whole rupiah, digits only, 1 or more (0 is not a price). No dots, commas or 'Rp'.")),
         dict(h="Harga Tukang", kind="opt", w=15, fmt="#,##0", req_text="Fill where Toqoo has it",
              meaning="Tukang price, whole rupiah (harga tukang). From Toqoo 'Harga Jual Minimum'. Empty: the app uses "
                      "Harga Standar.",
              example="340000", feeds="Harga: price, tier Tukang",
-             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1",
                      prompt_title="Harga Tukang",
                      prompt="Whole rupiah, digits only. From Toqoo 'Harga Jual Minimum'.",
-                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+                     error="Whole rupiah, digits only, 1 or more. No price: leave it empty, not 0. No dots, commas or 'Rp'.")),
         dict(h="Harga Langganan", kind="opt", w=15, fmt="#,##0", req_text="Optional now (job 10, by Sat 26 Dec)",
              meaning="Regular-customer price, whole rupiah (harga langganan). Toqoo does not have it. Fill it if ready, "
                      "or leave it empty now and complete it with job 10. Empty: Cek shows 'Langganan empty (job 10)' "
                      "without colour, and the app uses Harga Standar and shows that it did.",
              example="330000", feeds="Harga: price, tier Langganan",
-             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="0",
+             dv=dict(type="whole", operator="greaterThanOrEqual", formula1="1",
                      prompt_title="Harga Langganan",
                      prompt="Whole rupiah, digits only. Not in Toqoo; may stay empty until job 10.",
-                     error="Whole rupiah, digits only, 0 or more. No dots, commas or 'Rp'.")),
+                     error="Whole rupiah, digits only, 1 or more. No price: leave it empty, not 0. No dots, commas or 'Rp'.")),
         dict(h="Harga modal", kind="opt", w=15, fmt="#,##0",
              req_text="In one row of every item (by Thu 31 Dec)",
              meaning="Cost of one of this selling unit, whole rupiah (harga modal), from the supplier's price list: "
@@ -634,8 +635,8 @@ def satuan_columns():
                  'IF($D{r}="","Harga Standar missing",'
                  'IF(OR(NOT(ISNUMBER($D{r})),AND($E{r}<>"",NOT(ISNUMBER($E{r}))),AND($F{r}<>"",NOT(ISNUMBER($F{r})))),'
                  '"Price must be a number (digits only)",'
-                 'IF(OR(MOD($D{r},1)<>0,MOD(N($E{r}),1)<>0,MOD(N($F{r}),1)<>0,MIN($D{r},N($E{r}),N($F{r}))<0),'
-                 '"Price must be whole rupiah, 0 or more",'
+                 'IF(OR(MOD($D{r},1)<>0,MOD(N($E{r}),1)<>0,MOD(N($F{r}),1)<>0,$D{r}<=0,'
+                 'AND($E{r}<>"",N($E{r})<=0),AND($F{r}<>"",N($F{r})<=0)),"' + HARGA_BAD_MSG + '",'
                  'IF(AND($G{r}<>"",OR(NOT(ISNUMBER($G{r})),N($G{r})<0,MOD(N($G{r}),1)<>0)),"' + MODAL_BAD_MSG + '",'
                  'IF(AND($G{r}<>"",COUNTIFS(ListKodeSH,$A{r},ListModalSH,"<>")>1),"' + MODAL_TWICE_MSG + '",'
                  'IF(OR(N($E{r})>$D{r},N($F{r})>$D{r}),"Check: Tukang or Langganan above Standar",'

@@ -318,7 +318,7 @@ BEGIN
     'peringatan', '[]'::jsonb);
 END $$;
 
--- kirim_hitung (4.9): {tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel,
+-- kirim_hitung (4.9): {tautan_hitung_id, perangkat_hash, waktu_kirim_ponsel, selisih_jam_ms (optional),
 -- baris: [{barang_id, satuan_jual_id, qty, area, diketik_pada}]}, jalur H.
 -- [Builder decision] Shapes and refusals:
 --   * a JSON value of the wrong type is MUATAN_TIDAK_VALID {kolom: 'baris[i].<field>'} (the page's bug); an
@@ -329,9 +329,15 @@ END $$;
 --     item, active or not), BARIS_HITUNG_AREA_LAIN, QTY_HARUS_BULAT, QTY_PECAHAN_TIDAK_VALID, QTY_TIDAK_VALID
 --     (qty × isi not exact to 3 decimals, as simpan_nota refuses it). The refusal's code is the first bad
 --     row's; rincian {indeks: the first bad row (1-based), baris: [{indeks, kode, barang_id}]};
---   * the clamp's lower bound uses the link's dibuka_pada as it was before this call (an unopened link is
---     opened here, and its own instant would clamp every row typed before the send);
 --   * no_baris is the row's place in the list (1-based).
+-- [rev 3.56] The count time follows the phone's clock only, never the delay of a send:
+--   * selisih_jam_ms is server time minus phone time, measured by the page when it opened the link: a whole number,
+--     at most 24 hours either way (else MUATAN_TIDAK_VALID {kolom}; null = absent). It is the shift of every row. A
+--     resend that arrives late carries the same body (decision 260), so its delay moves nothing;
+--   * without it (a page loaded before this revision) the shift is still arrival minus waktu_kirim_ponsel, which
+--     cannot tell a wrong clock from a late resend: over 2 minutes, every row is waktu_disesuaikan;
+--   * the clamp's lower bound is the count's start minus 5 minutes, not the link's opening: rows kept from an
+--     earlier link of the count (decision 261) were typed before this link was opened.
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -339,12 +345,14 @@ DECLARE
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz;
   v_t tautan_hitung; v_hash text; v_kirim timestamptz; v_n int; v_o jsonb; v_l text; v_galat jsonb;
   v_geser interval; v_bawah timestamptz; v_jumlah int; v_sesuai int; v_peringatan jsonb := '[]'::jsonb;
+  v_selisih int; v_ragu boolean;
 BEGIN
   v_t := _cek_tautan(ctx, _m_uuid_aman(m, 'tautan_hitung_id'),                              -- 1
                      CASE WHEN _m_jenis(m, 'perangkat_hash') = 'string' THEN m ->> 'perangkat_hash' END);
   PERFORM _m_versi(m, 1);                                                                  -- 2
   v_hash := _m_hash(m, 'perangkat_hash', 'perangkat_hash');
   v_kirim := _m_waktu(m, 'waktu_kirim_ponsel', true, 'waktu_kirim_ponsel');
+  v_selisih := _m_int(m, 'selisih_jam_ms', false, 'selisih_jam_ms', -86400000, 86400000);
   IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
   v_n := jsonb_array_length(m -> 'baris');
   IF v_n > 1500 THEN PERFORM _tolak('BARIS_HITUNG_TERLALU_BANYAK', jsonb_build_object('jumlah', v_n, 'batas', 1500)); END IF;
@@ -384,16 +392,18 @@ BEGIN
   IF v_galat IS NOT NULL THEN
     PERFORM _tolak(v_galat -> 0 ->> 'kode', jsonb_build_object('indeks', (v_galat -> 0 ->> 'indeks')::int, 'baris', v_galat));
   END IF;
-  -- 4. phone time: the offset of the phone's clock, then the clamp into the link's open window
-  v_geser := v_waktu - v_kirim;
+  -- 4. phone time: the offset of the phone's clock, then the clamp into [the count's start - 5 minutes, now]
+  -- [rev 3.56] the offset measured at the open; without it the old rule, its rows marked uncertain (v_ragu)
+  v_geser := coalesce(v_selisih * interval '1 millisecond', v_waktu - v_kirim);
   IF abs(extract(epoch FROM v_geser)) <= 120 THEN v_geser := interval '0'; END IF;
-  v_bawah := coalesce(v_t.dibuka_pada, v_t.dibuat_pada) - interval '5 minutes';
+  v_ragu := v_selisih IS NULL AND v_geser <> interval '0';
+  SELECT o.dimulai_pada - interval '5 minutes' INTO STRICT v_bawah FROM stok_opname o WHERE o.id = v_t.stok_opname_id;
   -- 5. the rows, then the link used (single use)
   INSERT INTO baris_hitung (id, barang_id, satuan_jual_id, stok_opname_id, tautan_hitung_id, toko_id, area, dibuat_pada,
                             diketik_pada, diterima_pada, isi, no_baris, permintaan_aksi_id, qty, qty_dasar, satuan, waktu_disesuaikan)
   SELECT gen_random_uuid(), b.id, s.id, v_t.stok_opname_id, v_t.id, v_toko, btrim(e.v ->> 'area'), v_waktu,
          greatest(least(w.ketik, v_waktu), v_bawah), v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan,
-         (w.ketik > v_waktu OR w.ketik < v_bawah)
+         (v_ragu OR w.ketik > v_waktu OR w.ketik < v_bawah)
     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
     JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
     JOIN satuan_jual s ON s.id = (e.v ->> 'satuan_jual_id')::uuid AND s.barang_id = b.id
@@ -420,7 +430,7 @@ BEGIN
 END $$;
 
 -- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, satuan_jual_id, qty, area, catatan}],
--- berlaku_sebelum}, J, jalur D.
+-- berlaku_sebelum}, J, jalur D. [rev 3.56] also per row diketik_pada or umur_ms, and waktu_kirim_pc (below).
 -- A signed-in member of the store (kasir, kasir_senior or pemilik) types counts on the PC. Each call is recorded as one
 -- internal count link of the count, made and used in this call: tautan_hitung with penghitung_uid = dibuat_oleh =
 -- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
@@ -461,10 +471,20 @@ END $$;
 -- [Builder decision] The link's fields: area = the rows' areas in the count's order; nama_penghitung = the user's name
 -- (first 40 characters); kode_hash = sha256('pc:' || id) in hex (no code exists; CariTautan can never match it, and a
 -- used link is refused by _cek_tautan anyway); kedaluwarsa_pada = ctx.waktu; no perangkat_* hash; not one of the 30
--- links of buat_tautan_hitung step 7. Each row: diketik_pada = diterima_pada = ctx.waktu (the database's time: there is
--- no device clock to correct), waktu_disesuaikan false, no_baris its place in the list; the unit as kirim_hitung stores
+-- links of buat_tautan_hitung step 7. Each row: diterima_pada = ctx.waktu, diketik_pada its count time (below), no_baris its place in the list; the unit as kirim_hitung stores
 -- it: satuan_jual_id, satuan, isi of the row's unit (the base unit's, isi 1, when none is named), qty in that unit,
 -- qty_dasar = qty x isi ([rev 3.22] decision 292: an item with no selling unit in its base unit can be counted). The answer holds no stock, no cost and nothing of another counter.
+-- [rev 3.56] The count time of a row (diketik_pada, what setujui_opname compares the stock at). The sheet is prefilled from
+-- the area's last count and every row goes again, so the call's time would re-date rows nobody recounted, and goods sold
+-- since their count would come back as a plus. A row states at most one of (both: MUATAN_TIDAK_VALID {kolom:
+-- 'baris[i].umur_ms'}; null = absent):
+--   * diketik_pada (ISO instant): an untouched prefilled row, the count time of the earlier row as the database gave it;
+--   * umur_ms (whole number 0..86,400,000): a row typed on the sheet, how long before the press of "Kirim" it was last
+--     edited, both read on the PC's clock, so that clock's error drops out: the count time is ctx.waktu - umur_ms;
+--   * neither (a page of an earlier version): ctx.waktu, as before.
+-- Kept inside [the count's start - 5 minutes, ctx.waktu]; a row moved by that is waktu_disesuaikan. waktu_kirim_pc
+-- (optional, the PC's clock at the press): more than 120 s from ctx.waktu means a late resend or a wrong PC clock, which
+-- cannot be told apart, so every umur_ms row is waktu_disesuaikan (its time may be late by the delay).
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -472,10 +492,12 @@ DECLARE
   v_waktu timestamptz := (ctx ->> 'waktu')::timestamptz; v_uid text := ctx ->> 'uid';
   v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
   v_area jsonb; v_nama text; v_id uuid := gen_random_uuid(); v_sebelum jsonb; v_k text; v_lain record;
+  v_kirim timestamptz; v_bawah timestamptz; v_ragu boolean;
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
   v_opname := _m_uuid(m, 'stok_opname_id', true, 'stok_opname_id');
+  v_kirim := _m_waktu(m, 'waktu_kirim_pc', false, 'waktu_kirim_pc');                       -- [rev 3.56] optional
   IF _m_jenis(m, 'baris') IS DISTINCT FROM 'array' THEN PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', 'baris')); END IF;
   v_n := jsonb_array_length(m -> 'baris');
   IF v_n > 1500 THEN PERFORM _tolak('BARIS_HITUNG_TERLALU_BANYAK', jsonb_build_object('jumlah', v_n, 'batas', 1500)); END IF;
@@ -491,6 +513,11 @@ BEGIN
     PERFORM _m_teks(v_o, 'area', true, v_l || '.area', 200);
     PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 80);
     PERFORM _m_uuid(v_o, 'satuan_jual_id', false, v_l || '.satuan_jual_id');            -- [rev 3.22] optional
+    PERFORM _m_waktu(v_o, 'diketik_pada', false, v_l || '.diketik_pada');                  -- [rev 3.56] at most one of the two
+    PERFORM _m_int(v_o, 'umur_ms', false, v_l || '.umur_ms', 0, 86400000);
+    IF _m_jenis(v_o, 'diketik_pada') IS NOT NULL AND _m_jenis(v_o, 'umur_ms') IS NOT NULL THEN
+      PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.umur_ms'));
+    END IF;
   END LOOP;
   -- [rev 3.22] (decision 292) berlaku_sebelum, when the key is present: an object whose keys are exactly the call's areas
   -- (the rows' trimmed areas) and whose values are a link id or null; checked in the payload's order, no clock, no table
@@ -560,7 +587,9 @@ BEGIN
         'tautan_hitung_id', v_lain.tautan_hitung_id, 'dipakai_pada', _iso(v_lain.dipakai_pada)));
     END IF;
   END IF;
-  -- 6. the link, its rows, the link used
+  -- 6. the link, its rows (with their count times, [rev 3.56] above), the link used
+  v_bawah := v_op.dimulai_pada - interval '5 minutes';
+  v_ragu := v_kirim IS NOT NULL AND abs(extract(epoch FROM v_waktu - v_kirim)) > 120;
   SELECT jsonb_agg(a.area ORDER BY a.n) INTO v_area
     FROM jsonb_array_elements_text(v_op.area) WITH ORDINALITY a(area, n)
    WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(m -> 'baris') e WHERE btrim(e ->> 'area') = a.area);
@@ -575,13 +604,16 @@ BEGIN
                             diketik_pada, diterima_pada, isi, no_baris, permintaan_aksi_id, qty, qty_dasar, satuan, waktu_disesuaikan)
   SELECT gen_random_uuid(), b.id, s.id, v_opname, v_id, v_toko, btrim(e.v ->> 'area'),
          CASE WHEN jsonb_typeof(e.v -> 'catatan') = 'string' THEN nullif(btrim(e.v ->> 'catatan'), '') END, v_waktu,
-         v_waktu, v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan, false
+         greatest(least(w.hitung, v_waktu), v_bawah), v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan,
+         ((v_ragu AND w.umur IS NOT NULL) OR w.hitung > v_waktu OR w.hitung < v_bawah)
     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
     JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
     JOIN satuan_jual s ON s.barang_id = b.id
          AND CASE WHEN _m_jenis(e.v, 'satuan_jual_id') IS NULL THEN s.satuan = b.satuan_dasar
                   ELSE s.id = (e.v ->> 'satuan_jual_id')::uuid END
     CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
+    CROSS JOIN LATERAL (SELECT u.umur, coalesce((e.v ->> 'diketik_pada')::timestamptz, v_waktu - u.umur * interval '1 millisecond', v_waktu) AS hitung
+                          FROM (SELECT (e.v ->> 'umur_ms')::numeric::int AS umur) u) w
    ORDER BY e.i;
   GET DIAGNOSTICS v_jumlah = ROW_COUNT;
   IF v_jumlah <> v_n THEN
@@ -794,13 +826,17 @@ BEGIN
     -- [rev 3.10] (decision 242) a movement recorded after the count for something that happened at or before it is
     -- in the shelf figure and comes again in the stock: a reversal of an earlier movement (a void, a correction,
     -- a purchase reversed) or a purchase of goods received by the count's WIB day. Approval goes on; warned per item.
+    -- [rev 3.56] So is a paper nota dated by the count's WIB day: the goods left the shelf before they were entered.
     IF v_x ->> 'sumber' = 'dihitung' AND (
          EXISTS (SELECT 1 FROM mutasi_stok r JOIN mutasi_stok a ON a.id = r.membalik_mutasi_id
                   WHERE r.barang_id = v_bid AND r.waktu > v_acuan AND a.waktu <= v_acuan)
       OR EXISTS (SELECT 1 FROM mutasi_stok p JOIN baris_pembelian bp ON bp.id = p.baris_pembelian_id
                    JOIN pembelian pb ON pb.id = bp.pembelian_id
                   WHERE p.barang_id = v_bid AND p.jenis = 'pembelian' AND p.waktu > v_acuan
-                    AND pb.tanggal_terima <= tanggal_wib(v_acuan))) THEN
+                    AND pb.tanggal_terima <= tanggal_wib(v_acuan))
+      OR EXISTS (SELECT 1 FROM mutasi_stok j JOIN nota n ON n.id = j.nota_id
+                  WHERE j.barang_id = v_bid AND j.jenis = 'penjualan' AND j.waktu > v_acuan
+                    AND n.asal = 'kertas' AND n.tanggal <= tanggal_wib(v_acuan))) THEN
       v_balik := v_balik || jsonb_build_array(jsonb_build_object('barang_id', v_bid, 'kode', v_kode));
     END IF;
     v_sel := v_qh - v_qs;

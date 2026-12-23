@@ -50,7 +50,7 @@ async function siapkan(nama) {
   const satuan = [];
   const tambah = (i, toko, akhiran) => {
     const dasar = kategori(i) === 6 ? "meter" : kategori(i) === 5 ? "pcs" : "lembar";
-    const harga = MURAH[i] ?? (i === 3 ? 0 : 10_000 + i * 1_730);
+    const harga = MURAH[i] ?? (i === 3 ? 1 : 10_000 + i * 1_730);
     barang.push({ baris: barang.length + 1, a: kode(i) + akhiran, b: `Barang Rahasia ${i}${akhiran}`, d: KATEGORI[kategori(i)],
       e: toko, f: dasar, g: i % 4 === 0 ? 1.2 : null, n: i % 5 === 0 ? "Merek Rahasia" : null, j: i % 6 === 0 ? 5 : null, o: akhiran ? kode(i) : null });
     satuan.push({ baris: satuan.length + 1, a: kode(i) + akhiran, b: dasar, c: 1, d: harga });
@@ -60,6 +60,11 @@ async function siapkan(nama) {
   for (let i = 0; i < N_KEMBAR; i++) tambah(i, "Toko kedua", "-P");
   await aksiOk(k, "impor_barang", CV, { versi: 1, batch_impor: "uji", barang, satuan_harga: satuan });
   const id = async (kd) => (await k.query("SELECT id FROM barang WHERE kode = $1", [kd])).rows[0].id;
+  // item 3 has a Standar price of 0 (an old one: the import refuses a 0 since rev 3.56, so it is set with ubah_harga)
+  for (const [toko, kd] of [["CV", kode(3)], ["TOKO2", `${kode(3)}-P`]]) {
+    const nol = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1", [await id(kd)])).rows[0].id;
+    await aksiOk(k, "ubah_harga", toko === "CV" ? CV : TOKO2, { versi: 1, harga: [{ satuan_jual_id: nol, tingkat: "standar", harga: 0 }] });
+  }
   // what the owner already did: a Tukang price, an item switched off, a supplier of their own on one item, a name still pending
   const sj = (await k.query("SELECT id FROM satuan_jual WHERE barang_id = $1 AND isi = 1", [await id(kode(40))])).rows[0].id;
   await aksiOk(k, "ubah_harga", CV, { versi: 1, harga: [{ satuan_jual_id: sj, tingkat: "tukang", harga: 12_345 }] });
@@ -188,7 +193,8 @@ describe("isi-latihan --isi", () => {
   });
 
   it("every unit with a Standar price above 0 has both tier prices, above 0 and not above Standar", async () => {
-    assert.equal(await n(`SELECT count(*)::int AS n FROM satuan_jual s JOIN harga st ON st.satuan_jual_id = s.id AND st.tingkat = 'standar' AND st.harga > 0
+    assert.equal(await n(`SELECT count(*)::int AS n FROM satuan_jual s
+      JOIN LATERAL (SELECT h.harga FROM harga h WHERE h.satuan_jual_id = s.id AND h.tingkat = 'standar' ORDER BY h.dibuat_pada DESC LIMIT 1) st ON st.harga > 0
       CROSS JOIN (VALUES ('tukang'), ('langganan')) t(tingkat)
       WHERE NOT EXISTS (SELECT 1 FROM harga h WHERE h.satuan_jual_id = s.id AND h.tingkat = t.tingkat AND h.harga > 0 AND h.harga <= st.harga)`), 0);
     assert.equal(await n("SELECT count(*)::int AS n FROM harga h JOIN barang b ON b.id = h.barang_id WHERE b.kode IN ($1, $1 || '-P') AND h.tingkat <> 'standar'", [kode(3)]), 0);

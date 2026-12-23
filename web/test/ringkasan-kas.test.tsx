@@ -11,7 +11,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { KertasRingkasan } from "../src/komponen/Kertas.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
-import { CV, SEKARANG } from "./bantu.ts";
+import { CV, muatanTunai, satuanDari, SEKARANG } from "./bantu.ts";
 
 const JUDUL_LIST = {
   koreksi: "Nota diganti atau dibatalkan", sendiri: "Persetujuan atas permintaan sendiri", keluar: "Kas keluar", diskon: "Diskon", tempo: "Tempo hari ini",
@@ -114,6 +114,68 @@ describe("the closing slip", () => {
   });
 });
 
+// [rev 3.56]
+describe("the closing slip: what it leaves out, nets and names", () => {
+  const dengan = (ubah: Partial<RingkasanSesi>) => cetak({ ...JAWABAN, ringkasan: { ...KOSONG, ...ubah } });
+
+  it("prints the notas of an earlier day ended today and the net sales under Total penjualan (1.100.000 - 1.000.000 = 100.000)", () => {
+    const k = dengan({ jumlah_nota: 2, total_penjualan: 1_100_000, nota_hari_lalu_diakhiri: 1_000_000 });
+    expect([...k.querySelectorAll("tr")].slice(0, 4).map((t) => [t.cells[0]!.textContent, t.cells[1]!.textContent])).toEqual([
+      ["Jumlah nota", "2"], ["Total penjualan", "1.100.000"], ["Nota hari lalu yang diganti/dibatalkan hari ini", "-1.000.000"], ["Penjualan bersih hari ini", "100.000"],
+    ]);
+  });
+
+  it("the net may be below zero; without such a nota (0, or an older answer) the two lines are not printed", () => {
+    expect(angkaBaris(dengan({ total_penjualan: 270_000, nota_hari_lalu_diakhiri: 680_000 }))["Penjualan bersih hari ini"]).toBe("-410.000");
+    cleanup();
+    for (const ubah of [{ total_penjualan: 270_000, nota_hari_lalu_diakhiri: 0 }, { total_penjualan: 270_000 }]) {
+      const k = dengan(ubah);
+      expect(k.textContent).not.toContain("hari lalu");
+      expect(k.textContent).not.toContain("bersih");
+      cleanup();
+    }
+  });
+
+  it("an amount is never broken over two lines, whatever the length of the words beside it (lists and table)", () => {
+    const k = dengan({ total_penjualan: 125_750_000, nota_hari_lalu_diakhiri: 12_450_000,
+      tempo_hari_ini: [{ nomor: "CV-U-0015", pembeli_nama: "PT Karya Bersama Kontraktor Interior Contoh", jumlah: 125_750_000, jatuh_tempo: "2027-01-06" }] });
+    const nilai = [...within(k).getAllByTestId("baris-ringkas").map((b) => b.querySelector(":scope > div > span:last-child")!), ...[...k.querySelectorAll("tr")].map((t) => t.cells[1]!)];
+    expect(nilai.map((n) => n.textContent)).toContain("125.750.000");
+    for (const n of nilai) expect(n.className, n.textContent!).toContain("whitespace-nowrap");
+  });
+
+  it("never prints an approval that is not the till's own, even when an older database still sends it", () => {
+    const k = dengan({ persetujuan: [
+      setuju({ jenis_aksi: "batalkan_pembelian", nilai_banding: 34_820_000, diminta_oleh: PEMILIK, diputuskan_oleh: PEMILIK, catatan: "Salah supplier" }),
+      ...["koreksi_pembelian", "batalkan_pembayaran_supplier", "batalkan_pembagian_ongkir", "pembelian", "pembagian_ongkir", "bayar_supplier", "penyesuaian_stok", "pajak_surut", "biaya", "gaji"]
+        .map((jenis_aksi) => setuju({ jenis_aksi, nilai_banding: 70_000 })),
+    ] });
+    expect(daftar(k, JUDUL_LIST.sendiri)).toBeNull();
+    expect(k.textContent).not.toMatch(/pembelian|supplier|34\.820\.000/i);
+  });
+
+  it("an own approval shows an amount only when that is the approved amount; a discount, freight, price, level or tempo row shows none", () => {
+    const k = dengan({ persetujuan: [
+      ...["diskon", "ongkir", "harga_manual", "tingkat_murah", "tempo_lewat"].map((jenis_aksi, i) => setuju({ jenis_aksi, nomor: `CV-U-010${i}`, nilai_banding: 475_000 })),
+      ...["koreksi", "batalkan", "kas_keluar", "nota_kertas", "pindah_uang"].map((jenis_aksi) => setuju({ jenis_aksi, nilai_banding: 640_000 })),
+    ] });
+    expect(daftar(k, JUDUL_LIST.sendiri)).toEqual([
+      "CV-U-0100 Diskon nota", "CV-U-0101 Ongkos kirim", "CV-U-0102 Harga manual", "CV-U-0103 Tingkat harga lebih murah", "CV-U-0104 Tempo di atas limit / jatuh tempo",
+      "Koreksi nota = 640.000", "Batalkan nota = 640.000", "Kas keluar = 640.000", "Nota kertas = 640.000", "Pindah ke kas kantor = 640.000",
+    ]);
+  });
+
+  it("a cancelled commission is a minus row of its own; a refund names its nota", () => {
+    const keluar = (x: Partial<RingkasanSesi["kas_keluar"][number]>): RingkasanSesi["kas_keluar"][number] =>
+      ({ jenis: "komisi_dibayar", jumlah: 3_900, catatan: null, dibuat_oleh: SENIOR, persetujuan_id: null, utang_supplier_lama: false, nomor: null, ...x });
+    const k = dengan({ per_jenis: { komisi_dibayar: 0, pengembalian: -120_000 }, kas_keluar: [
+      keluar({ catatan: "Komisi Tukang Uji" }), keluar({ jumlah: -3_900, catatan: "Salah orang" }), keluar({ jenis: "pengembalian", jumlah: 120_000, nomor: "CV-U-0003" }),
+    ] });
+    expect(angkaBaris(k)["komisi dibayar"]).toBe("0");
+    expect(daftar(k, JUDUL_LIST.keluar)).toEqual(["Komisi dibayar = 3.900 | Komisi Tukang Uji", "Pembatalan komisi = -3.900 | Salah orang", "CV-U-0003 Pengembalian = 120.000"]);
+  });
+});
+
 describe("closing the drawer on Kas harian", () => {
   beforeEach(() => {
     localStorage.setItem("pos:perangkat", "PC kasir");
@@ -143,5 +205,33 @@ describe("closing the drawer on Kas harian", () => {
     expect(within(k).getByTestId("ringkasan-toko").textContent).toBe("CV CONTOH JAYA");
     expect(within(k).getAllByRole("region")).toHaveLength(5);
     expect(angkaBaris(k)["Selisih"]).toBe("-5.000");
+  });
+
+  it("the fake backend answers nota_hari_lalu_diakhiri as the database: earlier-day notas ended today, of this store only", async () => {
+    let kini = SEKARANG;
+    const a = new AdapterPalsu({ sekarang: () => kini });
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    const s = await satuanDari(a, CV, "HPL-0001");
+    const ok = async (nama: string, m: Record<string, unknown>) => {
+      const j = await a.aksiSekali(nama as never, CV, kunciBaru(), m);
+      expect(j, JSON.stringify(j)).toMatchObject({ ok: true });
+      return (j as { data: Record<string, never> }).data as Record<string, { id: string; total: number } & Record<string, unknown>>;
+    };
+    const jual = async (qty: string) => (await ok("simpan_nota", muatanTunai(s, qty, Number(qty) * s.hargaStandar!))).nota!;
+    const batalkan = async (id: string) => {
+      const p = (await ok("minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: id, alasan: "Uji", rincian: {} })).permintaan_persetujuan!.id;
+      await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: p, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+      await ok("batalkan_nota", { versi: 1, nota_id: id, alasan: "Batal beli", persetujuan_id: p, pengembalian: { metode: "tunai", referensi: null } });
+    };
+    const s1 = (await ok("buka_sesi_kas", { versi: 1, modal_awal: 300_000 })).sesi_kas!.id;
+    const lama = await jual("2");
+    expect((await ok("tutup_sesi_kas", { versi: 1, sesi_kas_id: s1, uang_dihitung: 0 })).ringkasan).toMatchObject({ total_penjualan: lama.total, nota_hari_lalu_diakhiri: 0 });
+    kini = new Date(SEKARANG.getTime() + 86_400_000);
+    const s2 = (await ok("buka_sesi_kas", { versi: 1, modal_awal: 300_000 })).sesi_kas!.id;
+    const baru = await jual("1");
+    await batalkan(lama.id);
+    await batalkan((await jual("3")).id);   // sold and cancelled today: in neither figure
+    expect((await ok("tutup_sesi_kas", { versi: 1, sesi_kas_id: s2, uang_dihitung: 0 })).ringkasan)
+      .toMatchObject({ jumlah_nota: 1, total_penjualan: baru.total, nota_hari_lalu_diakhiri: lama.total });
   });
 });

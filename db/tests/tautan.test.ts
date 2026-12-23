@@ -360,21 +360,22 @@ describe("expiry and the phone clock (CV, 31 Dec 2026, fixed times)", () => {
     expect((await buka(k, CV, j.data.tautan_hitung.id, Z("2026-12-31T02:59:00.000Z"))).ok).toBe(true);
     expect(await buka(k, CV, j.data.tautan_hitung.id, Z("2026-12-31T03:00:00.000Z"))).toMatchObject({ kode: "TAUTAN_KEDALUWARSA" });
   });
-  it("a phone an hour behind: rows shifted by the offset, then clamped into [opened − 5 min, received]; WAKTU_PONSEL_DISESUAIKAN", async () => {
+  it("a phone an hour behind: rows shifted by arrival minus waktu_kirim_ponsel, clamped to the arrival, all marked ([rev 3.56]: no selisih_jam_ms); WAKTU_PONSEL_DISESUAIKAN", async () => {
     const id = await buatTautanOk(k, CV, op, { hitung_ulang: true, area: ["Gudang"] }, Z("2026-12-31T02:00:00.000Z"));
     expect((await buka(k, CV, id, Z("2026-12-31T02:10:00.000Z"))).ok).toBe(true);
     const r = (diketik: string, qty: string): BarisKirim => ({ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty, area: "Gudang", diketik_pada: diketik });
     const j = await kirim(k, CV, id, [r("2026-12-31T01:50:00.000Z", "1"), r("2026-12-31T00:30:00.000Z", "2"), r("2026-12-31T02:30:00.000Z", "3")],
       Z("2026-12-31T03:00:00.000Z"), { waktu_kirim_ponsel: "2026-12-31T02:00:00.000Z" });
     expect(j.ok, JSON.stringify(j)).toBe(true);
-    expect(j.peringatan).toEqual([{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: "Jam ponsel tidak cocok, waktu disesuaikan", rincian: { jumlah_baris: 2 } }]);
+    expect(j.peringatan).toEqual([{ kode: "WAKTU_PONSEL_DISESUAIKAN", pesan: "Jam ponsel tidak cocok, waktu disesuaikan", rincian: { jumlah_baris: 3 } }]);
     const b = await k.query("SELECT qty::text, diketik_pada, waktu_disesuaikan FROM baris_hitung WHERE tautan_hitung_id = $1 ORDER BY no_baris", [id]);
     expect(b.rows).toEqual([
-      { qty: "1.000", diketik_pada: new Date("2026-12-31T02:50:00.000Z"), waktu_disesuaikan: false },
-      { qty: "2.000", diketik_pada: new Date("2026-12-31T02:05:00.000Z"), waktu_disesuaikan: true },
+      { qty: "1.000", diketik_pada: new Date("2026-12-31T02:50:00.000Z"), waktu_disesuaikan: true },
+      // [rev 3.56] before the link was opened, inside the count (started 00:30Z): no longer raised to the opening
+      { qty: "2.000", diketik_pada: new Date("2026-12-31T01:30:00.000Z"), waktu_disesuaikan: true },
       { qty: "3.000", diketik_pada: new Date("2026-12-31T03:00:00.000Z"), waktu_disesuaikan: true }]);
   });
-  it("an offset within 2 minutes counts as none; an unopened link's window starts 5 minutes before it was made", async () => {
+  it("an offset within 2 minutes counts as none; a row typed before an unopened link was made keeps its time", async () => {
     const id = await buatTautanOk(k, CV, op, { hitung_ulang: true, area: ["Toko"] }, Z("2026-12-31T04:00:00.000Z"));
     const j = await kirim(k, CV, id, [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "4", area: "Toko", diketik_pada: "2026-12-31T04:30:00.000Z" },
       { barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "5", area: "Toko", diketik_pada: "2026-12-31T03:56:00.000Z" }],

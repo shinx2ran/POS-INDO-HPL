@@ -161,6 +161,9 @@ export interface BarisKirimanPc {
   area: string;
   qtyDasar: string;
   catatan: string | null;
+  /** [rev 3.56] the row's count time exactly as the database gives it (a revision of the area sends it back for a row nobody touched);
+   *  null when the read does not give it: that row then goes without a time and takes the send's */
+  diketikPada: string | null;
 }
 
 /**
@@ -339,7 +342,7 @@ export const petaOpname = {
     diketikDiPc, dipakaiPada: s(r.dipakaiPada), ditarikPada: s(r.ditarikPada),
     baris: (Array.isArray(r.barisHitungs_on_tautanHitung) ? (r.barisHitungs_on_tautanHitung as R[]) : []).map((x) => ({
       noBaris: n(x.noBaris), barangId: u(x.barangId), satuanJualId: x.satuanJualId === null || x.satuanJualId === undefined ? null : u(x.satuanJualId),
-      satuan: s(x.satuan), isi: s(x.isi), qty: s(x.qty), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan),
+      satuan: s(x.satuan), isi: s(x.isi), qty: s(x.qty), area: String(x.area ?? ""), qtyDasar: String(x.qtyDasar ?? "0"), catatan: s(x.catatan), diketikPada: s(x.diketikPada),
     })),
   }),
 };

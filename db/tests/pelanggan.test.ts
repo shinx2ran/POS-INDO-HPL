@@ -2,7 +2,8 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
-import { CV, KASIR, KONSULTAN, PEMILIK, PLG1, SENIOR, TOKO2, UMUM, aksi, aksiOk, isiUji } from "./isi-uji.ts";
+import { BRG, CV, KASIR, KONSULTAN, PEMILIK, PLG1, SENIOR, SJ, TOKO2, UMUM, W1, aksi, aksiOk, isiUji } from "./isi-uji.ts";
+import { isiPiutangAwal, isiStok, simpanNota } from "./jual-bantu.ts";
 
 let db: DbUji;
 let k: pg.Client;
@@ -110,6 +111,62 @@ describe("simpan_pelanggan", () => {
     expect((await aksi(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: UMUM, nama: "X" } })).kode).toBe("MUATAN_TIDAK_VALID");
     expect((await aksi(k, PEMILIK, CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: "00000000-0000-4000-8000-0000000000cc" } })).kode)
       .toBe("PELANGGAN_TIDAK_DITEMUKAN");
+  });
+});
+
+describe("[rev 3.56] simpan_pelanggan: a customer who still owes stays active (PELANGGAN_MASIH_BERUTANG)", () => {
+  const ubah = (uid: string, toko: string, id: string, lain: Record<string, unknown>) =>
+    aksi(k, uid, toko, "simpan_pelanggan", { versi: 1, pelanggan: { id, ...lain } });
+  const aktif = async (id: string) => (await k.query("SELECT aktif FROM pelanggan WHERE id = $1", [id])).rows[0].aktif;
+
+  it("a debt in any store refuses it for every role, naming no store and no amount; other fields still save; without a debt it goes through", async () => {
+    const id = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-UTG"))).data.pelanggan.id as string;
+    // the debt is Toko kedua's; the kasir is asked at CV
+    const awal = await isiPiutangAwal(k, TOKO2, id, 1_500_000, "2026-12-15", "AW-UTG-1");
+    for (const uid of [KASIR, PEMILIK]) {
+      const j = await ubah(uid, CV, id, { aktif: false });
+      expect([uid, j.ok, j.kode, j.rincian]).toEqual([uid, false, "PELANGGAN_MASIH_BERUTANG", null]);
+      expect(JSON.stringify(j)).not.toMatch(/1500000|1\.500\.000|toko/i);
+    }
+    expect(await aktif(id)).toBe(true);
+    expect((await ubah(KASIR, CV, id, { aktif: true, telepon: "0812-0000-0009" })).ok).toBe(true);
+    // a part paid is not enough; paid in full, it may be switched off
+    const bayar = (jumlah: number) => aksiOk(k, PEMILIK, TOKO2, "terima_pembayaran_tempo",
+      { versi: 1, piutang_awal_id: awal, metode: "transfer", jumlah, referensi: "TRF-UJI" }, { waktu: "2027-02-02T03:00:00.000Z" });
+    await bayar(1_499_999);
+    expect((await ubah(KASIR, CV, id, { aktif: false })).kode).toBe("PELANGGAN_MASIH_BERUTANG");
+    await bayar(1);
+    expect((await ubah(KASIR, CV, id, { aktif: false })).ok).toBe(true);
+    expect(await aktif(id)).toBe(false);
+  });
+
+  it("a customer who is off already can still be edited and switched on while he owes", async () => {
+    const id = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-UTG2", { aktif: false }))).data.pelanggan.id as string;
+    await isiPiutangAwal(k, CV, id, 250_000, "2026-12-15", "AW-UTG-2");
+    expect((await ubah(KASIR, CV, id, { aktif: false, telepon: "0812-0000-0010" })).ok).toBe(true);
+    expect((await ubah(KASIR, CV, id, { aktif: true })).ok).toBe(true);
+    expect((await ubah(KASIR, CV, id, { aktif: false })).kode).toBe("PELANGGAN_MASIH_BERUTANG");
+  });
+
+  it("a tempo sale being saved at the same moment is counted: the switch-off waits for it and is refused", async () => {
+    const id = (await aksiOk(k, KASIR, CV, "simpan_pelanggan", baru("SP-UTG3"))).data.pelanggan.id as string;
+    await aksiOk(k, PEMILIK, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: id, tempo_boleh: true, limit_tempo: 50_000_000, lama_tempo_hari: 30 });
+    await isiStok(k, CV, BRG.trip, "10", 90000);
+    const b = await db.bukaLagi();
+    try {
+      await k.query("BEGIN");
+      const nota = await simpanNota(k, KASIR, CV, { pelanggan_id: id, bayar: "tempo", baris: [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "1" }] }, { waktu: W1 });
+      let selesai = false;
+      const mati = aksi(b, PEMILIK, TOKO2, "simpan_pelanggan", { versi: 1, pelanggan: { id, aktif: false } }).finally(() => { selesai = true; });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(selesai, "the switch-off waits for the sale").toBe(false);
+      await k.query("COMMIT");
+      expect(nota.ok, JSON.stringify(nota)).toBe(true);
+      expect((await mati).kode).toBe("PELANGGAN_MASIH_BERUTANG");
+      expect(await aktif(id)).toBe(true);
+    } finally {
+      await b.end();
+    }
   });
 });
 

@@ -168,13 +168,13 @@ describe("Kas masuk and Kas keluar lain", () => {
     expect(await screen.findByText("Kas masuk dicatat")).toBeTruthy();
     expect(log(a, "catat_kas_masuk")[0]!.muatan).toEqual({ versi: 1, jenis: "kas_masuk_lain", jumlah: 5000, catatan: "Klaim uji", sumber: "klaim" });
   });
-  it("Kas keluar lain has the Utang lama box (not other kinds); it needs a note of 5 characters and goes in the payload", async () => {
+  it("Kas keluar lain has the Utang lama choice (not other kinds); it needs a note of 5 characters and goes in the payload", async () => {
     const u = userEvent.setup();
     const a = await siap();
     await u.click(screen.getByRole("button", { name: "Kas keluar" }));
-    expect(screen.queryByLabelText("Utang lama (sebelum mulai jual)")).toBeNull();
+    expect(screen.queryByLabelText("Utang lama")).toBeNull();
     await u.selectOptions(screen.getByLabelText("Jenis kas keluar"), "kas_keluar_lain");
-    await u.click(screen.getByLabelText("Utang lama (sebelum mulai jual)"));
+    await u.selectOptions(screen.getByLabelText("Utang lama"), "Utang lain sebelum mulai jual");
     await u.type(screen.getByLabelText("Jumlah"), "20000");
     await u.type(screen.getByLabelText("Catatan kas"), "Lama");
     await u.click(screen.getByRole("button", { name: "Simpan" }));
@@ -191,7 +191,7 @@ describe("Kas masuk and Kas keluar lain", () => {
     const a = await siap();
     await u.click(screen.getByRole("button", { name: "Kas keluar" }));
     await u.selectOptions(screen.getByLabelText("Jenis kas keluar"), "kas_keluar_lain");
-    await u.click(screen.getByLabelText("Utang lama (sebelum mulai jual)"));
+    await u.selectOptions(screen.getByLabelText("Utang lama"), "Utang lain sebelum mulai jual");
     await u.type(screen.getByLabelText("Jumlah"), "20000");
     await u.type(screen.getByLabelText("Catatan kas"), "\u{1F600}\u{1F600}\u{1F600}");
     await u.click(screen.getByRole("button", { name: "Simpan" }));

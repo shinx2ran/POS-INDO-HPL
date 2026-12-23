@@ -579,6 +579,8 @@ export function LembarPo({ detail }: { detail: PoDetail }) {
         {kop.npwp ? <div>NPWP {kop.npwp}</div> : null}
       </div>
       <h1 className="lembar-po-judul">PESANAN PEMBELIAN</h1>
+      {/* [rev 3.56] a PO that is not in force says so on paper */}
+      {p.status !== "disetujui" && p.status !== "selesai" ? <div className="text-center text-lg font-bold" data-testid="cetak-status-po">{LABEL_STATUS_PO[p.status]}</div> : null}
       <table className="lembar-po-data">
         <tbody>
           <tr><th>Nomor</th><td>{p.nomor}</td></tr>

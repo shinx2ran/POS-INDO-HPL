@@ -17,6 +17,10 @@
 //     added only when the price differs, a unit only when missing), which is also what makes "Lanjutkan" after a break safe. An OLDER
 //     file is not harmless: its prices differ from today's and are loaded as new prices. So the check also compares every price with
 //     the device's copy of the catalogue (bandingkanHarga) and the screen makes the owner confirm the changes before "Muat".
+//   * [rev 3.56] The Isi of a stored unit is compared too, and confirmed on its own: only then its row goes with `ubah_isi: true`
+//     (tandaiUbahIsi); the database refuses another Isi without it (ISI_SATUAN_BERUBAH).
+//   * [rev 3.56] A price is above 0. A Harga Standar of 0 is a bad row; a 0 in Tukang or Langganan (how Toqoo may write "not set") is
+//     never sent: the cell is left out as if it were empty, listed in `hargaNol`, and the owner confirms that before "Muat".
 //   * The item file holds Toqoo's IDs (column C), not the items' names in Toqoo. With the optional second file, Toqoo's Laporan Stok
 //     Aktual, the names of those IDs are sent too (`toqoo` rows), as calls of their own after every item part (spec 4.5 "Size of a
 //     call"): the database sets a name only on an ID already stored. The opening load matches the count-day Toqoo sales by these names.
@@ -195,6 +199,19 @@ export interface HasilCek {
   merek: { kolom: boolean; jumlah: number; daftar: { nama: string; jumlah: number }[] };
   /** [rev 3.28] the twins of the items that will be sent: whether the file has the Kembaran column, and how many of those items carry a twin code */
   kembaran: { kolom: boolean; jumlah: number };
+  /** [rev 3.56] the Tukang and Langganan cells of 0 on the rows that will be sent, in the file's order: they are left out of the rows (as empty cells) */
+  hargaNol: HargaNol[];
+}
+
+/** [rev 3.56] A tier price of 0 in the file. */
+export interface HargaNol {
+  /** the row number in the sheet Satuan & Harga */
+  baris: number;
+  /** the store's kode */
+  toko: string;
+  kode: string;
+  satuan: string;
+  tingkat: "Tukang" | "Langganan";
 }
 
 interface DataBarang {
@@ -378,6 +395,7 @@ export function cekBarang(
   // ---- sheet Satuan & Harga
   const satuanItem = new Map<string, Rec[]>();
   const hargaItem = new Map<string, number>();
+  const nolItem = new Map<string, HargaNol[]>();
   const unitSalah = new Map<string, number[]>();
   const satuanTak = new Map<string, number>();
   const barisH = barisIsi(harga, 8).filter((r) => {
@@ -421,6 +439,9 @@ export function cekBarang(
       if (v !== null && desimalTeks(r.mentah[3 + k], 0, 0, 9_000_000_000_000) === null) s(huruf(3 + k), `Harga ${nama[k]} harus rupiah bulat: angka saja, tanpa titik, koma atau Rp`);
     });
     if (standar === null) s("D", "Harga Standar wajib diisi");
+    // [rev 3.56] 0 is no price: a row error for Standar, an empty cell for a tier (listed, so that the owner says yes to it)
+    const nol = [0, 1, 2].map((k) => desimalTeks(r.mentah[3 + k], 0, 0, 0) === 0);
+    if (nol[0]) s("D", "Harga Standar harus lebih dari 0");
     if (galat.length) {
       const gk = new Set(galat.map((x) => x.kolom));
       const lain = salah.filter((x) => !gk.has(x.kolom));
@@ -434,10 +455,14 @@ export function cekBarang(
     const p: Rec = { baris: r.baris };
     (["a", "b", "c", "d", "e", "f"] as const).forEach((h, k) => {
       const v = r.mentah[k];
+      if (k > 3 && nol[k - 3]) return;
       if (v !== null && v !== undefined && !(typeof v === "string" && sel(v) === null)) p[h] = v as Sel; // (a marked cell was refused above)
     });
+    for (const k of [1, 2] as const) {
+      if (nol[k]) nolItem.set(kunci, [...(nolItem.get(kunci) ?? []), { baris: r.baris, toko: tokoItem.get(kunci)!, kode, satuan: satuan!, tingkat: k === 1 ? "Tukang" : "Langganan" }]);
+    }
     satuanItem.set(kunci, [...(satuanItem.get(kunci) ?? []), p]);
-    hargaItem.set(kunci, (hargaItem.get(kunci) ?? 0) + [standar, tukang, langganan].filter((v) => v !== null).length);
+    hargaItem.set(kunci, (hargaItem.get(kunci) ?? 0) + [standar, tukang, langganan].filter((v, k) => v !== null && !nol[k]).length);
     if (daftarSat.size && !daftarSat.has(satuan!.toLowerCase())) satuanTak.set(satuan!, (satuanTak.get(satuan!) ?? 0) + 1);
   }
 
@@ -482,7 +507,8 @@ export function cekBarang(
   const daftarMerek = [...perMerek.values()].sort((x, y) => y.jumlah - x.jumlah || x.nama.localeCompare(y.nama, "id"));
   const merek = { kolom: adaMerek, jumlah: grup.filter((g) => g.barang.n !== undefined).length, daftar: daftarMerek };
   const kembaranRingkas = { kolom: adaKembaran, jumlah: grup.filter((g) => g.barang.o !== undefined).length };
-  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan, merek, kembaran: kembaranRingkas };
+  const hargaNol = grup.flatMap((g) => nolItem.get(g.kode.toLowerCase()) ?? []).sort((x, y) => x.baris - y.baris);
+  return { grup, masalah, contoh, dibaca, dilewati: { barang: baris.b.size, satuan: baris.s.size }, perToko, peringatan, merek, kembaran: kembaranRingkas, hargaNol };
 }
 
 // ---------------------------------------------------------------- the file against the catalogue
@@ -507,6 +533,20 @@ export interface PerubahanHarga {
   baru: number;
 }
 
+/** [rev 3.56] An Isi in the file that differs from the stored unit's. */
+export interface PerubahanIsi {
+  /** the store's kode */
+  toko: string;
+  /** the row number in the sheet Satuan & Harga */
+  baris: number;
+  kode: string;
+  /** the code and name the catalogue has */
+  nama: string;
+  satuan: string;
+  lama: number;
+  baru: number;
+}
+
 export interface BandingToko {
   /** false: the device holds no copy of this store's catalogue, so nothing below it is known (all zero) */
   tersedia: boolean;
@@ -523,6 +563,8 @@ export interface HasilBanding {
   perToko: Record<string, BandingToko>;
   /** every price that changes, in the file's order */
   perubahan: PerubahanHarga[];
+  /** [rev 3.56] every stored unit whose Isi changes, in the file's order */
+  perubahanIsi: PerubahanIsi[];
 }
 
 const teksSatuan = (v: SelBaca | undefined) => (sel(v) ?? "").toLowerCase();
@@ -530,8 +572,9 @@ const teksSatuan = (v: SelBaca | undefined) => (sel(v) ?? "").toLowerCase();
 /**
  * What loading the checked items would do to the device's copy of the catalogue, price by price: new items, new units, prices that are
  * new, prices that change (old and new) and prices that stay. A price cell is compared with the catalogue's current price for the same
- * item code, unit and tier (an empty cell keeps the stored price, as in the database, and is not counted). A store the device holds no
- * copy of is `tersedia: false`; nothing is guessed for it.
+ * item code, unit and tier (an empty cell keeps the stored price, as in the database, and is not counted). [rev 3.56] The Isi of every
+ * unit the catalogue has is compared too. A store the device holds no copy of is `tersedia: false`; nothing is guessed for it (the
+ * database refuses a changed Isi there).
  */
 export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDikenal): HasilBanding {
   const indeks = new Map<string, Map<string, Map<string, BarisKatalog>>>();
@@ -547,6 +590,7 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
   }
   const perToko: Record<string, BandingToko> = {};
   const perubahan: PerubahanHarga[] = [];
+  const perubahanIsi: PerubahanIsi[] = [];
   for (const g of grup) {
     const ringkas = (perToko[g.toko] ??= { tersedia: indeks.has(g.toko), barangBaru: 0, satuanBaru: 0, hargaBaru: 0, hargaBerubah: 0, hargaSama: 0 });
     const perKode = indeks.get(g.toko);
@@ -556,6 +600,10 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
     for (const u of g.satuan) {
       const lama = ada?.get(teksSatuan(u.b));
       if (ada && !lama) ringkas.satuanBaru += 1;
+      const isi = desimalTeks(u.c, 3, 0.001, 99999999999.999);
+      if (lama && isi !== null && isi !== Number(lama.isi)) {
+        perubahanIsi.push({ toko: g.toko, baris: Number(u.baris), kode: lama.kode, nama: lama.nama, satuan: lama.satuan, lama: Number(lama.isi), baru: isi });
+      }
       for (const t of TINGKAT_HARGA) {
         const nilai = u[t.kunci];
         if (nilai === undefined || sel(nilai) === null) continue;
@@ -571,7 +619,18 @@ export function bandingkanHarga(grup: readonly GrupItem[], katalog: KatalogDiken
       }
     }
   }
-  return { perToko, perubahan };
+  return { perToko, perubahan, perubahanIsi };
+}
+
+/**
+ * [rev 3.56] The checked items with `ubah_isi: true` on the unit rows whose Isi changes. The screen sends nothing of a plan with such rows
+ * before the owner has ticked the list, so the flag is the owner's yes to exactly these rows.
+ */
+export function tandaiUbahIsi(grup: readonly GrupItem[], perubahan: readonly PerubahanIsi[]): GrupItem[] {
+  const baris = new Set(perubahan.map((x) => x.baris));
+  // (the flag is no cell, so it is outside the row's type; it is set before the parts are made, so their size counts it)
+  const tandai = (u: Rec): Rec => (baris.has(Number(u.baris)) ? { ...u, ubah_isi: true } as unknown as Rec : u);
+  return grup.map((g) => ({ ...g, satuan: g.satuan.map(tandai) }));
 }
 
 // ---------------------------------------------------------------- the parts

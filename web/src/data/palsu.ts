@@ -1511,6 +1511,8 @@ export class AdapterPalsu implements Adapter {
           ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null, uangSeharusnya: null, catatanTutup: null,
         };
         this.sesi.push(s);
+        const bawaan = this.tokoLain[c.toko]!.modalAwalDefault;
+        if (s.modalAwal !== bawaan) per("MODAL_BERBEDA", { bawaan });   // step 6 of the routine
         return { data: { sesi_kas: { id: s.id, tanggal: s.tanggal, modal_awal: s.modalAwal }, ...(lama ? { sesi_ditutup_otomatis: { id: lama.id, tanggal: lama.tanggal } } : {}) }, peringatan };
       }
       case "tutup_sesi_kas": {
@@ -1524,7 +1526,10 @@ export class AdapterPalsu implements Adapter {
         s.ditutupPada = c.waktu;
         s.ditutupOleh = c.nama;
         s.catatanTutup = typeof m.catatan === "string" && m.catatan.trim() ? m.catatan.trim() : null;
-        const notaHari = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal === s.tanggal);
+        // as _ringkasan_sesi: the notas dated that day that have not ended
+        const notaHari = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal === s.tanggal && n.status === "aktif");
+        // [rev 3.56] the notas of an earlier day replaced or cancelled on the session's day
+        const hariLaluDiakhiri = this.nota.filter((n) => n.toko_id === c.toko && n.tanggal < s.tanggal && n.status !== "aktif" && n.berakhirTanggal === s.tanggal);
         const perJenis: Record<string, number> = {};
         for (const x of this.mutasi.filter((x) => x.sesiId === s.id)) perJenis[x.jenis] = (perJenis[x.jenis] ?? 0) + x.jumlah;
         const ac = m.minta_cetak ? this.antre(c, "ringkasan_kas", { sesiKasId: s.id }, m) : null;
@@ -1533,6 +1538,7 @@ export class AdapterPalsu implements Adapter {
             sesi_kas: { id: s.id, uang_seharusnya: s.uangSeharusnya, uang_dihitung: s.uangDihitung, selisih: s.selisih },
             ringkasan: {
               per_jenis: perJenis, jumlah_nota: notaHari.length, total_penjualan: notaHari.reduce((a, n) => a + n.total, 0),
+              nota_hari_lalu_diakhiri: hariLaluDiakhiri.reduce((a, n) => a + n.total, 0),
               diskon: notaHari.filter((n) => n.diskon > 0).map((n) => ({ nomor: n.nomor, jumlah: n.diskon, persetujuan_id: null })),
               ongkir_disetujui: [], persetujuan: [], kas_keluar: [], koreksi_batal: [],
               tempo_hari_ini: notaHari.filter((n) => n.pembayaran.some((p) => p.metode === "tempo"))
@@ -1556,6 +1562,7 @@ export class AdapterPalsu implements Adapter {
         let tempat: "laci" | "rekening" = "laci";
         let sumber: string | undefined;
         let utangLama = false;
+        let supplierLama = false;
         if (aksi === "catat_kas_masuk" || aksi === "catat_kas_keluar") {
           if (aksi === "catat_kas_keluar" && typeof m.jenis === "string" && ["bayar_supplier", "setor_bank", "penjualan", "pelunasan_tempo", "pelunasan_piutang_awal", "kas_masuk_lain",
             "deposit", "setoran_modal", "terima_pinjaman", "bayar_pinjaman", "beli_aset", "jual_aset", "setor_pajak", "pindah"].includes(m.jenis)) throw new Tolak("JENIS_KAS_TIDAK_BOLEH", { jenis: m.jenis });
@@ -1563,11 +1570,18 @@ export class AdapterPalsu implements Adapter {
           if (aksi === "catat_kas_keluar" && m.jenis === "komisi_dibayar") throw new Tolak("KOMISI_LEWAT_MENU_KOMISI", { jenis: "komisi_dibayar" });
           tempat = (bacaPilihan(m, "tempat", false, "tempat", ["laci", "rekening"]) ?? "laci") as "laci" | "rekening";
           if (aksi === "catat_kas_masuk") sumber = bacaPilihan(m, "sumber", false, "sumber", ["lain", "bunga_bank", "penjualan_aset_lain", "klaim", "pembulatan"]) ?? "lain";
-          else utangLama = bacaBool(m, "utang_lama", "utang_lama", false) === true;
+          else {
+            supplierLama = bacaBool(m, "utang_supplier_lama", "utang_supplier_lama", false) === true;
+            utangLama = bacaBool(m, "utang_lama", "utang_lama", false) === true;
+          }
           if (tempat === "rekening" && c.peran !== "pemilik") throw new Tolak("PERAN_TIDAK_BOLEH", { kolom: "tempat", peran: c.peran, toko_id: c.toko });
           if (aksi === "catat_kas_keluar") {
             if (tempat === "rekening" && !["biaya", "prive", "komisi_dibayar", "kas_keluar_lain"].includes(String(m.jenis))) throw new Tolak("JENIS_TIDAK_BOLEH_DI_REKENING", { jenis: m.jenis });
-            if (utangLama && (m.jenis !== "kas_keluar_lain" || m.utang_supplier_lama === true)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "utang_lama" });
+            // [rev 3.56] an old supplier bill and a Toqoo refund, each only with its kind; the note of an old debt has 5 characters at least
+            if (supplierLama && m.jenis !== "kas_keluar_lain") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "utang_supplier_lama" });
+            if (supplierLama && panjangCatatan(String(m.catatan ?? "")) < 5) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "catatan" });
+            if (bacaBool(m, "retur_toqoo", "retur_toqoo", false) === true && m.jenis !== "pengembalian") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "retur_toqoo" });
+            if (utangLama && (m.jenis !== "kas_keluar_lain" || supplierLama)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "utang_lama" });
             if (utangLama && panjangCatatan(String(m.catatan ?? "")) < 5) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "catatan" });
           }
           if (tempat === "rekening") {
@@ -1579,19 +1593,23 @@ export class AdapterPalsu implements Adapter {
         if (tempat === "laci" && !s) throw new Tolak("SESI_KAS_BELUM_DIBUKA");
         if (s && s.tanggal < c.tanggal) throw new Tolak("SESI_KAS_HARI_LALU", { tanggal: s.tanggal });
         const jumlah = Number(m.jumlah);
+        if (aksi === "setor_bank") {   // [rev 3.56] never more than the drawer's expected cash; exactly 0 left is allowed
+          const saldo = this.vSesi(s!).uangSeharusnya;
+          if (saldo < jumlah) throw new Tolak("SALDO_LACI_KURANG", { saldo, jumlah });
+        }
         const batasKas = this.tokoLain[c.toko]!.batasKasKeluarBebas;
         if (aksi === "catat_kas_keluar" && tempat === "laci" && jumlah > batasKas) {
           if (!m.persetujuan_id) throw new Tolak("KAS_KELUAR_PERLU_PERSETUJUAN", { batas: batasKas });
           // [rev 3.7] own kas_keluar above the limit, judged again at use (decision 190)
           this.pakai(c, String(m.persetujuan_id), "kas_keluar", jumlah, { kas_keluar: jumlah, batas_bebas: batasKas });
         }
-        const tambah = (jenis: string, j: number, tempat: "laci" | "rekening", lebih: Partial<MutasiPalsu> = {}) => {
-          const x: MutasiPalsu = { id: this.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s!.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama, ...lebih };
+        const tambah = (jenis: string, j: number, tempat: "laci" | "rekening", lebih: Partial<lapLain.MutasiKasKeluar> = {}) => {
+          const x: lapLain.MutasiKasKeluar = { id: this.idBaru("f"), tokoId: c.toko, tempat, sesiId: tempat === "laci" ? s!.id : null, jenis, jumlah: j, catatan: (m.catatan as string) ?? null, waktu: c.waktu, dibuatOleh: c.nama, ...lebih };
           this.mutasi.push(x);
           return { id: x.id, jumlah: j };
         };
         if (aksi === "catat_kas_masuk") return { data: { mutasi_uang: tambah("kas_masuk_lain", jumlah, tempat, { sumber }) }, peringatan };
-        if (aksi === "catat_kas_keluar") return { data: { mutasi_uang: tambah(String(m.jenis), -jumlah, tempat, utangLama ? { utangLama: true } : {}) }, peringatan };
+        if (aksi === "catat_kas_keluar") return { data: { mutasi_uang: tambah(String(m.jenis), -jumlah, tempat, utangLama ? { utangLama: true } : supplierLama ? { utangSupplierLama: true } : {}) }, peringatan };
         return { data: { mutasi_uang: [tambah("setor_bank", -jumlah, "laci"), tambah("setor_bank", jumlah, "rekening")] }, peringatan };
       }
       case "terima_pembayaran_tempo":
@@ -2030,6 +2048,8 @@ export class AdapterPalsu implements Adapter {
     }
     // as the database's reader (_m_uang, 0..9e12): a bad manual price is a bad payload, named by its 1-based line
     (m.baris as M[]).forEach((b, i) => {
+      const asal = b.satuan_asal_id;
+      if (asal !== undefined && asal !== null && (typeof asal !== "string" || !UUID.test(asal))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].satuan_asal_id` });
       const hm = b.harga_manual;
       if (hm === undefined || hm === null) return;
       const kolom = `baris[${i + 1}].harga_manual`;
@@ -2158,6 +2178,14 @@ export class AdapterPalsu implements Adapter {
     }
     const proyek = proyekId === null ? null : this.proyek.find((x) => x.id === proyekId);
     if (proyekId !== null && !proyek) throw new Tolak("PROYEK_TIDAK_VALID", { proyek_id: proyekId });
+    // [rev 3.56] satuan_asal_id: the big unit a line was split from (an active one of its item, whole isi above the line unit's); commission only
+    const satuanAsal = (m.baris as M[]).map((b, i) => {
+      if (b.satuan_asal_id === undefined || b.satuan_asal_id === null) return null;
+      const { br, s } = baris[i]!;
+      const u = br.satuan.find((x) => x.id === String(b.satuan_asal_id).toLowerCase() && x.aktif);
+      if (!u || milli(u.isi) % 1000n !== 0n || milli(u.isi) <= milli(s.isi)) throw new Tolak("SATUAN_TIDAK_VALID", { baris: i + 1 });
+      return u;
+    });
     let komisi: NotaLengkap["komisi"] = null;
     if (m.komisi !== undefined && m.komisi !== null) {
       const km = m.komisi as { penerima_id?: unknown; jumlah?: unknown };
@@ -2170,14 +2198,19 @@ export class AdapterPalsu implements Adapter {
         throw new Tolak("KOMISI_PENERIMA_TIDAK_VALID", { penerima_id: penerimaId });
       }
       const tingkatPenerima: TingkatHarga = penerima.syarat[c.toko]?.tingkat ?? "standar";
-      const hargaDasar = (b: (typeof baris)[number]): number | null => {
-        try { return this.harga(b.s, tingkatPenerima, pw).harga; } catch { return null; }
+      const hargaDasar = (i: number): number | null => {
+        const { s } = baris[i]!;
+        const asal = satuanAsal[i];
+        try {
+          if (!asal) return this.harga(s, tingkatPenerima, pw).harga;
+          return Number(bb(BigInt(this.harga(asal, tingkatPenerima, pw).harga) * milli(s.isi), milli(asal.isi)));
+        } catch { return null; }
       };
       let hk;
       try {
         hk = hitungKomisi({
           pajak, selisih_penuh: this.beli.berlaku(c.toko, c.tanggal)?.komisiSelisihPenuh === true,
-          baris: h.baris.filter((x) => x.jenis_baris === "barang").map((x) => ({ jumlah: x.jumlah, qty: x.qty, harga_dasar: hargaDasar(baris[x.no_baris - 1]!) })),
+          baris: h.baris.filter((x) => x.jenis_baris === "barang").map((x) => ({ jumlah: x.jumlah, qty: x.qty, harga_dasar: hargaDasar(x.no_baris - 1) })),
         });
       } catch (e) {
         throw new Tolak((e as { kode?: string }).kode ?? "MUATAN_TIDAK_VALID");
@@ -2202,8 +2235,9 @@ export class AdapterPalsu implements Adapter {
       this.pakai(c, kertas.persetujuanId, "nota_kertas", h.total,
         { ...baru, nomor_kertas: kertas.nomor, tanggal_kertas: kertas.tanggal });
     }
-    // 15. stock in blokir mode: more than the stock on hand of an item (all its lines together) is refused, nothing is written
-    if (toko.stokMinus === "blokir") {
+    // 15. stock in blokir mode: more than the stock on hand of an item (all its lines together) is refused, nothing is written;
+    // [rev 3.56] not for a paper nota, whose sale already happened (saved with STOK_MINUS)
+    if (toko.stokMinus === "blokir" && !kertas) {
       const butuh = new Map<string, { br: BarangPalsu; q: bigint }>();
       for (const b of baris) butuh.set(b.br.id, { br: b.br, q: (butuh.get(b.br.id)?.q ?? 0n) + b.dasar / 1000n });
       const kurang = [...butuh.values()].filter((x) => x.q > (x.br.stokMilli > 0n ? x.br.stokMilli : 0n))

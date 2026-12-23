@@ -1,6 +1,6 @@
 // The cart: pure functions the Kasir screen uses. The total shown (and sent as total_tampil) is computed
 // with packages/hitung from the device copy's prices (8.5.2); the database decides again on saving.
-import { GalatHitung, hitungKomisi, hitungNota, qtyMilli } from "@pos/hitung";
+import { bagiBulat, GalatHitung, hitungKomisi, hitungNota, qtyMilli } from "@pos/hitung";
 import type { BarisKatalog, NotaLengkap, PajakKasirBaris, PelangganToko, TingkatHarga, Toko } from "./jenis.ts";
 import type { IsiNotaT } from "./muatan.ts";
 
@@ -20,7 +20,7 @@ export interface BarisKeranjang {
   /**
    * [old stock first] Only on a half of a unit "filled from both": its `hargaManual` was worked out by the split from the price of
    * the big unit `besar` (a selling unit row of the line's own item) at the price tier `tingkat`, when that unit's list price was `harga`, so it can be worked out again
-   * when the tier or that price changes. Screen-only: never sent to the server.
+   * when the tier or that price changes. [rev 3.56] Only `besar` is sent (`satuan_asal_id`): the commission of the line is measured against that unit.
    */
   hargaBagi?: { besar: string; tingkat: TingkatHarga; harga: number };
 }
@@ -34,10 +34,10 @@ export type MetodeKasir = Metode | "campur";
 
 /**
  * One store's own part of a two-store cart that is not a line: its payment (one method per part, no mixed payment inside a nota,
- * its reference, its tempo approval) and its own nota discount and delivery fee with their approvals (each nota has its own).
+ * its reference, its tempo approval; [rev 3.56] "campur" = carried in from a "Tunai + Transfer" cart: no method of its own yet, the save asks for one) and its own nota discount and delivery fee with their approvals (each nota has its own).
  */
 export interface BayarBagian {
-  metode: Metode;
+  metode: MetodeKasir;
   referensi: string;
   persetujuanTempoId: string | null;
   diskon: number;
@@ -278,6 +278,8 @@ export interface HasilKomisi {
  * result of hitungNota (`jumlah`, after its share of the nota discount) against the price of the line's selling unit at the recipient's
  * tier in this store (Standar when the tier has no price, no difference when the unit has no price at all), as `hitungKomisi` works it
  * out. null when there is no recipient, no line, or the arithmetic refuses the cart (the total shows why).
+ * [rev 3.56] A half of a unit filled from both stores is measured against his price of THAT unit x the line unit's isi / the big unit's isi,
+ * half up, exactly as step 14 of the database does with `satuan_asal_id`.
  */
 export function komisiBagian(
   sub: Keranjang, h: Hitungan, satuan: (id: string) => BarisKatalog | null, tokoId: string, pajak: PajakKomisi | null,
@@ -290,8 +292,12 @@ export function komisiBagian(
       pajak: PAJAK_NETRAL, jenis_nota: "eceran", baris: sub.baris.map((b, i) => ({ qty: b.qty, harga_satuan: h.harga[i]!.harga })), diskon: sub.diskon, ongkir: sub.ongkir,
     });
     const baris = nota.baris.filter((x) => x.jenis_baris === "barang").map((x) => {
-      const s = satuan(sub.baris[x.no_baris - 1]!.satuanJualId);
-      return { jumlah: x.jumlah, qty: x.qty, harga_dasar: s ? hargaUntuk(s, tingkat).harga : null };
+      const b = sub.baris[x.no_baris - 1]!;
+      const s = satuan(b.satuanJualId);
+      const asal = b.hargaBagi ? satuan(b.hargaBagi.besar) : s;
+      const harga = asal ? hargaUntuk(asal, tingkat).harga : null;
+      if (!b.hargaBagi || !s || !asal || harga === null) return { jumlah: x.jumlah, qty: x.qty, harga_dasar: harga };
+      return { jumlah: x.jumlah, qty: x.qty, harga_dasar: Number(bagiBulat(BigInt(harga) * qtyMilli(s.isi), qtyMilli(asal.isi))) };
     });
     const k = pajak ?? PAJAK_KOMISI_NETRAL;
     const r = hitungKomisi({ pajak: k.pajak, selisih_penuh: k.selisihPenuh, baris });
@@ -330,13 +336,13 @@ export const jumlahKomisi = (hasil: readonly HasilKomisi[]): Record<string, numb
   Object.fromEntries(hasil.map((x) => [x.tokoId, x.jumlah]));
 
 /**
- * [rev 3.52] What a KOMISI_BERUBAH figure holds for: the cart's lines, customer, tier, discounts, ongkir, project and recipient; [rev 3.53] also
+ * [rev 3.52] What a KOMISI_BERUBAH figure holds for: the cart's lines ([rev 3.56] with the big unit a half came from), customer, tier, discounts, ongkir, project and recipient; [rev 3.53] also
  * the prices of the lines (`harga`, as the screen shows them, so a price list read again drops an old figure) and the identity of each
  * store's tax row (`pajak`, in ascending store id). Any change gives another text, so the figure is dropped and the commission is worked
  * out again.
  */
 export const sidikKomisi = (k: Keranjang, harga: readonly number[], pajak: readonly (PajakKomisi | null)[]): string => JSON.stringify([
-  k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null]),
+  k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null, b.hargaBagi?.besar ?? null]),
   k.pelanggan?.pelangganId ?? null, k.pelanggan?.tingkatHarga ?? null, k.tingkat, k.diskon, k.ongkir,
   Object.entries(k.bayarToko).sort(([a], [b]) => (a < b ? -1 : 1)).map(([t, b]) => [t, b.diskon, b.ongkir]),
   k.proyek?.id ?? null, k.komisiUntuk?.id ?? null, harga, pajak.map((x) => (x ? [x.kunci, x.gagal === true] : null)),
@@ -417,6 +423,8 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
     baris: k.baris.map((b) => ({
       barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty,
       harga_manual: b.hargaManual ? { harga: b.hargaManual.harga } : null,
+      // [rev 3.56] a half of a unit filled from both stores names that unit (it decides the commission only)
+      ...(b.hargaBagi ? { satuan_asal_id: b.hargaBagi.besar } : {}),
     })),
     diskon_nota: k.diskon > 0 ? { jumlah: k.diskon, persetujuan_id: k.persetujuanDiskonId } : null,
     ongkir: k.ongkir,
@@ -442,6 +450,30 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
 /** The store ids of the cart's lines, ascending (the order the database saves a two-store cart in). */
 export const tokoKeranjang = (k: Pick<Keranjang, "baris">): string[] => [...new Set(k.baris.map((b) => b.tokoId))].sort();
 
+/**
+ * [rev 3.56] A store's own part of the payment. Until the cashier sets something for that part it has the method chosen for the cart, so a cart
+ * that becomes two-store never turns Transfer or Tempo into Tunai; a transfer's reference is each part's own (decision 284 c) and is asked again.
+ */
+export const bayarBagian = (k: Pick<Keranjang, "bayarToko" | "metode">, tokoId: string): BayarBagian =>
+  k.bayarToko[tokoId] ?? { ...BAYAR_AWAL, metode: k.metode };
+
+/**
+ * [rev 3.56] A two-store cart back at one store: the remaining part's method and reference become the cart's. The parts themselves go (discount,
+ * delivery fee and approvals were each store's own), so a later two-store stage starts from the method the cart has then.
+ */
+export function kembaliSatuToko(k: Keranjang): Keranjang {
+  const t = tokoKeranjang(k);
+  const b = t.length === 1 ? bayarBagian(k, t[0]!) : null;
+  return { ...k, bayarToko: {}, ...(b ? { metode: b.metode, referensi: b.referensi } : {}) };
+}
+
+/** [rev 3.56] The name of a payment method on the screen. */
+export const namaMetode = (m: MetodeKasir): string => (m === "tunai" ? "Tunai" : m === "transfer" ? "Transfer" : m === "tempo" ? "Tempo" : "Tunai + Transfer");
+
+/** [rev 3.56] Why the method shown cannot be used in this store (switched off there), or null. The cashier chooses another: it is never changed for him. */
+export const galatMetode = (m: MetodeKasir, toko: Pick<Toko, "nama" | "transferAktif" | "tempoAktif">): string | null =>
+  ((m === "transfer" && !toko.transferAktif) || (m === "tempo" && !toko.tempoAktif) ? `${toko.nama} tidak menerima ${namaMetode(m)}; pilih cara bayar lain` : null);
+
 /** One store's part of a two-store cart: its lines (`k.baris[idx[j]]`), the part as a cart of its own, and its own total. */
 export interface BagianToko {
   tokoId: string;
@@ -459,7 +491,7 @@ export interface BagianToko {
 export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalog | null, pelanggan: (toko: string) => PelangganToko | null): BagianToko[] {
   return tokoKeranjang(k).map((tokoId) => {
     const idx = k.baris.flatMap((b, i) => (b.tokoId === tokoId ? [i] : []));
-    const bayar = k.bayarToko[tokoId] ?? BAYAR_AWAL;
+    const bayar = bayarBagian(k, tokoId);
     const sub: Keranjang = {
       ...k, baris: idx.map((i) => k.baris[i]!), pelanggan: pelanggan(tokoId), jenisNota: "eceran", persetujuanTingkatId: null,
       diskon: bayar.diskon, persetujuanDiskonId: bayar.persetujuanDiskonId, ongkir: bayar.ongkir, persetujuanOngkirId: bayar.persetujuanOngkirId,
@@ -471,15 +503,6 @@ export function pecahKeranjang(k: Keranjang, satuan: (id: string) => BarisKatalo
 
 /** True when a store's part holds a discount or delivery fee of its own (what a cart back at one store would lose). */
 export const adaIsianBagian = (k: Pick<Keranjang, "bayarToko">): boolean => Object.values(k.bayarToko).some((b) => b.diskon > 0 || b.ongkir > 0);
-
-/** True when a store's part holds any approval (discount, delivery fee or tempo): it was asked for that part of that cart and must not outlive it. */
-export const adaPersetujuanBagian = (k: Pick<Keranjang, "bayarToko">): boolean =>
-  Object.values(k.bayarToko).some((b) => b.persetujuanDiskonId || b.persetujuanOngkirId || b.persetujuanTempoId);
-
-/** The cart without the stores' own discounts and delivery fees and all their approvals, tempo included (the methods stay). */
-export const tanpaIsianBagian = (k: Keranjang): Keranjang => ({
-  ...k, bayarToko: Object.fromEntries(Object.entries(k.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, diskon: 0, persetujuanDiskonId: null, ongkir: 0, persetujuanOngkirId: null }])),
-});
 
 /** What the cart carries that a two-store cart cannot (it belongs to one nota and has no owner among two): the names to remove. */
 export function fiturTerpasang(k: Keranjang): string[] {
@@ -648,8 +671,11 @@ export function dariMuatan(m: Record<string, unknown>, kunci: string, toko: stri
 /**
  * [rev 3.7] A Koreksi starts from the old nota: its item lines (the units, quantities and a manual price,
  * which needs no approval since rev 3.16), customer tier, discount and delivery fee; prices are re-read from the copy.
+ * [rev 3.56] And its payment method: Tempo while the nota is still owed (`sisaTempo` > 0), so a Koreksi that leaves the payment alone leaves the
+ * debt a debt; else the method it was paid with. A nota paid with two methods, or only with money carried from an older one, gives
+ * "campur", which a Koreksi does not have: the cashier chooses.
  */
-export function keranjangDariNota(n: NotaLengkap, kunci: string): Keranjang {
+export function keranjangDariNota(n: NotaLengkap, kunci: string, sisaTempo: number): Keranjang {
   const k = keranjangKosong(kunci);
   k.baris = n.baris.filter((b) => b.jenis_baris === "barang" && b.barang_id && b.satuan_jual_id).map((b) => ({
     barangId: b.barang_id!, satuanJualId: b.satuan_jual_id!, tokoId: n.toko_id, qty: qtyPendek(b.qty),
@@ -659,6 +685,8 @@ export function keranjangDariNota(n: NotaLengkap, kunci: string): Keranjang {
   k.tingkat = (n.tingkat_harga as TingkatHarga | null) ?? null;
   k.diskon = n.diskon;
   k.ongkir = n.ongkir;
+  const cara = [...new Set(n.pembayaran.filter((p) => p.jenis === "pada_nota").map((p) => p.metode))];
+  k.metode = sisaTempo > 0 ? "tempo" : cara.length === 1 && cara[0] !== "pindahan" ? cara[0]! : "campur";
   return k;
 }
 

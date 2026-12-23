@@ -34,6 +34,7 @@ const dec = (v: unknown, skala: number, min: number, maks: number) => desimalTek
 const TINGKAT: [string, TingkatHarga][] = [["d", "standar"], ["e", "tukang"], ["f", "langganan"]];
 const ya = (t: string | null) => (t === null ? null : t.toLowerCase() === "ya" ? true : t.toLowerCase() === "tidak" ? false : undefined);
 const teksAngka = (n: number) => String(n);
+const teksIsi = (n: number) => String(n).replace(".", ",");
 
 export class BarangMasterPalsu {
   readonly toqoo: ToqooPalsu[] = [];
@@ -248,6 +249,7 @@ export class BarangMasterPalsu {
     const rHarga = lembar("satuan_harga", ["a", "b", "c", "d", "e", "f", "h"]).sort((x, y) => Number(x.baris) - Number(y.baris));
     const rToqoo = lembar("toqoo", ["kode_toqoo", "nama_toqoo"]);
     if (rHarga.some((r) => "g" in r)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "satuan_harga.g" });
+    if (rHarga.some((r) => "ubah_isi" in r && typeof r.ubah_isi !== "boolean")) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "satuan_harga.ubah_isi" });
 
     const pemilik = new Set(this.i.toko.filter((t) => this.i.peranDi(t.id) === "pemilik").map((t) => t.id));
     const galat: M[] = [];
@@ -348,18 +350,23 @@ export class BarangMasterPalsu {
       if (b === null || b.length > 20) { g("Satuan & Harga", baris, "B", "BARIS_TIDAK_VALID", "Satuan jual"); continue; }
       if (dilihat.has(`${kunci}/${b.toLowerCase()}`)) { g("Satuan & Harga", baris, "B", "KODE_SUDAH_DIPAKAI", "dua kali di berkas"); continue; }
       dilihat.add(`${kunci}/${b.toLowerCase()}`);
+      const tersimpan = barangId ? this.i.barang.find((x) => x.id === barangId)?.satuan.find((x) => x.satuan === b.toLowerCase()) : undefined;
       const isi = dec(r.c, 3, 0.001, 99999999999.999);
       if (typeof r.c === "string" && cc !== null && /^[1-9][0-9]{0,2}([.,][0-9]{3})+$/.test(cc)) g("Satuan & Harga", baris, "C", "BARIS_TIDAK_VALID", `Isi ${cc} bisa dibaca ribuan atau desimal; ketik sebagai angka`);
       else if (isi === null) g("Satuan & Harga", baris, "C", "BARIS_TIDAK_VALID", "Isi > 0, 3 desimal");
       else if (b.toLowerCase() === dasar && isi !== 1) g("Satuan & Harga", baris, "C", "SATUAN_DASAR_WAJIB_ISI_1");
+      else if (tersimpan && Number(tersimpan.isi) !== isi && r.ubah_isi !== true) { // [rev 3.56]
+        g("Satuan & Harga", baris, "C", "ISI_SATUAN_BERUBAH", `tersimpan ${teksIsi(Number(tersimpan.isi))}, di berkas ${teksIsi(isi)}`);
+      }
       const harga = { standar: null, tukang: null, langganan: null } as Record<TingkatHarga, number | null>;
       for (const [x, tingkat] of TINGKAT) {
-        if (sel(r[x]) !== null && dec(r[x], 0, 0, 9_000_000_000_000) === null) g("Satuan & Harga", baris, x.toUpperCase(), "HARGA_TIDAK_VALID", "rupiah bulat, tanpa titik atau koma");
-        harga[tingkat] = dec(r[x], 0, 0, 9_000_000_000_000);
+        harga[tingkat] = dec(r[x], 0, 1, 9_000_000_000_000);
+        if (sel(r[x]) !== null && harga[tingkat] === null) { // [rev 3.56] 0 is no price
+          g("Satuan & Harga", baris, x.toUpperCase(), "HARGA_TIDAK_VALID", dec(r[x], 0, 0, 0) === 0 ? "harga 0; kosongkan sel bila tidak ada harga" : "rupiah bulat, tanpa titik atau koma");
+        }
       }
       if (d === null) {
-        const sj = barangId ? this.i.barang.find((x) => x.id === barangId)?.satuan.find((x) => x.satuan === b.toLowerCase()) : undefined;
-        if (!sj || sj.harga.standar === undefined) g("Satuan & Harga", baris, "D", "HARGA_STANDAR_WAJIB");
+        if (!tersimpan || tersimpan.harga.standar === undefined) g("Satuan & Harga", baris, "D", "HARGA_STANDAR_WAJIB");
       }
       adaSh.add(kunci);
       shp.push({ baris, kunci, satuan: b.toLowerCase(), isi, harga, barangId });
@@ -374,7 +381,7 @@ export class BarangMasterPalsu {
     }
 
     // 4. apply: the items, then the units and prices
-    let baru = 0, diubah = 0, satuanBaru = 0, hargaBaru = 0;
+    let baru = 0, diubah = 0, satuanBaru = 0, satuanDiubah = 0, hargaBaru = 0;
     const idDari = new Map<string, BarangPalsu>();
     for (const [kunci, p] of [...brg].sort((x, y) => x[1].baris - y[1].baris)) {
       let b = p.lama;
@@ -418,6 +425,7 @@ export class BarangMasterPalsu {
       } else if (Number(sj.isi) !== s.isi) {
         sj.isi = teksAngka(s.isi!);
         b.diubah = waktu;
+        satuanDiubah += 1;
       }
       for (const tingkat of ["standar", "tukang", "langganan"] as const) {
         const v = s.harga[tingkat];
@@ -474,7 +482,7 @@ export class BarangMasterPalsu {
     }
     return {
       laporan: {
-        barang_baru: baru, barang_diubah: diubah, satuan_baru: satuanBaru, harga_baru: hargaBaru, kode_toqoo_dipindah: [],
+        barang_baru: baru, barang_diubah: diubah, satuan_baru: satuanBaru, satuan_diubah: satuanDiubah, harga_baru: hargaBaru, kode_toqoo_dipindah: [],
         supplier_belum_cocok: [...brg.values()].filter((p) => p.supplier !== null).map((p) => ({ baris: p.baris, kode: p.kode, nama: p.supplier })),
         peringatan,
       },

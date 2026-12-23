@@ -6,6 +6,7 @@ import { potongKomisi } from "@pos/hitung";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { polaCari } from "../src/data/laporan-peta.ts";
+import { skemaMuatan } from "../src/data/muatan.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
 import { CV, TOKO2, muatanTunai, palsuMasuk, satuanDari } from "./bantu.ts";
 
@@ -246,6 +247,37 @@ describe("the rules of a payment (decisions 400-402)", () => {
     expect((await ubah({ nama: "Orang Lain" })).kode).toBe("UBAH_KHUSUS_PEMILIK");
     await sebagai(a, "pemilik@contoh.test");
     expect((await ubah({ nama: "Bang Ujang Pemilik" })).ok).toBe(true);
+  });
+});
+
+describe("[rev 3.56] a line split from a big unit (satuan_asal_id), as step 14 of the database", () => {
+  it("the base is the recipient's dus price per kaleng, rounded half up; Standar without his own; without the field the kaleng price as before", async () => {
+    const a = await masuk();
+    const kaleng = await satuanDari(a, CV, "LEM-0001", "kaleng");   // tukang 50,000
+    const dus = await satuanDari(a, CV, "LEM-0001", "dus");         // 12 kaleng, Standar 600,000
+    const muatan = (asal: M, jumlah: number) => muatanTunai(kaleng, "4", 220_000, {
+      baris: [{ barang_id: kaleng.barangId, satuan_jual_id: kaleng.satuanJualId, qty: "4", harga_manual: { harga: 55_000 }, ...asal }],
+      pembayaran: [{ metode: "transfer", jumlah: 220_000, uang_diterima: null, referensi: null }], komisi: { penerima_id: ANDI, jumlah } });
+    const hitung = async (asal: M) => { const j = await jalan(a, "simpan_nota", muatan(asal, 8_999_999)); expect(j.kode).toBe("KOMISI_BERUBAH"); return j.rincian; };
+    const asal = { satuan_asal_id: dus.satuanJualId };
+    await ok(a, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: kaleng.satuanJualId, tingkat: "tukang", harga: 52_000 }] });
+    expect(await hitung({})).toEqual({ komisi: 10_811, selisih: 12_000 });                            // 4 x (55,000 - 52,000)
+    expect(await hitung(asal)).toEqual({ komisi: 18_018, selisih: 20_000 });                          // 4 x (55,000 - 600,000 / 12)
+    await ok(a, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: dus.satuanJualId, tingkat: "tukang", harga: 540_006 }] });
+    expect(await hitung(asal)).toEqual({ komisi: 36_032, selisih: 39_996 });                          // 540,006 / 12 = 45,000.5 -> 45,001
+    expect(skemaMuatan("simpan_nota")!.safeParse(muatan(asal, 36_032)).success).toBe(true);
+    expect((await ok<{ nota: Nota }>(a, "simpan_nota", muatan(asal, 36_032))).nota.komisi).toEqual({ penerima_id: ANDI, jumlah: 36_032 });
+  });
+
+  it("another item's unit, the line's own unit or an unknown one is SATUAN_TIDAK_VALID naming the line; a text that is no id MUATAN_TIDAK_VALID", async () => {
+    const a = await masuk();
+    const s = await satuanDari(a, CV, "LEM-0001", "kaleng");
+    const lain = await satuanDari(a, CV, "HPL-0001");
+    const kirim = (asal: string) => jalan(a, "simpan_nota", muatanTunai(s, "1", 52_000, {
+      baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_manual: null, satuan_asal_id: asal }],
+      pembayaran: [{ metode: "transfer", jumlah: 52_000, uang_diterima: null, referensi: null }] }));
+    for (const asal of [lain.satuanJualId, s.satuanJualId, kunciBaru()]) expect(await kirim(asal)).toMatchObject({ ok: false, kode: "SATUAN_TIDAK_VALID", rincian: { baris: 1 } });
+    expect(await kirim("dus")).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].satuan_asal_id" } });
   });
 });
 

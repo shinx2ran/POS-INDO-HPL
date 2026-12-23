@@ -10,11 +10,16 @@ import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
+/** [rev 3.56] Keyed by store: a switch reopens the screen empty, so no held cart, message or search of the other store stays. */
 export function Ditahan() {
   const { tokoAktif } = useApp();
+  if (!tokoAktif) return null;
+  return <DitahanToko key={tokoAktif.toko.id} toko={tokoAktif.toko.id} />;
+}
+
+function DitahanToko({ toko }: { toko: string }) {
   const { kasir, penuh: kasirPenuh, setPenuh: setKasirPenuh } = usePenolakanKasir();
   const navigate = useNavigate();
-  const toko = tokoAktif?.toko.id ?? null;
   const { daftar, pesan, setPesan, muat } = useDaftarDitahan(toko);
   const [cari, setCari] = useState("");
   // the request, its key and the refusals are the shared code (komponen/DaftarDitahan.tsx), also used by the list inside Kasir
@@ -23,7 +28,6 @@ export function Ditahan() {
     serahkan: (keranjang, t) => navigate("/kasir", { state: { keranjang, toko: t } }),
   });
 
-  if (!toko) return null;
   const tampil = saring(daftar ?? [], cari, (d) => [d.namaTahan, waktuTampil(d.dibuatPada), d.dibuatPada.slice(0, 10), `${jumlahBarisDitahan(d)} baris`]);
   return (
     <div className="max-w-5xl">

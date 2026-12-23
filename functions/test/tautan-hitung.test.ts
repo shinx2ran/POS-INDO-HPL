@@ -187,6 +187,40 @@ describe("tautanHitung (tautan-hitung.ts)", () => {
     const r = await k.query("SELECT perangkat_hash, perangkat_kirim_hash FROM tautan_hitung WHERE id = $1", [t.id]);
     expect(r.rows[0]).toEqual({ perangkat_hash: hashTautan(PEPPER, perangkat), perangkat_kirim_hash: hashTautan(PEPPER, perangkat) });
   });
+  it("[rev 3.56] buka answers the server's time as it returns (waktu_server); a refused open has none", async () => {
+    const t = await tautanBaru();
+    const mulai = Date.now();
+    let jam = mulai;
+    const sebelum = portal.daftarBarangTautan;
+    // the item list takes 40 s: the time answered is the time of the answer, not of the request
+    portal.daftarBarangTautan = async (toko) => { jam += 40_000; return sebelum(toko); };
+    try {
+      const h = await minta({ metode: "buka", kode: t.kode, perangkat: rahasia() }, { sekarang: () => jam });
+      expect(h.waktu_server).toBe(new Date(mulai + 40_000).toISOString());
+    } finally {
+      portal.daftarBarangTautan = sebelum;
+    }
+    expect(await minta({ metode: "buka", kode: rahasia(), perangkat: rahasia() })).not.toHaveProperty("waktu_server");
+  });
+  it("[rev 3.56] kirim passes selisih_jam_ms on: the rows are shifted by it, not by the delay; absent stays absent; a bad one is invalid-argument", async () => {
+    const t = await tautanBaru();
+    const tunda = new Date(Date.now() - 30 * 60_000).toISOString();     // the first press, 30 minutes before this arrival
+    const ketik = new Date(Date.now() - 1_000).toISOString();
+    const d = { metode: "kirim", kode: t.kode, perangkat: rahasia(), kunci: kunciBaru(), waktu_kirim_ponsel: tunda, selisih_jam_ms: -150_000,
+      baris: [{ ...baris("4"), diketik_pada: ketik }] };
+    const n = panggilan.length;
+    for (const salah of [1.5, "0", 86_400_001]) await expect(minta({ ...d, selisih_jam_ms: salah })).rejects.toMatchObject({ code: "invalid-argument" });
+    expect(panggilan.length).toBe(n);
+    expect((await minta(d)).jawaban).toMatchObject({ ok: true, peringatan: [] });
+    const p = (await k.query("SELECT muatan FROM permintaan_aksi WHERE kunci = $1", [d.kunci])).rows[0].muatan;
+    expect(p).toMatchObject({ waktu_kirim_ponsel: tunda, selisih_jam_ms: -150_000 });
+    const r = (await k.query("SELECT diketik_pada FROM baris_hitung WHERE tautan_hitung_id = $1", [t.id])).rows[0];
+    expect(r.diketik_pada).toEqual(new Date(Date.parse(ketik) - 150_000));
+    const t2 = await tautanBaru();
+    const { selisih_jam_ms: _s, ...lama } = { ...d, kode: t2.kode, kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString() };
+    expect((await minta(lama)).jawaban.ok).toBe(true);
+    expect((await k.query("SELECT muatan FROM permintaan_aksi WHERE kunci = $1", [lama.kunci])).rows[0].muatan).not.toHaveProperty("selisih_jam_ms");
+  });
   it("has no buat method, and a bad body is invalid-argument with no server operation", async () => {
     const n = panggilan.length;
     await expect(minta({ metode: "buat", kode: rahasia(), perangkat: rahasia() })).rejects.toMatchObject({ code: "invalid-argument" });

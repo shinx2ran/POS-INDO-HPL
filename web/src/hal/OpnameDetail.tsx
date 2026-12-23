@@ -48,6 +48,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const [tautan, setTautan] = useState<TautanOpnameBaris[]>([]);
   const [tinjau, setTinjau] = useState<BarisTinjau[]>([]);
   const [riwayat, setRiwayat] = useState<BarisRiwayatStok[]>([]);
+  const [tinjauBasi, setTinjauBasi] = useState(false);
   const [galatRiwayat, setGalatRiwayat] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -65,17 +66,20 @@ function Detail({ toko, id }: { toko: string; id: string }) {
   const [selesai, setSelesai] = useState<{ judul: string; data: DataSetujuiOpname; peringatan: Jawaban["peringatan"] } | null>(null);
   const [disalin, setDisalin] = useState<string | null>(null);
   const formRef = useRef<HTMLElement | null>(null);
-  // the last signature of the links and the status the heavy review was read for
+  // the last signature of the links and the status the heavy review was read for ("" = it must be read again)
   const tanda = useRef("");
   // the offset of the list page this count was last found on (the list is newest first and read by pages)
   const halaman = useRef(0);
 
-  const muatTinjau = useCallback(async () => {
+  /** [rev 3.56] Whether the review itself was read (a failed one leaves the old table on screen: not to be approved). */
+  const muatTinjau = useCallback(async (): Promise<boolean> => {
     const h = await baca(() => adapter.tinjauOpname(toko, id));
     if (h.ok) setTinjau(h.nilai); else setPesan(h.pesan);
+    setTinjauBasi(!h.ok);
     // the stock history beside it (decision 280): a failed read leaves the review as it is and says so
     const r = await baca(() => adapter.riwayatStokOpname(toko, id));
     if (r.ok) { setRiwayat(r.nilai); setGalatRiwayat(null); } else setGalatRiwayat(r.pesan);
+    return h.ok;
   }, [adapter, baca, toko, id]);
 
   /** The count and its links (cheap). The review is read again only when something it depends on has changed. */
@@ -84,7 +88,10 @@ function Detail({ toko, id }: { toko: string; id: string }) {
       const [d, t] = await Promise.all([cariOpname(adapter, toko, id, halaman.current), adapter.tautanOpname(toko, id)]);
       return { o: d.opname, t, lewati: d.lewati };
     });
-    if (!h.ok) return setPesan(h.pesan);
+    if (!h.ok) {
+      if (paksa) tanda.current = "";   // the review this call had to read is still owed
+      return setPesan(h.pesan);
+    }
     setPesan(null);
     halaman.current = h.nilai.lewati;
     setOpname(h.nilai.o);
@@ -94,8 +101,8 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     if (!o || o.status === "disetujui" || o.status === "dibatalkan") return;
     const sidik = `${o.status}|${h.nilai.t.map((x) => `${x.tautanHitungId}:${x.dibukaPada ?? ""}:${x.dipakaiPada ?? ""}:${x.ditarikPada ?? ""}:${x.jumlahBaris}`).join(",")}`;
     if (paksa || sidik !== tanda.current) {
-      tanda.current = sidik;
-      await muatTinjau();
+      // [rev 3.56] only a review that was read settles its signature: after a failed read the next poll reads it again
+      tanda.current = (await muatTinjau()) ? sidik : "";
     }
   }, [adapter, baca, toko, id, muatTinjau]);
 
@@ -461,7 +468,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
             )}
           </section>
 
-          <TabelTinjau opname={opname} tinjau={tinjau} riwayat={riwayat} galatRiwayat={galatRiwayat} bisaUlang={dibuka} onHitungUlang={siapkanUlang} />
+          <TabelTinjau opname={opname} tinjau={tinjau} tautan={tautan} riwayat={riwayat} galatRiwayat={galatRiwayat} bisaUlang={dibuka} onHitungUlang={siapkanUlang} />
 
           {ditutup ? (
             <>
@@ -485,7 +492,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
                 </ul>
               ) : null}
               <FormPersetujuan opname={opname} statusArea={statusArea} tinjau={tinjau} kosong={kosongBerlaku} ubahKosong={setKosong} nol={nolBerlaku} ubahNol={setNol}
-                catatan={catatan} ubahCatatan={setCatatan} beku={bekuSetujui} sibuk={niat.sibuk} onSetujui={() => { setTolakSetujui(null); setDialog({ jenis: "setujui" }); }} />
+                catatan={catatan} ubahCatatan={setCatatan} beku={bekuSetujui} sibuk={niat.sibuk} basi={tinjauBasi} onSetujui={() => { setTolakSetujui(null); setDialog({ jenis: "setujui" }); }} />
             </>
           ) : null}
         </>
@@ -505,7 +512,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
         </Konfirmasi>
       ) : null}
       {dialog?.jenis === "setujui" ? (
-        <Konfirmasi judul="Setujui opname?" ya="Setujui" onYa={() => void setujui()} onBatal={() => setDialog(null)}>
+        <Konfirmasi judul="Setujui opname?" ya="Setujui" yaNonaktif={tinjauBasi} onYa={() => void setujui()} onBatal={() => setDialog(null)}>
           {opname.jenis === "stok"
             ? <p>Stok barang disesuaikan dengan hasil hitungan ({tinjau.filter((r) => r.selisih !== null && Number(r.selisih) !== 0).length} barang berbeda{nolBerlaku.length ? `, ${nolBerlaku.length} barang dianggap nol` : ""}). Ini tidak bisa dibatalkan.</p>
             : <p>Hasil hitung awal dicatat. Stok awal dimuat terpisah lewat berkas saldo awal. Ini tidak bisa dibatalkan.</p>}

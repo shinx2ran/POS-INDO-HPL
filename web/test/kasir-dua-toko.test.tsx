@@ -11,7 +11,7 @@ import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
-import { BAYAR_AWAL, bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanKeranjang, pecahKeranjang, tambahBaris, tanpaIsianBagian, tanpaPersetujuan } from "../src/data/keranjang.ts";
+import { BAYAR_AWAL, bagiUangDiterima, hitungKeranjang, keranjangKosong, muatanKeranjang, pecahKeranjang, tambahBaris, kembaliSatuToko, tanpaPersetujuan } from "../src/data/keranjang.ts";
 import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -100,7 +100,7 @@ describe("the cart split and the cash allocation (pure)", () => {
       [CV]: { ...BAYAR_AWAL, diskon: 5, persetujuanDiskonId: "d1", persetujuanTempoId: "t1" },
       [TOKO2]: { ...BAYAR_AWAL, ongkir: 7, persetujuanOngkirId: "o1", persetujuanTempoId: "t2" },
     } };
-    expect(Object.values(tanpaIsianBagian(k).bayarToko)).toEqual([BAYAR_AWAL, BAYAR_AWAL]);
+    expect(kembaliSatuToko(k).bayarToko).toEqual({});
     const t = tanpaPersetujuan(k, "t2").bayarToko;
     expect(t[CV]).toMatchObject({ persetujuanDiskonId: "d1", persetujuanTempoId: "t1" });
     expect(t[TOKO2]).toMatchObject({ persetujuanOngkirId: "o1", persetujuanTempoId: null });
@@ -1257,6 +1257,9 @@ describe("the Kasir screen with items of both stores", () => {
       await waitFor(() => expect(screen.queryByRole("group", { name: `Toko ${NAMA_CV}` })).toBeNull());
       expect(screen.queryByText(/dilepas karena keranjang kembali satu toko/)).toBeNull();
       await cat(u);
+      // [rev 3.56] the part takes the method the cart has now (Tunai, the CV part's), not the one chosen in the earlier two-store stage
+      expect(screen.getByRole("button", { name: `Tunai ${NAMA_T2}` }).getAttribute("aria-pressed")).toBe("true");
+      await metode(u, "Tempo", NAMA_T2);
       await screen.findByRole("button", { name: `Tempo ${NAMA_T2}: perlu persetujuan` });
     }, 30_000);
   });

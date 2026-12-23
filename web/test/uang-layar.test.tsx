@@ -11,7 +11,8 @@ import { App } from "../src/App.tsx";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
-import { InputUang } from "../src/komponen/umum.tsx";
+import { KotakUang } from "../src/komponen/KotakUang.tsx";
+import { adaUangSalah, InputUang } from "../src/komponen/umum.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, palsuMasuk, SEKARANG } from "./bantu.ts";
 
@@ -131,8 +132,8 @@ describe("InputUang: typing", () => {
     render(<Kotak awal={500} />);
     kotak().focus();
     await u.clear(kotak());
-    await u.paste("1 250 000");
-    expect(kotak().value).toBe("1 250 000");
+    await u.paste("1250.000,00");
+    expect(kotak().value).toBe("1250.000,00");
     expect(kotak().className).toContain("border-red-500");
     expect(terakhir).toBe(0);   // the last accepted value (the cleared box)
     await u.clear(kotak());
@@ -159,6 +160,77 @@ describe("InputUang: typing", () => {
     await u.type(kotak(), "1250");
     await u.click(screen.getByRole("button", { name: "lain" }));
     expect(kotak().value).toBe("1.250");
+  });
+});
+
+const PESAN_MERAH = "Angka tidak terbaca. Tulis angka saja, misalnya 50000.";
+
+describe("[rev 3.56] InputUang: commas, and text that is not an amount", () => {
+  it("50,000 typed key by key ends with 50.000 shown and 50000 held", async () => {
+    const u = userEvent.setup();
+    render(<Kotak />);
+    await u.type(kotak(), "50,000");
+    expect(kotak().value).toBe("50.000");
+    expect(terakhir).toBe(50_000);
+    expect(caret()).toBe(6);
+    expect(kotak().getAttribute("aria-invalid")).toBeNull();
+    expect(adaUangSalah()).toBe(false);
+  });
+
+  it("a box used directly (typed price per unit, cost) takes 50,000 at its last digit and never turns 1,5 into 15", async () => {
+    const u = userEvent.setup();
+    function Langsung() {
+      const [t, setT] = useState("");
+      return <KotakUang aria-label="Jumlah uji" value={t} onTeks={setT} />;
+    }
+    render(<Langsung />);
+    await u.type(kotak(), "1,5");
+    expect(kotak().value).toBe("1,5");
+    await u.clear(kotak());
+    await u.type(kotak(), "50,000");
+    expect(kotak().value).toBe("50.000");
+  });
+
+  it("a pasted 50.000,00 stays in the box, red, with the message, also after the box is left; correcting it ends that", async () => {
+    const u = userEvent.setup();
+    const { unmount } = render(<><Kotak awal={700} /><button>lain</button></>);
+    await u.clear(kotak());
+    await u.paste("50.000,00");
+    await u.click(screen.getByRole("button", { name: "lain" }));
+    expect(kotak().value).toBe("50.000,00");
+    expect(kotak().className).toContain("border-red-500");
+    expect(kotak().getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(kotak().getAttribute("aria-describedby")!)!.textContent).toBe(PESAN_MERAH);
+    expect(adaUangSalah()).toBe(true);
+    await u.clear(kotak());
+    await u.type(kotak(), "50000");
+    expect(kotak().value).toBe("50.000");
+    expect(terakhir).toBe(50_000);
+    expect(screen.queryByText(PESAN_MERAH)).toBeNull();
+    expect(adaUangSalah()).toBe(false);
+    await u.type(kotak(), "x");
+    expect(adaUangSalah()).toBe(true);
+    unmount();   // a box that is gone holds nothing back
+    expect(adaUangSalah()).toBe(false);
+  });
+
+  // a browser drops the focus of a box that gets disabled without a blur event (jsdom sends one), so the rule is tested on the box itself
+  it("an amount reset from outside while the box still has the focus: the typed text goes, the new amount is shown", async () => {
+    const u = userEvent.setup();
+    const ubah = vi.fn();
+    const { rerender } = render(<InputUang id="uji" label="Jumlah uji" nilai={0} ubah={ubah} />);
+    await u.type(kotak(), "2");
+    rerender(<InputUang id="uji" label="Jumlah uji" nilai={2} ubah={ubah} />);
+    expect(kotak().value).toBe("2");
+    rerender(<InputUang id="uji" label="Jumlah uji" nilai={0} ubah={ubah} />);
+    expect(document.activeElement).toBe(kotak());
+    expect(kotak().value).toBe("");
+    // the same for a text that is not an amount: the box shows the new amount and is no longer red
+    await u.type(kotak(), "a");
+    expect(kotak().value).toBe("a");
+    rerender(<InputUang id="uji" label="Jumlah uji" nilai={1500} ubah={ubah} />);
+    expect(kotak().value).toBe("1.500");
+    expect(screen.queryByText(PESAN_MERAH)).toBeNull();
   });
 });
 
@@ -343,6 +415,73 @@ describe("Kasir: F9 saves what the screen shows", () => {
     await screen.findByTestId("nomor-nota");
     const jual = a.log.filter((x) => x.aksi === "simpan_nota");
     expect((jual[0]!.muatan.pembayaran as Record<string, unknown>[])[0]).toMatchObject({ jumlah: 185_000, uang_diterima: 200_000 });
+  });
+});
+
+describe("[rev 3.56] Kasir: commas in the money boxes", () => {
+  async function siapKasir() {
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 100_000 });
+    pasang(a, "/kasir");
+    await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
+    await tambah(u);
+    return { a, u };
+  }
+  async function tambah(u: U) {
+    await u.type(await screen.findByRole("textbox", { name: "Cari barang" }), "hpl putih");
+    await screen.findAllByRole("option", { name: /hpl putih/i });
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
+  }
+  const jual = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "simpan_nota").map((x) => x.muatan as { diskon_nota: unknown; ongkir: number; pembayaran: Record<string, unknown>[] });
+  const isi = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it("Ongkos kirim 25,000 and Uang diterima 250,000 are read as thousands and saved so", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Ongkos kirim"), "25,000");
+    await u.type(screen.getByLabelText("Uang diterima"), "250,000");
+    expect(isi("Ongkos kirim")).toBe("25.000");
+    expect(screen.getByTestId("total").textContent).toContain("Rp 210.000");   // 185.000 + 25.000
+    expect(screen.getByTestId("kembalian").textContent).toBe("Rp 40.000");
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
+    await screen.findByTestId("nomor-nota");
+    expect(jual(a)).toHaveLength(1);
+    expect(jual(a)[0]!.ongkir).toBe(25_000);
+    expect(jual(a)[0]!.pembayaran[0]).toMatchObject({ jumlah: 210_000, uang_diterima: 250_000 });
+  });
+
+  it.each([["Diskon nota", "5.000,00"], ["Uang diterima", "200.000,00"]])("a red %s (%s) sends nothing, by the button or F9; corrected it saves", async (label, teks) => {
+    const { a, u } = await siapKasir();
+    await u.click(screen.getByLabelText(label));
+    await u.paste(teks);
+    await u.click(screen.getByRole("button", { name: /Proses/ }));
+    expect(await screen.findByText("MUATAN_TIDAK_VALID")).toBeTruthy();
+    expect(isi(label)).toBe(teks);
+    expect(jual(a)).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(label)));
+    await u.keyboard("{F9}");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(jual(a)).toHaveLength(0);
+    await u.clear(screen.getByLabelText(label));
+    await u.type(screen.getByLabelText(label), teks.slice(0, -3));
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    expect(jual(a)).toHaveLength(1);
+  });
+
+  it("F9 with the focus in Uang diterima, then the next buyer: the money boxes start empty", async () => {
+    const { a, u } = await siapKasir();
+    await u.type(screen.getByLabelText("Diskon nota"), "1000");
+    await u.keyboard("{F4}");
+    await u.keyboard("200000");
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    expect(jual(a)).toHaveLength(1);
+    await u.click(screen.getByRole("button", { name: "Kembali" }));
+    await tambah(u);
+    for (const l of ["Diskon nota", "Ongkos kirim", "Uang diterima"]) expect(isi(l), l).toBe("");
+    expect(screen.getByTestId("kembalian").textContent).toBe("-");
   });
 });
 

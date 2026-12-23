@@ -8,7 +8,7 @@ import { BrowserRouter, MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Akar } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
-import { bacaQty, bacaSimpanan, kodeDariHash, kunciSimpanan, pengaturanHitung, RAHASIA_43, type MasukanKirimTautan, type Simpanan } from "../src/data/hitung.ts";
+import { bacaQty, bacaSimpanan, kodeDariHash, kunciSimpanan, pengaturanHitung, RAHASIA_43, type MasukanKirimTautan, type Simpanan, ukurSelisihJam } from "../src/data/hitung.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { KODE_HITUNG_PALSU } from "../src/data/palsu-hitung.ts";
 import { Hitung } from "../src/hal/Hitung.tsx";
@@ -1043,6 +1043,135 @@ describe("a kept list of an earlier link for the same count", () => {
     halaman(a);
     await jumlah(HPL);
     expect(screen.queryByText(TAWAR)).toBeNull();
+  });
+});
+
+// ---- [rev 3.56] the count time and the phone's clock ----
+
+describe("the count time: the phone's clock offset is measured at the open and frozen with the send", () => {
+  const MENIT = 60_000;
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(SEKARANG);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pengguna = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const majukan = (menit: number) => vi.setSystemTime(new Date(Date.now() + menit * MENIT));
+  const kirimkan = async (u: ReturnType<typeof userEvent.setup>) => {
+    await keRingkasan(u);
+    await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
+  };
+
+  it("\"Kirim ulang\" 30 minutes after a send that never left the phone: the same body, and the count keeps the time it was typed", async () => {
+    const u = pengguna();
+    const a = new AdapterPalsu({ sekarang: () => new Date() });       // the phone's clock is right
+    const panggilan = rekam(a);
+    const { unmount } = halaman(a);
+    await isiLalu(u, HPL, "100");
+    const diketik = baca().isian[0]!.pada;
+    a.putus = true;
+    await kirimkan(u);
+    await screen.findByText(/Belum ada jawaban dari server/);
+    unmount();
+    majukan(30);
+    a.putus = false;
+    halaman(a);                                                        // a reload in between: the send is still the kept one
+    await screen.findByRole("heading", { name: "Pengiriman belum pasti" });
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan).toHaveLength(5);
+    expect(new Set(panggilan.map((p) => JSON.stringify([p.kunci, p.waktu_kirim_ponsel, p.selisih_jam_ms, p.baris]))).size).toBe(1);
+    expect(Math.abs(panggilan[0]!.selisih_jam_ms!)).toBeLessThan(2 * MENIT);
+    expect(a.hitung.barisTerima.map((b) => b.diketik_pada)).toEqual([diketik]);
+    expect(screen.queryByText(PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN!)).toBeNull();
+  });
+
+  it("a phone 30 minutes slow: the offset is sent as whole milliseconds and the count time is corrected by it", async () => {
+    const u = pengguna();
+    const a = new AdapterPalsu({ sekarang: () => new Date(Date.now() + 30 * MENIT) });
+    const panggilan = rekam(a);
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    const diketik = Date.parse(baca().isian[0]!.pada);
+    await kirimkan(u);
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    const s = panggilan[0]!.selisih_jam_ms!;
+    expect(Number.isInteger(s)).toBe(true);
+    expect(Math.abs(s - 30 * MENIT)).toBeLessThan(5_000);
+    expect(Date.parse(a.hitung.barisTerima[0]!.diketik_pada)).toBe(diketik + s);
+    expect(screen.queryByText(PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN!)).toBeNull();
+  });
+
+  it("the offset is kept with the list: after a reload whose open answers without the server's time it is still sent", async () => {
+    const u = pengguna();
+    const a = new AdapterPalsu({ sekarang: () => new Date(Date.now() + 30 * MENIT) });
+    const panggilan = rekam(a);
+    const { unmount } = halaman(a);
+    await isiLalu(u, HPL, "7");
+    const s = baca().tautan!.selisih_jam_ms!;
+    expect(Math.abs(s - 30 * MENIT)).toBeLessThan(5_000);
+    unmount();
+    const asli = a.bukaTautanHitung.bind(a);
+    vi.spyOn(a, "bukaTautanHitung").mockImplementation(async (k, p) => { const { waktu_server: _w, ...h } = await asli(k, p); return h; });
+    halaman(a);
+    await jumlah(HPL);
+    await kirimkan(u);
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan[0]!.selisih_jam_ms).toBe(s);
+  });
+
+  it("no usable measurement, no field: an open answered over 2 minutes later (the phone slept), or a clock more than a day off", async () => {
+    const u = pengguna();
+    const a = new AdapterPalsu({ sekarang: () => new Date() });
+    const panggilan = rekam(a);
+    const asli = a.bukaTautanHitung.bind(a);
+    vi.spyOn(a, "bukaTautanHitung").mockImplementationOnce(async (k, p) => { const h = await asli(k, p); majukan(10); return h; });
+    halaman(a);
+    await isiLalu(u, HPL, "7");
+    await kirimkan(u);
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(panggilan[0]).not.toHaveProperty("selisih_jam_ms");
+    expect(ukurSelisihJam("2026-12-07T03:00:00.000Z", Date.parse("2026-12-05T03:00:00Z"), Date.parse("2026-12-05T03:00:01Z"), 5)).toBeUndefined();
+    expect(ukurSelisihJam("2026-12-07T03:00:00.000Z", Date.parse("2026-12-07T03:00:05Z"), Date.parse("2026-12-07T03:00:01Z"), 5)).toBe(5);
+  });
+
+  it("rows taken over from an earlier link keep the time they were typed (h08-3, the screen's half)", async () => {
+    const u = pengguna();
+    const a = new AdapterPalsu({ sekarang: () => new Date() });
+    const { hpl } = await itemSampel(a);
+    const lama = new Date(SEKARANG.getTime() - 50 * MENIT).toISOString();
+    localStorage.setItem("pos:hitung:daftar:tautan-lama", JSON.stringify({ versi: 1, kirim: null,
+      tautan: { toko_nama: "CV Contoh Jaya", judul: "Hitung contoh akhir tahun", area: ["Gudang"], stok_opname_id: a.hitung.opnameId },
+      isian: [{ area: "Gudang", barang_id: hpl.barang_id, satuan_jual_id: hpl.satuan[0]!.satuan_jual_id, teks: "10", pada: lama, nama: hpl.nama }] }));
+    halaman(a);
+    await u.click(await screen.findByRole("button", { name: "Ya" }));
+    await kirimkan(u);
+    await screen.findByRole("heading", { name: "Hitungan terkirim" });
+    expect(a.hitung.barisTerima.map((b) => b.diketik_pada)).toEqual([lama]);
+  });
+});
+
+// ---- [rev 3.56] a recount link says so ----
+
+describe("a recount link", () => {
+  const TEKS = "Hitung ulang: hitung SEMUA barang di area ini. Hitungan lama area ini diganti; barang yang tidak diisi tidak dipakai lagi.";
+  it("shows the notice on the list and on the summary; a normal link on neither", async () => {
+    const u = userEvent.setup();
+    for (const ulang of [true, false]) {
+      localStorage.clear();
+      const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+      a.hitung.hitungUlang = ulang;
+      const { unmount } = halaman(a);
+      await isiLalu(u, HPL, "7");
+      expect(screen.queryAllByText(TEKS)).toHaveLength(ulang ? 1 : 0);
+      await u.click(screen.getByRole("button", { name: "Chat" }));
+      expect(screen.queryAllByText(TEKS)).toHaveLength(ulang ? 1 : 0);
+      await keRingkasan(u);
+      expect(screen.queryAllByText(TEKS)).toHaveLength(ulang ? 1 : 0);
+      unmount();
+    }
   });
 });
 

@@ -174,6 +174,62 @@ describe("purchases in the fake (4.6-4.8)", () => {
     expect(sesudah.find((t) => t.pembelianId === id1.id)).toBeUndefined();
   });
 
+  /** Asks the owner's approval and gives it at the till (PIN). */
+  const setujui = async (a: AdapterPalsu, jenis: string, rujukan: string) => {
+    const r = await a.aksiSekali("minta_persetujuan", CV, kunciBaru(), { versi: 1, jenis_aksi: jenis, rujukan_id: rujukan, alasan: "Uji", rincian: {} });
+    expect(r.ok, JSON.stringify([r.kode, r.rincian])).toBe(true);
+    const id = (r.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
+    expect((await a.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: id, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null,
+      penyetuju_uid: "uid-pemilik-1", pin: "222222" })).ok).toBe(true);
+    return id;
+  };
+  const idBeli = (j: { data?: unknown }) => (j.data as { pembelian: { id: string } }).pembelian.id;
+
+  it("[rev 3.56] batalkan_pembelian frees the drawer cash of the cancelled bill; it settles the purchase entered under the right supplier", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const benar = await a.aksiSekali("simpan_supplier", CV, kunciBaru(), { versi: 1, supplier: { id: null, nama: "Toko Lem Uji", pkp: true, harga_termasuk_ppn: false } });
+    expect(benar.ok, JSON.stringify([benar.kode, benar.rincian])).toBe(true);
+    const supBenar = (benar.data as { supplier: { id: string } }).supplier.id;
+    const sesi = await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
+    expect(sesi.ok || sesi.kode === "SESI_SUDAH_ADA", JSON.stringify([sesi.kode, sesi.rincian])).toBe(true);
+    // 1 x 100.000 + PPN 11% effective = 111.000
+    const kk = await a.aksiSekali("catat_kas_keluar", CV, kunciBaru(), { versi: 1, jenis: "pembelian_tunai", jumlah: 111_000, catatan: "Beli lem uji" });
+    expect(kk.ok, JSON.stringify([kk.kode, kk.rincian])).toBe(true);
+    const mu = (kk.data as { mutasi_uang: { id: string } }).mutasi_uang.id;
+    const kasSisa = async () => (await a.kasPembelianTunai(CV, "2026-01-01")).find((u) => u.mutasiUangId === mu)?.sisa ?? 0;
+    const lampir = { kas_tunai: [{ mutasi_uang_id: mu, jumlah: 111_000 }] };
+    const salah = (await beli(a, await form(a, LAMINASI, "INV-SALAH-1", [{ kode: "LEM-0001", qty: "1", harga: 100_000 }]), CV, lampir)).j;
+    expect(salah.ok, JSON.stringify([salah.kode, salah.rincian])).toBe(true);
+    expect(await kasSisa()).toBe(0);
+    const bt = await a.aksiSekali("batalkan_pembelian", CV, kunciBaru(), { versi: 1, pembelian_id: idBeli(salah), alasan: "supplier salah",
+      persetujuan_id: await setujui(a, "batalkan_pembelian", idBeli(salah)) });
+    expect(bt).toMatchObject({ ok: true, data: { kredit_supplier: 0 }, peringatan: [] });
+    expect(await kasSisa()).toBe(111_000);
+    expect((await a.saldoSupplier(CV)).find((s) => s.supplierId === LAMINASI)?.kredit ?? 0).toBe(0);
+    const baru = (await beli(a, await form(a, supBenar, "INV-SALAH-1", [{ kode: "LEM-0001", qty: "1", harga: 100_000 }]), CV, lampir)).j;
+    expect(baru, JSON.stringify([baru.kode, baru.rincian])).toMatchObject({ ok: true, data: { pembelian: { sisa_utang: 0 } } });
+    expect(await kasSisa()).toBe(0);
+  });
+
+  it("[rev 3.56] a payment reversed without tarik never leaves a bill owing more than its total", async () => {
+    const a = await palsuMasuk("pemilik@contoh.test");
+    const satu = async (nomor: string) => {
+      const r = await beli(a, await form(a, LAMINASI, nomor, [{ kode: "LEM-0001", qty: "1", harga: 100_000 }]));
+      const id = idBeli(r.j);
+      const b = await a.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: LAMINASI, tempat: "rekening", jumlah: r.total, alokasi: [{ pembelian_id: id, jumlah: r.total }] });
+      return { id, total: r.total, ps: (b.data as { pembayaran_supplier: { id: string } }).pembayaran_supplier.id };
+    };
+    const [x, y] = [await satu("INV-TRK-1"), await satu("INV-TRK-2")];
+    const batal = async (ps: string, pid: string, lain: M = {}) => a.aksiSekali("batalkan_pembayaran_supplier", CV, kunciBaru(),
+      { versi: 1, pembayaran_supplier_id: ps, alasan: "salah transfer", persetujuan_id: pid, ...lain });
+    expect((await batal(x.ps, await setujui(a, "batalkan_pembayaran_supplier", x.ps), { tarik: [{ pembelian_id: y.id, jumlah: x.total }] })).ok).toBe(true);
+    const pid = await setujui(a, "batalkan_pembayaran_supplier", y.ps);
+    expect(await batal(y.ps, pid)).toMatchObject({ ok: false, kode: "PEMBAYARAN_SUDAH_DIPINDAH", rincian: { tagihan: [{ id: y.id, nomor: "INV-TRK-2", dipindah_ke: [] }] } });
+    expect((await batal(y.ps, pid, { tarik: [{ pembelian_id: x.id, jumlah: y.total }] })).ok).toBe(true);
+    const t = await a.tagihanSupplier(CV, LAMINASI);
+    expect([x, y].map((b) => t.find((z) => z.pembelianId === b.id)?.sisa)).toEqual([x.total, y.total]);
+  });
+
   it("every refusal code the purchase part throws is in PESAN_KODE", () => {
     const kode = [...sumberBeli.matchAll(/new Tolak\("([A-Z_]+)"/g)].map((m) => m[1]!);
     expect(kode.length).toBeGreaterThan(30);

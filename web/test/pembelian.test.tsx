@@ -331,12 +331,12 @@ function tahanAksi(a: AdapterPalsu, aksi: string) {
   });
   return lepas;
 }
-async function beliTempo(x: AdapterPalsu, nomor: string, qty = "10", harga = 40_000) {
+async function beliTempo(x: AdapterPalsu, nomor: string, qty = "10", harga = 40_000, supplier = LAMINASI, pkp = true) {
   const s = await satuanDari(x, CV, "LEM-0001");
-  const f: FormBeli = { supplierId: LAMINASI, supplierPkp: null, nomorNota: nomor, tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
+  const f: FormBeli = { supplierId: supplier, supplierPkp: null, nomorNota: nomor, tanggalNota: "2026-12-05", tanggalTerima: "2026-12-05", caraBayar: "tempo",
     jatuhTempo: "", hargaTermasukPpn: false, faktur: null, kasTunai: [], bayar: null, catatan: "",
     baris: [{ kunci: "1", barangId: s.barangId, satuanJualId: s.satuanJualId, kode: s.kode, nama: s.nama, satuan: s.satuan, isi: s.isi, qty, qtyTeks: qty, harga }] };
-  const p = pratinjauPembelian(await x.pengaturanPajak(CV), f, true);
+  const p = pratinjauPembelian(await x.pengaturanPajak(CV), f, pkp);
   const j = await x.aksiSekali("simpan_pembelian", CV, kunciBaru(), muatanPembelian(f, p.ok ? p.hasil.total : 0, { supplierPkpDiketahui: true }));
   expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
   return (j.data as { pembelian: { id: string; total: number } }).pembelian;
@@ -881,5 +881,253 @@ describe("Koreksi and Tagihan ongkir: one key per intent", () => {
     expect(kunciUnik(a, "simpan_pembagian_ongkir")).toBe(1);
     expect((await a.daftarPembelian(CV, "2026-01-01", "2026-12-31", 100, 0)).filter((t) => t.nomor === "ONG-451")).toHaveLength(1);
     await waitFor(() => expect(terkunci()).toBe(false));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- [rev 3.56] repairs of the bug hunt
+describe("[rev 3.56] Utang supplier shows only the chosen supplier's bills and payments", () => {
+  const BANGUNAN = "0c0f0000-0000-4000-8000-5e0000000002";
+  /** LAMINASI: bill INV-LAM-461 with one payment of Rp 100.000; Toko Contoh Bangunan: bill INV-BGN-462. */
+  const duaSupplier = () => siap("pemilik@contoh.test", "/utang", async (x) => {
+    const b = await beliTempo(x, "INV-LAM-461");
+    await beliTempo(x, "INV-BGN-462", "5", 40_000, BANGUNAN, false);
+    const j = await x.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: LAMINASI, tempat: "rekening", jumlah: 100_000, alokasi: [{ pembelian_id: b.id, jumlah: 100_000 }] });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+  });
+  const bagian = () => screen.getByRole("region", { name: "Tagihan supplier" });
+  const judul = () => within(bagian()).getByRole("heading", { name: /^Tagihan/ }).textContent;
+
+  it("a failed read of the newly opened supplier leaves no row of the previous one; Buka again reads it", async () => {
+    const u = userEvent.setup();
+    const a = await duaSupplier();
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await screen.findByTestId("sisa-INV-LAM-461");
+    await within(bagian()).findByRole("button", { name: "Batalkan" });
+    vi.spyOn(a, "tagihanSupplier").mockImplementationOnce(async () => { throw new GalatTransport("Failed to fetch"); });
+    await u.click(screen.getByRole("button", { name: "Buka Toko Contoh Bangunan" }));
+    await screen.findByText("Tidak ada koneksi");
+    expect(judul()).toBe("Tagihan Toko Contoh Bangunan");
+    expect(within(bagian()).queryByText("INV-LAM-461")).toBeNull();
+    expect(within(bagian()).queryByRole("button", { name: "Batalkan" })).toBeNull();
+    expect(within(bagian()).queryByText("Tidak ada tagihan yang belum lunas.")).toBeNull();
+    expect(within(bagian()).getByText("Tagihan belum terbaca. Tekan Buka lagi.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Buka Toko Contoh Bangunan" }));
+    expect(await screen.findByTestId("sisa-INV-BGN-462")).toBeTruthy();
+    expect(screen.queryByText("Tidak ada koneksi")).toBeNull();
+  });
+
+  it("an answer of the previous supplier that lands late is dropped", async () => {
+    const u = userEvent.setup();
+    const a = await duaSupplier();
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    const asli = a.tagihanSupplier.bind(a);
+    let terjawab = false;
+    vi.spyOn(a, "tagihanSupplier").mockImplementation(async (t: string, s: string) => {
+      const h = await asli(t, s);
+      if (s === LAMINASI) { await tahan; terjawab = true; }
+      return h;
+    });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(screen.getByRole("button", { name: "Buka Toko Contoh Bangunan" }));
+    await screen.findByTestId("sisa-INV-BGN-462");
+    lepas();
+    await waitFor(() => expect(terjawab).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(judul()).toBe("Tagihan Toko Contoh Bangunan");
+    expect(within(bagian()).queryByText("INV-LAM-461")).toBeNull();
+    expect(screen.getByTestId("sisa-INV-BGN-462")).toBeTruthy();
+  });
+
+  it("the approval of a payment's cancellation names the supplier", async () => {
+    const u = userEvent.setup();
+    await duaSupplier();
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findByRole("button", { name: "Batalkan" }));
+    await u.type(screen.getByLabelText("Alasan batal pembayaran"), "salah transfer");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembayaran" }));
+    expect((await screen.findByRole("dialog", { name: "Persetujuan" })).textContent).toContain("PT Contoh Laminasi · Pembayaran Rp 100.000");
+  });
+});
+
+/** Adds HPL-0001 or LEM-0001 as line `no` at `harga`. */
+async function tambahBarang(u: U, kode: string, no: number, harga: string) {
+  await u.type(screen.getByLabelText("Cari barang"), kode);
+  await u.click((await within(await screen.findByRole("list", { name: "Pilihan barang" })).findAllByRole("button", { name: new RegExp(kode) }))[0]!);
+  await u.type(screen.getByLabelText(`Harga baris ${no}`), harga);
+}
+const isian = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+const muatanSimpan = (a: AdapterPalsu) => a.log.filter((x) => x.aksi === "simpan_pembelian").at(-1)!.muatan;
+
+describe("[rev 3.56] Pembelian baru: the figures the app filled in follow the lines until the user types their own", () => {
+  it("'Jumlah dibayar' follows the total when a line is added, and is what is sent", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-471", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    expect(isian("Jumlah dibayar")).toBe("1.000.000");
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect(screen.getByTestId("total-pembelian").textContent).toBe("Rp 1.500.000");
+    expect(isian("Jumlah dibayar")).toBe("1.500.000");
+    await u.click(screen.getByRole("button", { name: "Simpan pembelian (Rp 1.500.000)" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-471 disimpan\. Total Rp 1\.500\.000, sisa utang Rp 0\./)).toBeTruthy();
+    expect(muatanSimpan(a).bayar).toEqual({ tempat: "rekening", jumlah: 1_500_000, referensi: null });
+  });
+
+  it("an amount the user typed stays when a line is added", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-472", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await u.clear(screen.getByLabelText("Jumlah dibayar"));
+    await u.type(screen.getByLabelText("Jumlah dibayar"), "400000");
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect(isian("Jumlah dibayar")).toBe("400.000");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pembelian INV-LAM-472 disimpan/);
+    expect(muatanSimpan(a).bayar).toMatchObject({ jumlah: 400_000 });
+  });
+
+  it("a purchase restored frozen keeps the amount and the faktur figures it was sent with", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-473", "1", "1000000");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000473");
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    const k = putusAksi(a, "simpan_pembelian");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    expect([isian("Jumlah dibayar"), isian("DPP faktur"), isian("PPN faktur")]).toEqual(["1.665.000", "1.375.000", "165.000"]);
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Pembelian");
+    await u.click(await screen.findByRole("button", { name: "Pembelian baru" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect([isian("Jumlah dibayar"), isian("DPP faktur"), isian("PPN faktur")]).toEqual(["1.665.000", "1.375.000", "165.000"]);
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText(/Pembelian INV-LAM-473 disimpan/);
+    expect(muatanSimpan(a).bayar).toMatchObject({ jumlah: 1_665_000 });
+    expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 165_000 });
+  });
+
+  it("the faktur's DPP and PPN follow the lines added after the box was ticked", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-474", "1", "1000000");
+    await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    expect([isian("DPP faktur"), isian("PPN faktur")]).toEqual(["916.667", "110.000"]);
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect([isian("DPP faktur"), isian("PPN faktur")]).toEqual(["1.375.000", "165.000"]);
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000474");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pembelian INV-LAM-474 disimpan/);
+    expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 165_000 });
+    expect(screen.queryByText(/PPN di faktur berbeda/)).toBeNull();
+  });
+
+  it("a PPN typed from the faktur stays; the DPP not typed still follows", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-475", "1", "1000000");
+    await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    await u.clear(screen.getByLabelText("PPN faktur"));
+    await u.type(screen.getByLabelText("PPN faktur"), "109999");
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect([isian("DPP faktur"), isian("PPN faktur")]).toEqual(["1.375.000", "109.999"]);
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000475");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pembelian INV-LAM-475 disimpan/);
+    expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 109_999 });
+  });
+
+  it("NPWP penjual is sent empty unless typed from the faktur (the supplier's stored NPWP is not filled in)", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-476", "1", "1000000");
+    await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    expect(isian("NPWP penjual")).toBe("");
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000476");
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pembelian INV-LAM-476 disimpan/);
+    expect((muatanSimpan(a).faktur as { npwp_penjual: unknown }).npwp_penjual).toBeNull();
+  });
+});
+
+describe("[rev 3.56] Tagihan ongkir: the other-store confirmation and the faktur", () => {
+  /** The freight form with the CV's bill INV-LAM-481 ticked. */
+  async function isiOngkir(u: U, nomor: string) {
+    const eks = await screen.findByRole("combobox", { name: "Ekspedisi" });
+    await waitFor(() => expect(within(eks).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(eks, "CV Contoh Ekspedisi");
+    await u.type(screen.getByLabelText("Nomor tagihan"), nomor);
+    tanggal("Tanggal tagihan", "2026-12-06");
+    await u.type(screen.getByLabelText("Jumlah tagihan"), "50000");
+    await u.click(await screen.findByRole("checkbox", { name: "Angkut INV-LAM-481" }));
+  }
+  const EKSPEDISI = "0c0f0000-0000-4000-8000-5e0000000003";
+  /** The same ekspedisi already has a bill of this number in the other store. */
+  const nomorDiTokoLain = () => siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => {
+    x.beli.stokAwal.push(TOKO2);
+    const s = await satuanDari(x, TOKO2, "CAT-0005");
+    const lain = await x.aksiSekali("simpan_pembelian", TOKO2, kunciBaru(), { versi: 1, supplier_id: BANGUNAN_ID, supplier_pkp: null, nomor_nota: "INV-DUA-481", tanggal_nota: "2026-12-05",
+      tanggal_terima: "2026-12-05", cara_bayar: "tempo", jatuh_tempo: null, harga_termasuk_ppn: false, total_tampil: 500_000, catatan: null, faktur: null, kas_tunai: [], bayar: null,
+      baris: [{ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty: "1", harga_satuan: 500_000 }] });
+    expect(lain.ok, JSON.stringify([lain.kode, lain.rincian])).toBe(true);
+    const o = await x.aksiSekali("simpan_pembagian_ongkir", TOKO2, kunciBaru(), { versi: 1, supplier_id: EKSPEDISI, nomor_tagihan: "001", tanggal_tagihan: "2026-12-05", jumlah: 100_000,
+      ppn_tertera: null, metode: "qty", cara_bayar: "tempo", jatuh_tempo: null, catatan: null, pembelian_id: [(lain.data as { pembelian: { id: string } }).pembelian.id] });
+    expect(o.ok, JSON.stringify([o.kode, o.rincian])).toBe(true);
+    await beliTempo(x, "INV-LAM-481");
+    localStorage.setItem("pos:toko", CV);
+  });
+  const BANGUNAN_ID = "0c0f0000-0000-4000-8000-5e0000000002";
+
+  it("the owner confirms that the number used in the other store is a different bill", async () => {
+    const u = userEvent.setup();
+    const a = await nomorDiTokoLain();
+    await isiOngkir(u, "001");
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    const tombol = await screen.findByRole("button", { name: "Ini nota berbeda, simpan" });
+    expect(screen.getByText(/Nomor tagihan ini sudah tercatat di toko lain/)).toBeTruthy();
+    // a changed number is not the one the database refused: the confirmation goes
+    await u.type(screen.getByLabelText("Nomor tagihan"), "9");
+    expect(screen.queryByRole("button", { name: "Ini nota berbeda, simpan" })).toBeNull();
+    expect(tombol.isConnected).toBe(false);
+    await u.type(screen.getByLabelText("Nomor tagihan"), "{Backspace}");
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    await u.click(await screen.findByRole("button", { name: "Ini nota berbeda, simpan" }));
+    expect(await screen.findByText(/Tagihan ongkir 001 disimpan: Rp 50\.000/)).toBeTruthy();
+    const kirim = a.log.filter((x) => x.aksi === "simpan_pembagian_ongkir");
+    expect(kirim.at(-1)!.muatan.dokumen_lain_dikonfirmasi).toBe(true);
+    expect(kirim.slice(0, -1).every((x) => x.muatan.dokumen_lain_dikonfirmasi === undefined)).toBe(true);
+  });
+
+  it("the freight form asks no faktur; after a PKP ekspedisi's bill it points to Cek faktur pajak", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => {
+      x.beli.supplier.find((s) => s.id === EKSPEDISI)!.pkp = true;
+      await beliTempo(x, "INV-LAM-481");
+    });
+    await isiOngkir(u, "ONG-482");
+    expect(screen.queryByRole("checkbox", { name: "Faktur ongkir diterima" })).toBeNull();
+    expect(screen.queryByText("Faktur pajak ongkir diterima")).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    expect(await screen.findByText(/Tagihan ongkir ONG-482 disimpan/)).toBeTruthy();
+    expect(screen.getByText("Faktur pajak ongkir dicatat lewat menu Cek faktur pajak.")).toBeTruthy();
+    expect(a.log.find((x) => x.aksi === "simpan_pembagian_ongkir")!.muatan.faktur).toBeNull();
+  });
+
+  it("no such note for an ekspedisi that is not PKP", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => { await beliTempo(x, "INV-LAM-481"); });
+    await isiOngkir(u, "ONG-483");
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    expect(await screen.findByText(/Tagihan ongkir ONG-483 disimpan/)).toBeTruthy();
+    expect(screen.queryByText(/Cek faktur pajak\./)).toBeNull();
   });
 });

@@ -20,14 +20,16 @@ import { perluPersetujuanBiaya } from "../data/biaya.ts";
 import { type FormUangPemilik, formUangPemilikKosong, JENIS_PAJAK, JENIS_UANG_PEMILIK, type JenisUangPemilik, muatanUangPemilik, type Pinjaman, SUMBER_KAS_MASUK } from "../data/keuangan.ts";
 import { saring } from "../data/saring.ts";
 import { type KelompokKas as Kelompok, kelompokJenisKas as kelompokJenis, labelJenisKas } from "../data/sesi-kas.ts";
-import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { angka, rupiah, tanggalWib, uangMasukan, waktuTampil } from "../data/waktu.ts";
+import { DaftarPeringatan } from "../komponen/beli.tsx";
 import { bolehSemuaNota } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { KotakUang } from "../komponen/KotakUang.tsx";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { AngkaUtama, Bantuan, BarisRincian, ChipSaring, Kartu, Lencana, Rincian, ThUrut, type Urutan, type WarnaLencana } from "../komponen/tampil.tsx";
-import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { InputUang, Judul, PesanInfo, PesanTolak, Tombol, useUangSalah } from "../komponen/umum.tsx";
 import { useNamaAnggota } from "../komponen/useNamaAnggota.ts";
 import { TransaksiHariIni } from "../komponen/TransaksiHariIni.tsx";
 import { useApp } from "../konteks.tsx";
@@ -37,9 +39,16 @@ const tanggalPanjang = (t: string) => waktuTampil(`${t}T00:00:00+07:00`).slice(0
 
 // [rev 3.53] (decision 393) "Komisi dibayar" is not offered: a commission is paid by bayar_komisi (at the till after the sale), which names the
 // tukang and withholds PPh 21 (catat_kas_keluar refuses it: KOMISI_LEWAT_MENU_KOMISI). Old rows keep their label in the lists.
+// [rev 3.56] (decision 44) "Pengembalian barang Toqoo": cash back for goods sold in Toqoo, always sent with retur_toqoo.
 const JENIS_KELUAR = [
-  ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["kas_keluar_lain", "Lainnya"],
+  ["biaya", "Biaya"], ["pembelian_tunai", "Pembelian tunai"], ["prive", "Prive"], ["pengembalian", "Pengembalian barang Toqoo"], ["kas_keluar_lain", "Lainnya"],
 ] as const;
+/** [rev 3.56] Kas keluar "Lainnya": which old debt it pays, and the one flag each choice sends (never both; 4.8 utang_supplier_lama, decision 325 utang_lama). */
+type UtangLama = "bukan" | "supplier" | "lain";
+const UTANG_LAMA: readonly [UtangLama, string, Record<string, unknown>][] = [
+  ["bukan", "Bukan utang lama", {}], ["supplier", "Nota supplier lama (sebelum mulai jual)", { utang_supplier_lama: true }],
+  ["lain", "Utang lain sebelum mulai jual", { utang_lama: true }],
+];
 
 /** The quick filter of "Mutasi laci" (the groups: data/sesi-kas.ts kelompokJenisKas). */
 const KELOMPOK: readonly { kunci: Kelompok; nama: string; warna: WarnaLencana }[] = [
@@ -84,9 +93,9 @@ const JUDUL_FORM: Record<Exclude<Form, null>, string> = {
 const PERAN_PINDAH: ReadonlySet<string> = new Set(["kasir", "kasir_senior", "pemilik"]);
 /** The display copy kept with an intent: the banner's label, what the closing summary needs, and the form as it was sent. */
 interface Tampil {
-  label?: string; tanggal?: string; form?: Form; jumlah?: number; catatan?: string; jenis?: string; referensi?: string;
-  /** [rev 3.45] the extra fields of Kas masuk (tempat, sumber) and Kas keluar (utang lama), and the owner's money form when it was the one sent */
-  tempat?: "laci" | "rekening"; sumber?: string; utangLama?: boolean; uangPemilik?: FormUangPemilik | null;
+  label?: string; tanggal?: string; form?: Form; jumlah?: number | null; catatan?: string; jenis?: string; referensi?: string;
+  /** [rev 3.45] the extra fields of Kas masuk (tempat, sumber) and Kas keluar (which old debt), and the owner's money form when it was the one sent */
+  tempat?: "laci" | "rekening"; sumber?: string; jenisUtang?: UtangLama; uangPemilik?: FormUangPemilik | null;
 }
 const SEBUTAN: Record<Nama, string> = {
   buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", pindah: "pindah ke kas kantor", tutup: "penutupan laci",
@@ -121,7 +130,9 @@ function KasHarianToko({ toko }: { toko: string }) {
   const [pesan, setPesan0] = useState<string | null>(null);
   // a finished entry ("Laci dibuka") is a green success notice; every other message stays yellow
   const [pesanOk, setPesanOk] = useState(false);
-  const setPesan = (teks: string | null, ok = false) => { setPesan0(teks); setPesanOk(ok); };
+  // [rev 3.56] the warnings of an ok answer (MODAL_BERBEDA at the opening) stand and go with its notice
+  const [peringatan, setPeringatan] = useState<Jawaban["peringatan"]>([]);
+  const setPesan = (teks: string | null, ok = false, p: Jawaban["peringatan"] = []) => { setPesan0(teks); setPesanOk(ok); setPeringatan(p); };
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   // an entry restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
@@ -129,14 +140,15 @@ function KasHarianToko({ toko }: { toko: string }) {
     return n ? ((niat.tampilnya(n) as Tampil | undefined) ?? null) : null;
   });
   const [form, setForm] = useState<Form>(pulih?.form ?? null);
-  const [jumlah, setJumlah] = useState(pulih?.jumlah ?? 0);
+  // [rev 3.56] null = nothing typed: "not filled", never sent as 0; a typed 0 is an amount
+  const [jumlah, setJumlah] = useState<number | null>(pulih?.jumlah ?? null);
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [jenis, setJenis] = useState<string>(pulih?.jenis ?? "biaya");
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
   // [rev 3.45] (decision 325) Kas masuk: where the money goes (the pemilik may choose the bank account) and its source; Kas keluar lain: an opening debt paid
   const [tempat, setTempat] = useState<"laci" | "rekening">(pulih?.tempat ?? "laci");
   const [sumber, setSumber] = useState(pulih?.sumber ?? "lain");
-  const [utangLama, setUtangLama] = useState(pulih?.utangLama ?? false);
+  const [utangLama, setUtangLama] = useState<UtangLama>(pulih?.jenisUtang ?? "bukan");
   // [rev 3.45] "Uang pemilik" (pemilik only): the four money kinds of the owner; the form is open while `uangPemilik` is set
   const pemilik = tokoAktif?.peran === "pemilik";
   const [uangPemilik, setUangPemilik] = useState<FormUangPemilik | null>(pulih?.uangPemilik ?? null);
@@ -184,12 +196,12 @@ function KasHarianToko({ toko }: { toko: string }) {
     setForm(f);
     setUangPemilik(null);
     setBukaBaru(false);
-    setJumlah(0);
+    setJumlah(null);
     setCatatan("");
     setReferensi("");
     setTempat("laci");
     setSumber("lain");
-    setUtangLama(false);
+    setUtangLama("bukan");
     setMintaPindah(null);
     setTolak(null);
     setPesan(null);
@@ -215,7 +227,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
     // [rev 3.38] an opening that closed the drawer of an earlier day automatically says so (the answer names that day)
     const otomatis = nama === "buka" ? (jawaban.data as { sesi_ditutup_otomatis?: { tanggal?: string } } | null | undefined)?.sesi_ditutup_otomatis : undefined;
-    setPesan(otomatis?.tanggal ? `Laci dibuka. Laci tanggal ${tanggalPanjang(otomatis.tanggal)} ditutup otomatis tanpa dihitung.` : BERHASIL[nama], true);
+    setPesan(otomatis?.tanggal ? `Laci dibuka. Laci tanggal ${tanggalPanjang(otomatis.tanggal)} ditutup otomatis tanpa dihitung.` : BERHASIL[nama], true, jawaban.peringatan);
     setForm(null);
     setUangPemilik(null);
     setMintaPindah(null);
@@ -257,7 +269,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
-    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi, tempat, sumber, utangLama, uangPemilik };
+    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi, tempat, sumber, jenisUtang: utangLama, uangPemilik };
     const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, salinan);
     urus(nama, h);
     return h;
@@ -289,12 +301,27 @@ function KasHarianToko({ toko }: { toko: string }) {
     }
   };
 
+  /** [rev 3.56] What a Kas masuk, Kas keluar or Setor bank still misses, named here (the payload check says only MUATAN_TIDAK_VALID); null = complete. */
+  const kurang = (nama: "masuk" | "keluar" | "setor"): string | null =>
+    !jumlah ? "Isi jumlah" : nama !== "setor" && !catatan.trim() ? "Isi catatan" : null;
+  const simpanForm = async () => {
+    if (form === "pindah") return pindahKeKas({ dari: "laci", ke: "kas", jumlah: jumlah ?? 0, catatan: catatan.trim() || null }, null);
+    if (form === "tutup") return tutup();
+    if (!form) return;
+    const k = kurang(form);
+    if (k) { setTolak(null); setPesan(k); return; }
+    if (form === "masuk") await kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim(), sumber, ...(pemilik ? { tempat } : {}) }, { label: `Kas masuk ${rupiah(jumlah ?? 0)}` });
+    else if (form === "keluar") await keluar(null);
+    else await kirimLaci("setor", "setor_bank", { jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null }, { label: `Setor bank ${rupiah(jumlah ?? 0)}` });
+  };
+
   const keluar = async (persetujuanId: string | null) => {
     setMinta(false);
     // the refusal keeps the key: the resend with the approval's id goes under it
-    const lama = jenis === "kas_keluar_lain" && utangLama;
+    const lama = jenis === "kas_keluar_lain" && utangLama !== "bukan";
     if (lama && panjangCatatan(catatan.trim()) < 5) { setPesan("Catatan minimal 5 karakter untuk utang lama."); return; }
-    const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId, ...(lama ? { utang_lama: true } : {}) }, { label: `Kas keluar ${rupiah(jumlah)}` });
+    const tanda = jenis === "pengembalian" ? { retur_toqoo: true } : lama ? UTANG_LAMA.find(([v]) => v === utangLama)![2] : {};
+    const h = await kirimLaci("keluar", "catat_kas_keluar", { jenis, jumlah, catatan: catatan.trim(), persetujuan_id: persetujuanId, ...tanda }, { label: `Kas keluar ${rupiah(jumlah ?? 0)}` });
     if (h?.jenis === "tolak" && h.jawaban.kode === "KAS_KELUAR_PERLU_PERSETUJUAN") setMinta(true);
   };
 
@@ -323,7 +350,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
 
   const tutup = async () => {
-    if (!laci?.sesi) return;
+    if (!laci?.sesi || jumlah === null) return;   // [rev 3.56] not counted is never sent as a count of 0
     await kirimLaci("tutup", "tutup_sesi_kas", {
       sesi_kas_id: laci.sesi.sesiKasId, uang_dihitung: jumlah, catatan: catatan.trim() || null, minta_cetak: perangkat !== "PC kasir", perangkat,
     }, { label: `Penutupan laci, uang dihitung ${rupiah(jumlah)}`, tanggal: laci.sesi.tanggal });
@@ -362,6 +389,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Kas harian</Judul>
       {duaToko ? <KasPerToko kartu={kartu} aktif={toko} pindah={pilihToko} /> : null}
       {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
+      {peringatan.length ? <div className="mt-2"><DaftarPeringatan peringatan={peringatan} /></div> : null}
       <PesanTolak jawaban={tolak} />
       {beku ? (
         <div className="mt-2">
@@ -388,8 +416,9 @@ function KasHarianToko({ toko }: { toko: string }) {
       {(laci && !s) || (basi && bukaBaru) ? (
         <Kartu className="mt-3 flex max-w-md flex-col gap-3" aria-label="Buka laci" judul="Buka laci">
           <p className="ds-keterangan">Laci belum dibuka hari ini. Hitung uang yang ada di laci, lalu isi sebagai modal awal.</p>
-          <InputUang id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
-          {beku ? null : <Tombol disabled={niat.sibuk} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah)}` })}>Buka laci</Tombol>}
+          <InputJumlah id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
+          {jumlah === null ? <p className="text-sm text-slate-600">Isi modal awal (ketik 0 bila laci kosong).</p> : null}
+          {beku ? null : <Tombol disabled={niat.sibuk || jumlah === null} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah ?? 0)}` })}>Buka laci</Tombol>}
         </Kartu>
       ) : null}
       {s ? (
@@ -444,28 +473,24 @@ function KasHarianToko({ toko }: { toko: string }) {
                   ) : null}
                 </>
               ) : null}
-              <InputUang id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} autoFocus />
+              <InputJumlah key={form} id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
               {form === "keluar" && jenis === "kas_keluar_lain" ? (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" disabled={kunciForm} checked={utangLama} onChange={(e) => setUtangLama(e.target.checked)} />
-                  Utang lama (sebelum mulai jual)
+                <label className="text-sm">Utang lama{" "}
+                  <select aria-label="Utang lama" className="rounded border px-1" disabled={kunciForm} value={utangLama} onChange={(e) => setUtangLama(e.target.value as UtangLama)}>
+                    {UTANG_LAMA.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                  </select>
                 </label>
               ) : null}
               {form === "setor" ? <label className="text-sm">Referensi <input aria-label="Referensi setor" disabled={kunciForm} maxLength={100} className="w-full rounded border px-2 py-1" value={referensi} onChange={(e) => setReferensi(e.target.value)} /></label> : null}
-              <label className="text-sm">Catatan <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
+              <label className="text-sm">{form === "keluar" && jenis === "pengembalian" ? "Catatan (wajib): nomor nota Toqoo dan barangnya" : form === "masuk" || form === "keluar" ? "Catatan (wajib)" : "Catatan"} <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
               {form === "pindah" && !pemilik ? <p className="text-sm text-slate-600">Di atas batas kas keluar bebas perlu persetujuan pemilik.</p> : null}
-              {form === "tutup" ? <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p> : null}
+              {form !== "tutup" ? null : jumlah === null ? <p className="text-sm text-slate-600">Isi uang yang dihitung (ketik 0 bila laci kosong).</p>
+                : <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p>}
               {form === "tutup" && duaToko ? lainBuka.map((x) => (
                 <p key={x.toko.id} className="text-sm text-slate-600" data-testid="uang-toko-lain">Uang toko lain yang seharusnya ada: <b>{rupiah(x.laci.sesi!.uangSeharusnya)}</b> ({x.toko.nama})</p>
               )) : null}
               <div className="flex gap-2">
-                <Tombol disabled={kunciForm} onClick={() => {
-                  if (form === "masuk") void kirimLaci("masuk", "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah, catatan: catatan.trim(), sumber, ...(pemilik ? { tempat } : {}) }, { label: `Kas masuk ${rupiah(jumlah)}` });
-                  else if (form === "keluar") void keluar(null);
-                  else if (form === "setor") void kirimLaci("setor", "setor_bank", { jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null }, { label: `Setor bank ${rupiah(jumlah)}` });
-                  else if (form === "pindah") void pindahKeKas({ dari: "laci", ke: "kas", jumlah, catatan: catatan.trim() || null }, null);
-                  else void tutup();
-                }}>Simpan</Tombol>
+                <Tombol disabled={kunciForm || (form === "tutup" && jumlah === null)} onClick={() => void simpanForm()}>Simpan</Tombol>
                 <Tombol varian="kedua" disabled={kunciForm} onClick={() => setForm(null)}>Batal</Tombol>
               </div>
             </div>
@@ -535,7 +560,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       ) : null}
       {laci ? <TransaksiHariIni toko={toko} pemicu={laci} /> : null}
       {minta ? (
-        <DialogPersetujuan toko={toko} jenisAksi="kas_keluar" rincian={{ jumlah, jenis }} keterangan={`Kas keluar ${rupiah(jumlah)}: ${catatan}`}
+        <DialogPersetujuan toko={toko} jenisAksi="kas_keluar" rincian={{ jumlah, jenis }} keterangan={`Kas keluar ${rupiah(jumlah ?? 0)}: ${catatan}`}
           onDisetujui={(id) => void keluar(id)} onTutup={() => setMinta(false)} />
       ) : null}
       {mintaPindah ? (
@@ -543,6 +568,48 @@ function KasHarianToko({ toko }: { toko: string }) {
           keterangan={`Pindah ke kas kantor ${rupiah(Number(mintaPindah.jumlah ?? 0))}${mintaPindah.catatan ? `: ${String(mintaPindah.catatan)}` : ""}`}
           onDisetujui={(id) => void pindahKeKas(mintaPindah, id)} onTutup={() => setMintaPindah(null)} />
       ) : null}
+    </div>
+  );
+}
+
+/** What the text of InputJumlah means: an amount, null (nothing typed), or not an amount. */
+const bacaJumlah = (t: string): number | null | "salah" => { const n = uangMasukan(t); return n === null ? "salah" : /\d/.test(t) ? n : null; };
+
+/**
+ * [rev 3.56] The amount box of this screen: as InputUang (text that is not an amount stays, red, and holds every save back), but an empty box
+ * is null ("not filled") and a typed 0 stays visible as 0. InputUang shows both as an empty box and reports 0 for both.
+ */
+function InputJumlah({ nilai, ubah, label, id, disabled }: { nilai: number | null; ubah: (n: number | null) => void; label: string; id: string; disabled?: boolean }) {
+  const [teks, setTeks] = useState<string | null>(null);
+  const [nilaiLalu, setNilaiLalu] = useState(nilai);
+  if (nilai !== nilaiLalu) {
+    setNilaiLalu(nilai);
+    if (teks !== null && bacaJumlah(teks) !== nilai) setTeks(null);
+  }
+  const salah = teks !== null && bacaJumlah(teks) === "salah";
+  const wadah = useUangSalah(salah);
+  return (
+    <div ref={wadah} className="flex flex-col gap-1 text-sm">
+      <label htmlFor={id} className="flex flex-col gap-1">
+        <span>{label}</span>
+        <KotakUang
+          id={id}
+          autoFocus
+          disabled={disabled}
+          aria-invalid={salah || undefined}
+          aria-describedby={salah ? `${id}-salah` : undefined}
+          className={`rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
+          terima={(t) => bacaJumlah(t) !== "salah"}
+          value={teks ?? (nilai === null ? "" : angka(nilai))}
+          onTeks={(t) => {
+            setTeks(t);
+            const n = bacaJumlah(t);
+            if (n !== "salah") ubah(n);
+          }}
+          onBlur={() => setTeks((t) => (t !== null && bacaJumlah(t) === "salah" ? t : null))}
+        />
+      </label>
+      {salah ? <span id={`${id}-salah`} className="text-xs text-red-700">Angka tidak terbaca. Tulis angka saja, misalnya 50000.</span> : null}
     </div>
   );
 }

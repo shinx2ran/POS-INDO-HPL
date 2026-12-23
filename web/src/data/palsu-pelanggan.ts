@@ -77,6 +77,8 @@ export interface IndukPelanggan {
   peranDi: (toko: string) => string | undefined;
   /** [rev 3.54] (decision 402) a commission was ever paid to him (any store, cancelled or not) */
   dibayarKomisi: (pelangganId: string) => boolean;
+  /** [rev 3.56] he has an open tempo balance in some store (absent: the adapter does not say, and nothing is refused) */
+  masihBerutang?: (pelangganId: string) => boolean;
 }
 
 /** The body of one action; null when the action is not one of the customer master's. */
@@ -123,6 +125,8 @@ function simpanPelanggan(i: IndukPelanggan, c: Ctx, m: M) {
   baru.terimaKomisi = bool(o, "terima_komisi", "pelanggan.terima_komisi", baru.terimaKomisi);
   if ("catatan_kasir" in o) baru.catatanKasir = teks(o, "catatan_kasir", false, "pelanggan.catatan_kasir", 200);
   baru.aktif = bool(o, "aktif", "pelanggan.aktif", baru.aktif);
+  // [rev 3.56] a debt in any store; the answer names no store and no amount
+  if (lama?.aktif && !baru.aktif && i.masihBerutang?.(lama.id)) throw new Tolak("PELANGGAN_MASIH_BERUTANG");
 
   const pemilik = c.peran === "pemilik";
   if (baru.terimaKomisi !== (lama?.terimaKomisi ?? false) && !pemilik) throw new Tolak("UBAH_KHUSUS_PEMILIK", { kolom: "terima_komisi" });

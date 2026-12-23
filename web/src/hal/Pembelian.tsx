@@ -474,7 +474,7 @@ export function HalOngkir() {
 interface FormOngkirIsi { supplierId: string; nomor: string; tanggal: string; jumlah: number; ppn: "" | number; metode: "" | "volume" | "nilai" | "qty";
   caraBayar: "tunai" | "tempo"; jatuhTempo: string; catatan: string; pembelian: string[]; bayar: "" | "laci" | "rekening"; referensi: string }
 /** The display copy kept with the freight bill intent: the banner's label, the number for the answer's text, and the form as it was sent. */
-interface TampilFormOngkir { label: string; nomor: string; f: FormOngkirIsi; fk: FakturForm | null }
+interface TampilFormOngkir { label: string; nomor: string; f: FormOngkirIsi; pkp?: boolean }
 const NAMA_FORM_ONGKIR = "simpan";
 
 /** simpan_pembagian_ongkir (4.7): a freight bill split over whole purchases of this store. */
@@ -494,10 +494,11 @@ function FormOngkir() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [f, setF] = useState<FormOngkirIsi>(() => pulih?.f ?? { supplierId: "", nomor: "", tanggal: hari, jumlah: 0, ppn: "", metode: "",
     caraBayar: "tempo", jatuhTempo: "", catatan: "", pembelian: [], bayar: "", referensi: "" });
-  const [fk, setFk] = useState<FakturForm | null>(pulih?.fk ?? null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
-  const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan } | null>(null);
+  const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan; pkp: boolean } | null>(null);
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
+  // a changed form is not what was refused: the refusal, and with it "Ini nota berbeda", goes
+  useEffect(() => { setTolak(null); }, [f]);
   const beku = niat.tidakPasti(NAMA_FORM_ONGKIR);
   const kunciForm = beku || niat.sibuk;
 
@@ -511,18 +512,21 @@ function FormOngkir() {
   }, [adapter, baca, toko, hari]);
   const sup = supplier.find((s) => s.id === f.supplierId);
 
-  const muatan = (): Record<string, unknown> => ({
+  const muatan = (dokumenLain = false): Record<string, unknown> => ({
     versi: 1, supplier_id: f.supplierId, nomor_tagihan: f.nomor.trim(), tanggal_tagihan: f.tanggal, jumlah: f.jumlah,
     ppn_tertera: f.ppn === "" ? null : f.ppn, metode: f.metode || null, cara_bayar: f.caraBayar,
     jatuh_tempo: f.caraBayar === "tempo" && f.jatuhTempo ? f.jatuhTempo : null, catatan: f.catatan.trim() || null, pembelian_id: f.pembelian,
-    faktur: fk ? { nomor_faktur: fk.nomor.trim(), tanggal_faktur: fk.tanggal, dpp: fk.dpp, ppn: fk.ppn, npwp_penjual: fk.npwp.trim() || null } : null,
+    // [rev 3.56] simpan_pembagian_ongkir stores no faktur: the freight bill's faktur is recorded on "Cek faktur pajak"
+    faktur: null,
     kas_tunai: [], bayar: f.bayar ? { tempat: f.bayar, jumlah: f.jumlah, referensi: f.referensi.trim() || null } : null,
+    ...(dokumenLain ? { dokumen_lain_dikonfirmasi: true } : {}),
   });
 
   /** Show the ok answer of the bill (also one that landed while this screen was closed). */
   const tampilkanHasil = (jawaban: Jawaban, t: TampilFormOngkir | undefined) => {
     const d = (jawaban.data as DataSimpanPembagianOngkir).pembagian_ongkir;
-    setHasil({ teks: `Tagihan ongkir ${t?.nomor ?? ""} disimpan: ${rupiah(d.jumlah)} dibagi ke ${d.baris.length} baris, sisa utang ${rupiah(d.sisa_utang)}`, peringatan: jawaban.peringatan });
+    setHasil({ teks: `Tagihan ongkir ${t?.nomor ?? ""} disimpan: ${rupiah(d.jumlah)} dibagi ke ${d.baris.length} baris, sisa utang ${rupiah(d.sisa_utang)}`, peringatan: jawaban.peringatan,
+      pkp: !!t?.pkp });
   };
   /** The bill is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (jawaban: Jawaban) => {
@@ -550,7 +554,7 @@ function FormOngkir() {
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
-    const salinan: TampilFormOngkir = { label: `Tagihan ongkir ${f.nomor.trim()}, ${rupiah(f.jumlah)}`, nomor: f.nomor.trim(), f, fk };
+    const salinan: TampilFormOngkir = { label: `Tagihan ongkir ${f.nomor.trim()}, ${rupiah(f.jumlah)}`, nomor: f.nomor.trim(), f, pkp: !!sup?.pkp };
     urus(await niat.tulis(NAMA_FORM_ONGKIR, "simpan_pembagian_ongkir", m, salinan));
   };
   const ulang = async () => {
@@ -567,10 +571,10 @@ function FormOngkir() {
     if (typeof j === "string") return setPesan(j);
     selesai(j);
   };
-  const simpan = () => {
+  const simpan = (dokumenLain = false) => {
     setPesan(null);
     if (!f.supplierId || !f.nomor.trim() || f.jumlah <= 0 || !f.pembelian.length) return setPesan("Isi supplier, nomor tagihan, jumlah, dan pilih pembelian");
-    const m = muatan();
+    const m = muatan(dokumenLain);
     if (senior) { const { versi: _v, ...r } = m; setMinta(r); return; }
     void kirimOngkir(m);
   };
@@ -581,6 +585,7 @@ function FormOngkir() {
         <Judul>Tagihan ongkir</Judul>
         <PesanInfo warna="hijau">{hasil.teks}</PesanInfo>
         <DaftarPeringatan peringatan={hasil.peringatan} />
+        {hasil.pkp ? <PesanInfo>Faktur pajak ongkir dicatat lewat menu Cek faktur pajak.</PesanInfo> : null}
         <Link className="text-blue-700 underline" to="/pembelian">Daftar pembelian</Link>
       </div>
     );
@@ -595,7 +600,7 @@ function FormOngkir() {
       ) : null}
       <fieldset disabled={kunciForm} className="flex flex-col gap-3">
         <section className="grid grid-cols-2 gap-2 rounded bg-white p-3 sm:grid-cols-3">
-          <PilihSupplier label="Ekspedisi" daftar={supplier} nilai={f.supplierId} ubah={(v) => { setF({ ...f, supplierId: v }); setFk(null); }} />
+          <PilihSupplier label="Ekspedisi" daftar={supplier} nilai={f.supplierId} ubah={(v) => setF({ ...f, supplierId: v })} />
           <label className="flex flex-col text-sm">Nomor tagihan<input aria-label="Nomor tagihan" maxLength={60} className="rounded border px-2 py-1" value={f.nomor} onChange={(e) => setF({ ...f, nomor: e.target.value })} /></label>
           <label className="flex flex-col text-sm">Tanggal tagihan<input aria-label="Tanggal tagihan" type="date" max={hari} className="rounded border px-2 py-1" value={f.tanggal} onChange={(e) => setF({ ...f, tanggal: e.target.value })} /></label>
           <InputUang id="jumlah-ongkir" label="Jumlah tagihan" nilai={f.jumlah} ubah={(n) => setF({ ...f, jumlah: n })} />
@@ -619,12 +624,6 @@ function FormOngkir() {
           </label>
           <label className="flex flex-col text-sm">Catatan<input aria-label="Catatan ongkir" maxLength={200} className="rounded border px-2 py-1" value={f.catatan} onChange={(e) => setF({ ...f, catatan: e.target.value })} /></label>
         </section>
-        {sup?.pkp ? (
-          <section className="rounded bg-white p-3 text-sm">
-            <label className="flex items-center gap-2"><input type="checkbox" aria-label="Faktur ongkir diterima" checked={!!fk} onChange={(e) => setFk(e.target.checked ? { nomor: "", tanggal: f.tanggal, dpp: 0, ppn: f.ppn === "" ? 0 : f.ppn, npwp: sup.npwp ?? "" } : null)} />Faktur pajak ongkir diterima</label>
-            {fk ? <IsianFaktur nilai={fk} ubah={setFk} awalan="Ongkir " /> : null}
-          </section>
-        ) : null}
         <section aria-label="Pembelian yang diangkut" className="rounded bg-white p-3 text-sm">
           <p className="mb-1 font-semibold">Pembelian yang diangkut (90 hari terakhir, toko ini)</p>
           {beli.map((t) => (
@@ -637,7 +636,13 @@ function FormOngkir() {
           {beli.length === 0 ? <p className="text-slate-400">Belum ada pembelian</p> : null}
         </section>
         <PesanTolak jawaban={tolak} />
-        <div><Tombol onClick={simpan}>{senior ? "Minta persetujuan & simpan" : "Simpan tagihan ongkir"}</Tombol></div>
+        {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
+          <PesanInfo warna="kuning">
+            Nomor tagihan ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.
+            <div className="mt-1"><Tombol varian="kedua" onClick={() => simpan(true)}>Ini nota berbeda, simpan</Tombol></div>
+          </PesanInfo>
+        ) : null}
+        <div><Tombol onClick={() => simpan()}>{senior ? "Minta persetujuan & simpan" : "Simpan tagihan ongkir"}</Tombol></div>
       </fieldset>
       {minta ? (
         <DialogPersetujuan toko={toko} jenisAksi="pembagian_ongkir" rincian={minta} alasanAwal={admin ? "Tagihan ongkir oleh admin" : "Tagihan ongkir oleh kasir senior"} keterangan={`${sup?.nama ?? ""} · ${f.nomor} · ${rupiah(f.jumlah)}`}

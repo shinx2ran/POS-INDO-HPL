@@ -6,20 +6,41 @@
 // here but the sums the error names: every figure is the database's.
 import { PESAN_KODE } from "@pos/kontrak";
 import { Fragment, useMemo, useState } from "react";
-import type { BarisRiwayatStok, BarisTinjau, OpnameRingkas, StatusAreaBaris } from "../data/opname.ts";
+import { kirimanBerlaku } from "../data/hitung-pc.ts";
+import type { BarisRiwayatStok, BarisTinjau, OpnameRingkas, StatusAreaBaris, TautanOpnameBaris } from "../data/opname.ts";
 import { pecahArea } from "../data/opname.ts";
 import { qtyTampil, rupiah, waktuTampil } from "../data/waktu.ts";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
 
-/** What the review says about one item, as short texts (the exact flag names of the view). */
-export function catatanBaris(r: BarisTinjau): string[] {
+/** [rev 3.56] A marked count time of a row typed on the PC (kirim_hitung_pc): the phone's text would name the wrong device. */
+const WAKTU_PC_TIDAK_PASTI = "Waktu hitung tidak pasti (kiriman tertunda atau jam PC tidak cocok). Periksa barang yang terjual di antaranya.";
+
+/**
+ * [rev 3.56] Where the counted rows of an item came from. The review does not say it, so it is read from the links: per area of the item
+ * the send that counts there (`kirimanBerlaku`), among the sends of the counters the review names (a send without a row of an area is so
+ * left out as far as the links can tell).
+ */
+function asalHitungan(r: BarisTinjau, tautan: readonly TautanOpnameBaris[]): { pc: boolean; ponsel: boolean } {
+  const kiriman = tautan.filter((t) => (r.penghitung ?? "").includes(t.namaPenghitung))
+    .map((t) => ({ id: t.tautanHitungId, hitungUlang: t.hitungUlang, diketikDiPc: t.diketikDiPc, dipakaiPada: t.dipakaiPada, ditarikPada: t.ditarikPada, baris: t.area.map((area) => ({ area })) }));
+  const pakai = pecahArea(r.area).map((a) => kirimanBerlaku(kiriman, a));
+  return { pc: pakai.some((k) => k?.diketikDiPc === true), ponsel: pakai.some((k) => k?.diketikDiPc !== true) };
+}
+
+/** What the review says about one item, as short texts (the exact flag names of the view). `tautan`: the count's links. */
+export function catatanBaris(r: BarisTinjau, tautan: readonly TautanOpnameBaris[] = []): string[] {
   const c: string[] = [];
   if (r.tidakDihitung && r.dariTautanDitarik === null) c.push(`Belum dihitung (stok ${qtyTampil(r.stokSekarang)})`);
   if (r.dariTautanDitarik !== null) c.push(`ditarik: ${qtyTampil(r.dariTautanDitarik)} dari tautan yang ditarik, tidak dihitung`);
   if (r.terjualDiAntara !== null) c.push(`Ada penjualan di antara waktu hitung (${qtyTampil(r.terjualDiAntara)})`);
-  if (r.dicatatSetelahHitung) c.push("Ada pembatalan, koreksi atau pembelian yang dicatat setelah dihitung");
+  if (r.dicatatSetelahHitung) c.push("Ada pembatalan, koreksi, pembelian atau nota kertas yang dicatat setelah dihitung");
   if (r.dikirimDariPonselLain) c.push("dikirim dari ponsel lain");
-  if (r.waktuDisesuaikan) c.push(PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "Waktu disesuaikan");
+  if (r.waktuDisesuaikan) {
+    // an item counted on both: the review cannot tell which time was marked, so both are said
+    const asal = asalHitungan(r, tautan);
+    if (asal.pc) c.push(WAKTU_PC_TIDAK_PASTI);
+    if (asal.ponsel || !asal.pc) c.push(PESAN_KODE.WAKTU_PONSEL_DISESUAIKAN ?? "Waktu disesuaikan");
+  }
   if (r.tidakDihitungUlang) c.push(`Hitung ulang tidak mengirim area: ${r.tidakDihitungUlang}`);
   return c;
 }
@@ -87,9 +108,11 @@ export function teksRiwayat(r: BarisRiwayatStok, t?: BarisTinjau): { teks: strin
   return { teks, salah: `Riwayat stok tidak cocok: stok saat dihitung ${teksRibu(saat)} + mutasi sesudahnya = ${teksRibu(sesudah)}, stok sekarang ${qtyTampil(r.stokSistem)}. Periksa sebelum menyetujui.` };
 }
 
-export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null, bisaUlang, onHitungUlang }: {
+export function TabelTinjau({ opname, tinjau, tautan = [], riwayat = [], galatRiwayat = null, bisaUlang, onHitungUlang }: {
   opname: OpnameRingkas;
   tinjau: BarisTinjau[];
+  /** the count's links (who counted what, and where) */
+  tautan?: readonly TautanOpnameBaris[];
   /** RiwayatStokOpname of this count (decision 280); empty while not read */
   riwayat?: readonly BarisRiwayatStok[];
   /** why the history could not be read, if it could not */
@@ -100,7 +123,7 @@ export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null,
 }) {
   const [hanyaBeda, setHanyaBeda] = useState(false);
   const awal = opname.jenis === "awal";
-  const baris = useMemo(() => (hanyaBeda ? tinjau.filter((r) => beda(r) || catatanBaris(r).length > 0) : tinjau), [tinjau, hanyaBeda]);
+  const baris = useMemo(() => (hanyaBeda ? tinjau.filter((r) => beda(r) || catatanBaris(r, tautan).length > 0) : tinjau), [tinjau, tautan, hanyaBeda]);
   const dihitung = tinjau.filter((r) => r.qtyHitung !== null).length;
   const perBarang = useMemo(() => new Map(riwayat.map((x) => [x.barangId, x])), [riwayat]);
   const tidakCocok = awal ? [] : tinjau.filter((r) => perBarang.get(r.barangId)?.cocok === false);
@@ -134,7 +157,7 @@ export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null,
             </thead>
             <tbody>
               {baris.map((r) => {
-                const cat = catatanBaris(r);
+                const cat = catatanBaris(r, tautan);
                 const rw = awal ? undefined : perBarang.get(r.barangId);
                 const tr = rw ? teksRiwayat(rw, r) : null;
                 return (
@@ -157,7 +180,10 @@ export function TabelTinjau({ opname, tinjau, riwayat = [], galatRiwayat = null,
                     <td className="text-xs text-amber-900">
                       {cat.map((t) => <div key={t}>{t}</div>)}
                       {bisaUlang && r.terjualDiAntara !== null && r.area ? (
-                        <Tombol varian="kedua" aria-label={`Hitung ulang ${r.kode}`} onClick={() => onHitungUlang(pecahArea(r.area))}>Hitung ulang</Tombol>
+                        <>
+                          <Tombol varian="kedua" aria-label={`Hitung ulang area ${r.area} (${r.kode})`} onClick={() => onHitungUlang(pecahArea(r.area))}>Hitung ulang area {r.area}</Tombol>
+                          <div>Semua barang di area itu harus dihitung lagi.</div>
+                        </>
                       ) : null}
                     </td>
                   </tr>
@@ -191,7 +217,7 @@ export function butuhKeputusanNol(opname: OpnameRingkas, tinjau: readonly BarisT
   return tinjau.filter((r) => r.tidakDihitung && Number(r.stokSekarang) !== 0);
 }
 
-export function FormPersetujuan({ opname, statusArea, tinjau, kosong, ubahKosong, nol, ubahNol, catatan, ubahCatatan, beku, sibuk, onSetujui }: {
+export function FormPersetujuan({ opname, statusArea, tinjau, kosong, ubahKosong, nol, ubahNol, catatan, ubahCatatan, beku, sibuk, basi, onSetujui }: {
   opname: OpnameRingkas;
   statusArea: readonly StatusAreaBaris[];
   tinjau: readonly BarisTinjau[];
@@ -204,6 +230,8 @@ export function FormPersetujuan({ opname, statusArea, tinjau, kosong, ubahKosong
   /** the approval's outcome is unknown: nothing may change */
   beku: boolean;
   sibuk: boolean;
+  /** [rev 3.56] the last read of the review failed: what is shown may be old, so it cannot be approved */
+  basi: boolean;
   onSetujui: () => void;
 }) {
   const belum = areaBelum(statusArea);
@@ -251,7 +279,7 @@ export function FormPersetujuan({ opname, statusArea, tinjau, kosong, ubahKosong
           <input aria-label="Catatan persetujuan" maxLength={500} className="rounded border border-slate-300 px-2 py-1" value={catatan} onChange={(e) => ubahCatatan(e.target.value)} />
         </label>
       </fieldset>
-      <div><Tombol disabled={sibuk || beku} onClick={onSetujui}>Setujui opname</Tombol></div>
+      <div><Tombol disabled={sibuk || beku || basi} onClick={onSetujui}>Setujui opname</Tombol></div>
     </section>
   );
 }

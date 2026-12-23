@@ -90,7 +90,7 @@ describe("daftar harga: the button on Barang", () => {
         <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
       </MemoryRouter>,
     );
-    expect(await screen.findByText("Ubah harga di berkas ini, lalu muat lewat Impor barang. Hanya harga yang berubah yang disimpan.")).toBeTruthy();
+    expect(await screen.findByText("Ubah harga di berkas ini, lalu muat lewat Impor barang. Harga dan isi satuan yang berubah ditunjukkan dulu sebelum disimpan.")).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("Memuat…")).toBeNull());
     await u.click(screen.getByRole("button", { name: "Unduh daftar harga (Excel)" }));
     await waitFor(() => expect(unduh.berkas).toHaveLength(1));

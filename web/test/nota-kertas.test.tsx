@@ -146,6 +146,21 @@ describe("simpan_nota_kertas in the fake backend (the same checks and codes as t
     expect(await a.aksiSekali("simpan_nota_kertas", TOKO2, dariCv.kunci, { versi: 1, nomor_kertas: "PK-90", tanggal_kertas: "2027-02-01", persetujuan_id: dariCv.pid, nota }))
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_DITEMUKAN" });
   });
+
+  it("[rev 3.56] under Stok minus 'blokir' a paper nota short of stock is saved with STOK_MINUS; a till sale is still refused", async () => {
+    const a = await siap();
+    await a.keluar();
+    await a.masuk("pemilik@contoh.test", "sandi123");
+    expect(await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, stok_minus: "blokir" })).toMatchObject({ ok: true });
+    await a.keluar();
+    await a.masuk("kasir@contoh.test", "sandi123");
+    const x = await kertasApi(a, CV, "PK-31", "2026-12-04", { kode: "SKR-0430", qty: "2" });   // the book holds 0
+    const j = await x.kirim();
+    expect(j, JSON.stringify([j.kode, j.rincian])).toMatchObject({ ok: true, peringatan: [{ kode: "STOK_MINUS" }] });
+    const s = await satuanDari(a, CV, "SKR-0430");
+    expect(Number(s.stokDasar)).toBe(-2);
+    expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 15_000))).toMatchObject({ ok: false, kode: "STOK_TIDAK_CUKUP" });
+  });
 });
 
 // ---------------------------------------------------------------- the payload builder

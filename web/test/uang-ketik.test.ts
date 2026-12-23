@@ -1,6 +1,7 @@
 // Live thousands dots in money boxes, the pure part: digits and caret in, text and caret out. Every number is invented.
 import { describe, expect, it } from "vitest";
 import { kelompokRibuan, ketikUang } from "../src/data/uang-ketik.ts";
+import { bacaHarga } from "../src/data/barang-form.ts";
 import { bacaLimit } from "../src/data/pelanggan-form.ts";
 import { uangMasukan } from "../src/data/waktu.ts";
 
@@ -57,13 +58,42 @@ describe("pasting", () => {
     expect(k("12505", 4, "5")).toEqual({ teks: "12.505", caret: 5, sah: true });
   });
   it("text the parser refuses is left as typed (the screen shows it red, as before)", () => {
-    for (const t of ["1 250 000", "12a", "1,5", "-5", "12345678901234", "1.250.000,00"]) {
+    // [rev 3.56] "1 250 000" left this list: strict thousands groups are an amount now (the describe "a comma or a space" below)
+    for (const t of ["12a", "1,5", "-5", "12345678901234", "1.250.000,00"]) {
       expect(uangMasukan(t)).toBeNull();
       expect(k(t, t.length)).toEqual({ teks: t, caret: t.length, sah: false });
     }
   });
   it("text without a digit is left as typed (Rp, a dot, spaces), so the screen can judge it as before", () => {
     for (const t of ["Rp", ".", "  ", "Rp."]) expect(k(t, t.length)).toEqual({ teks: t, caret: t.length, sah: false });
+  });
+});
+
+describe("[rev 3.56] a comma or a space as thousands mark", () => {
+  it("strict groups of three are an amount and are shown with dots", () => {
+    for (const [t, n, tampil] of [["50,000", 50_000, "50.000"], ["50 000", 50_000, "50.000"], ["1,250,000", 1_250_000, "1.250.000"], ["1 250 000", 1_250_000, "1.250.000"], ["Rp 50,000", 50_000, "50.000"]] as const) {
+      expect(uangMasukan(t)).toBe(n);
+      expect(k(t, t.length)).toEqual({ teks: tampil, caret: tampil.length, sah: true });
+    }
+  });
+  it("one comma at the end is dropped at once, as a dot is", () => {
+    expect(uangMasukan("50,")).toBe(50);
+    expect(k("50,", 3, "50")).toEqual({ teks: "50", caret: 2, sah: true });
+    expect(k("1.250,", 6, "1.250")).toEqual({ teks: "1.250", caret: 5, sah: true });
+  });
+  it("every other text with a comma stays refused", () => {
+    for (const t of ["50.000,00", "1,5", "50,00", "50,0000", "1.250,000", "1,250.000", "50,000,", "50,,", ",", "Rp,", ",500", "1000,000", "5 00", "9,999,999,999,999,999"]) {
+      expect(uangMasukan(t), t).toBeNull();
+      expect(k(t, t.length), t).toEqual({ teks: t, caret: t.length, sah: false });
+    }
+  });
+  it("the stricter parsers (limits, prices) take no comma and no space, before and after", () => {
+    for (const t of ["50,", "50,000", "50 000"]) {
+      expect(bacaLimit(t)).toBe("salah");
+      expect(bacaHarga(t)).toBe("salah");
+      expect(ketikUang(t, t.length, "", null, false, (x) => bacaLimit(x) !== "salah")).toEqual({ teks: t, caret: t.length, sah: false });
+      expect(ketikUang(t, t.length, "", null, false, (x) => bacaHarga(x) !== "salah")).toEqual({ teks: t, caret: t.length, sah: false });
+    }
   });
 });
 

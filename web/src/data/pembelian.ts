@@ -29,6 +29,9 @@ export interface FakturForm {
   dpp: number;
   ppn: number;
   npwp: string;
+  /** [rev 3.56] the user typed this figure: it no longer follows the purchase's lines (ikutHitungan); never sent */
+  dppDiketik?: boolean;
+  ppnDiketik?: boolean;
 }
 
 /** The entry form (simpan_pembelian, and koreksi_pembelian's pengganti). */
@@ -46,7 +49,8 @@ export interface FormBeli {
   baris: BarisFormBeli[];
   faktur: FakturForm | null;
   kasTunai: { mutasiUangId: string; jumlah: number }[];
-  bayar: { tempat: "laci" | "rekening"; jumlah: number; referensi: string } | null;
+  /** [rev 3.56] `diketik`: the user typed the amount (ikutHitungan); never sent */
+  bayar: { tempat: "laci" | "rekening"; jumlah: number; referensi: string; diketik?: boolean } | null;
   catatan: string;
   /** [rev 3.50] (decision 358) the approved purchase order this purchase realises; absent or null = none */
   poId?: string | null;
@@ -89,6 +93,19 @@ export function pratinjauPembelian(pajak: readonly PengaturanPajakBaris[], f: Pi
     if (e instanceof GalatHitung) return { ok: false, kode: e.kode, rincian: e.rincian ?? null };
     throw e;
   }
+}
+
+/**
+ * [rev 3.56] The figures the app filled in follow the lines until the user types their own: the amount paid now is the current total, the
+ * faktur's DPP and PPN are the current preview's. 0 while the lines cannot be computed. A figure the user typed is kept.
+ */
+export function ikutHitungan(f: FormBeli, pratinjau: Pratinjau | null): FormBeli {
+  const h = pratinjau?.ok ? pratinjau.hasil : null;
+  return {
+    ...f,
+    bayar: f.bayar && !f.bayar.diketik ? { ...f.bayar, jumlah: h?.total ?? 0 } : f.bayar,
+    faktur: f.faktur ? { ...f.faktur, ...(f.faktur.dppDiketik ? {} : { dpp: h?.dpp_nilai_lain ?? 0 }), ...(f.faktur.ppnDiketik ? {} : { ppn: h?.ppn ?? 0 }) } : null,
+  };
 }
 
 const teks = (s: string): string | null => (s.trim() ? s.trim() : null);

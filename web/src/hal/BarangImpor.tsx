@@ -7,15 +7,17 @@
 // part holds one store's items and its answer says so. Harga modal (Satuan & Harga G) is never sent: no action takes it on this
 // route; it comes with the opening stock (spec 4.5). Before "Muat" the file is also compared, price by price, with the device's copy of
 // the catalogue: an OLD copy of the file would silently put old prices back, so every price that would change is listed and the owner
-// ticks that the list was looked at. A store whose catalogue the device does not hold is said to be unchecked, never "no changes".
+// ticks that the list was looked at. [rev 3.56] So is every Isi of a stored unit that would change (its own list and its own yes: a wrong Isi
+// takes the wrong quantity from the stock at every later sale), and every Tukang or Langganan price of 0, which is only ever sent as an empty
+// cell. A store whose catalogue the device does not hold is said to be unchecked, never "no changes".
 // An optional second file, Toqoo's Laporan Stok Aktual, gives the items' names in Toqoo: they go as parts of their own after the item
 // parts. It may be picked at any time (also after the items are loaded): only the name parts are then left to send.
 import type { Aksi, DataImporBarang, Jawaban } from "@pos/kontrak";
 import { useRef, useState } from "react";
-import { type BacaToqoo, bacaNamaToqoo, type Bagian, bagiBagian, bagiBagianToqoo, bandingkanHarga, cekBarang, cocokkanToqoo, type CocokToqoo, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, JUDUL_TOQOO_ID, JUDUL_TOQOO_NAMA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul } from "../data/barang-impor.ts";
+import { type BacaToqoo, bacaNamaToqoo, type Bagian, bagiBagian, bagiBagianToqoo, bandingkanHarga, cekBarang, cocokkanToqoo, type CocokToqoo, type HasilBanding, type HasilCek, JUDUL_BARANG, JUDUL_HARGA, JUDUL_TOQOO_ID, JUDUL_TOQOO_NAMA, type KatalogDikenal, LEMBAR_BARANG, LEMBAR_DAFTAR, LEMBAR_HARGA, muatanBagian, pengaturanImporBarang, periksaJudul, tandaiUbahIsi } from "../data/barang-impor.ts";
 import { buatDaftarHarga, namaDaftarHarga } from "../data/daftar-harga.ts";
 import { unduhBerkas } from "../data/laporan.ts";
-import { angka, tanggalWib } from "../data/waktu.ts";
+import { angka, qtyTampil, tanggalWib } from "../data/waktu.ts";
 import { BATAS_BERKAS_BYTE, bacaXlsx, GalatXlsx, namaLembar } from "../data/xlsx.ts";
 import { tulisXlsx } from "../data/xlsx-tulis.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
@@ -25,7 +27,8 @@ import { PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 const AKSI: Aksi = "impor_barang";
-type Laporan = DataImporBarang["laporan"];
+/** satuan_diubah [rev 3.56]: absent in the answer of a database that is not updated yet */
+type Laporan = DataImporBarang["laporan"] & { satuan_diubah?: number };
 type Status = { s: "menunggu" } | { s: "kirim" } | { s: "ok"; laporan: Laporan } | { s: "tolak"; jawaban: Jawaban } | { s: "beku" };
 interface Rencana {
   nama: string;
@@ -49,7 +52,7 @@ function denganToqoo(r: Rencana, toqoo: BacaToqoo | null): Rencana {
 const TAMPIL_MASALAH = 200;
 /** How many brands of the file are listed in the preview (the rest is dots). */
 const TAMPIL_MEREK = 10;
-/** How many of the price changes are listed (the rest is counted). */
+/** How many of the price changes, and of the prices of 0, are listed (the rest is counted). */
 const TAMPIL_PERUBAHAN = 50;
 /** How many of the IDs that Toqoo's file does not name are listed (the rest is counted). */
 const TAMPIL_TANPA_NAMA = 20;
@@ -71,6 +74,10 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const [jalan, setJalan] = useState(false);
   const [mulai, setMulai] = useState(false);
   const [centang, setCentang] = useState(false);
+  /** [rev 3.56] ticked: the listed Isi may change */
+  const [setujuIsi, setSetujuIsi] = useState(false);
+  /** [rev 3.56] ticked: the tier prices of 0 are taken as empty cells */
+  const [setujuNol, setSetujuNol] = useState(false);
   /** ticked: the owner knows the price changes of the stores that could not be checked are not shown */
   const [paham, setPaham] = useState(false);
   /** the number of the latest file picked: the result of an earlier, slower check is thrown away */
@@ -120,6 +127,8 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
     setPesan(null);
     setRencana(null);
     setCentang(false);
+    setSetujuIsi(false);
+    setSetujuNol(false);
     setPaham(false);
     lepaskan();
     if (!f) return setMemeriksa(false);
@@ -147,7 +156,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       if (!terbaru()) return;
       const hasil = cekBarang(barang, harga, pemilik, lembar.get(LEMBAR_DAFTAR) ?? null, dikenal);
       const banding = bandingkanHarga(hasil.grup, dikenal);
-      const bagian = bagiBagian(hasil.grup, pengaturanImporBarang.batasByte);
+      const bagian = bagiBagian(tandaiUbahIsi(hasil.grup, banding.perubahanIsi), pengaturanImporBarang.batasByte);
       const r = denganToqoo({ nama: f.name, batch: `${f.name.slice(0, 60)} ${tanggalWib(new Date())}`, hasil, bagian, cocok: null, banding }, toqooRef.current);
       const awal = r.bagian.map((): Status => ({ s: "menunggu" }));
       statusRef.current = awal;
@@ -259,11 +268,14 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
   const tolak = ditolak >= 0 ? (status[ditolak] as Extract<Status, { s: "tolak" }>).jawaban : null;
   const galat = tolak?.kode === "IMPOR_ADA_GALAT" ? ((tolak.rincian?.baris ?? []) as { lembar: string; baris: number; kolom: string; kode: string; pesan: string }[]) : [];
   const jumlah = (f: (l: Laporan) => number) => ok.reduce((a, x) => a + f(x.laporan), 0);
+  const nIsiDiubah = jumlah((l) => l.satuan_diubah ?? 0);
   const selesai = rencana !== null && bagian.length > 0 && sisa === 0;
   const h = rencana?.hasil;
   const cocok = rencana?.cocok;
   const banding = rencana?.banding;
   const nUbah = banding?.perubahan.length ?? 0;
+  const nIsi = banding?.perubahanIsi.length ?? 0;
+  const nNol = h?.hargaNol.length ?? 0;
   /** the stores of the file whose price changes could not be checked on this device */
   const takDiperiksa = Object.entries(banding?.perToko ?? {}).filter(([, t]) => !t.tersedia).map(([kode]) => namaToko[kode] ?? kode);
   const belumCocok = ok.flatMap((x) => x.laporan.supplier_belum_cocok);
@@ -274,12 +286,12 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
       <h2 className="font-semibold">Impor dari templat (lembar “Barang” dan “Satuan &amp; Harga”)</h2>
       <p className="text-xs text-slate-500">
         Pilih templat barang versi 7 yang sudah diisi (versi 5 dan 6 juga bisa, tanpa kolom Merek atau Kembaran). Berkas diperiksa dulu di sini dan belum ada yang disimpan. Baris yang bermasalah dilewati, sisanya dimuat
-        per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Harga modal dimuat bersama stok awal, bukan di sini.
+        per bagian. Berkas yang sama aman dikirim ulang. Berkas lama akan mengembalikan harga lama. Isi satuan hanya berubah kalau Anda setujui. Harga modal dimuat bersama stok awal, bukan di sini.
       </p>
       <div className="flex flex-col gap-1 rounded border border-slate-200 p-2" aria-label="Daftar harga">
         <div className="flex flex-wrap items-center gap-2">
           <Tombol varian="kedua" disabled={mengunduh || jalan} onClick={() => void unduhHarga()}>Unduh daftar harga (Excel)</Tombol>
-          <span className="text-xs text-slate-500">Ubah harga di berkas ini, lalu muat lewat Impor barang. Hanya harga yang berubah yang disimpan.</span>
+          <span className="text-xs text-slate-500">Ubah harga di berkas ini, lalu muat lewat Impor barang. Harga dan isi satuan yang berubah ditunjukkan dulu sebelum disimpan.</span>
         </div>
         {infoUnduh ? <p className="text-xs text-slate-600" role="status">{infoUnduh}</p> : null}
       </div>
@@ -371,6 +383,48 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
                   Saya paham perubahan harga untuk {takDiperiksa.join(", ")} tidak diperiksa
                 </label>
               ) : null}
+              {nIsi > 0 ? (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2">
+                  <p className="mb-1 text-sm font-semibold">Isi satuan berubah: {nIsi}</p>
+                  <p className="mb-1 text-xs">Penjualan berikutnya mengurangi stok memakai isi yang baru.</p>
+                  <table className="w-full text-sm" aria-label="Perubahan isi satuan">
+                    <thead><tr className="border-b text-left"><th className="p-1">Toko</th><th>Kode</th><th>Nama</th><th>Satuan</th><th>Isi lama → baru</th></tr></thead>
+                    <tbody>
+                      {banding.perubahanIsi.map((x) => (
+                        <tr key={x.baris} className="border-b align-top">
+                          <td className="p-1">{namaToko[x.toko] ?? x.toko}</td><td className="font-mono text-xs">{x.kode}</td><td>{x.nama}</td><td>{x.satuan}</td>
+                          <td>{qtyTampil(String(x.lama))} → {qtyTampil(String(x.baru))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <label className="mt-2 flex items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" checked={setujuIsi} disabled={jalan} onChange={(e) => setSetujuIsi(e.target.checked)} />
+                    Ya, ubah isi satuan ini
+                  </label>
+                </div>
+              ) : null}
+              {nNol > 0 ? (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2">
+                  <p className="mb-1 text-sm font-semibold">Harga 0 di {nNol} sel</p>
+                  <table className="w-full text-sm" aria-label="Harga 0">
+                    <thead><tr className="border-b text-left"><th className="p-1">Baris</th><th>Toko</th><th>Kode</th><th>Satuan</th><th>Tingkat</th></tr></thead>
+                    <tbody>
+                      {h.hargaNol.slice(0, TAMPIL_PERUBAHAN).map((x) => (
+                        <tr key={`${x.baris}/${x.tingkat}`} className="border-b align-top">
+                          <td className="p-1">{x.baris}</td><td>{namaToko[x.toko] ?? x.toko}</td><td className="font-mono text-xs">{x.kode}</td><td>{x.satuan}</td><td>{x.tingkat}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {nNol > TAMPIL_PERUBAHAN ? <p className="text-xs">{TAMPIL_PERUBAHAN} sel pertama ditampilkan, dan {nNol - TAMPIL_PERUBAHAN} lainnya.</p> : null}
+                  <p className="text-xs">Sel kosong tidak mengubah harga yang sudah tersimpan. Untuk mencabut harga, pakai Ubah harga.</p>
+                  <label className="mt-2 flex items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" checked={setujuNol} disabled={jalan} onChange={(e) => setSetujuNol(e.target.checked)} />
+                    Anggap kosong (pakai harga Standar)
+                  </label>
+                </div>
+              ) : null}
               {nUbah > 0 ? (
                 <div className="rounded border border-amber-300 bg-amber-50 p-2">
                   <p className="mb-1 text-sm font-semibold">Harga yang akan berubah ({nUbah})</p>
@@ -425,7 +479,7 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
                     <td className="text-right">{b.jumlah.barang}</td><td className="text-right">{b.satuan_harga.length}</td>
                     <td className="pl-3">
                       {s.s === "ok" && b.toqoo ? "Dimuat: nama Toqoo terkirim"
-                        : s.s === "ok" ? `Dimuat: ${s.laporan.barang_baru} barang baru, ${s.laporan.barang_diubah} diubah, ${s.laporan.satuan_baru} satuan baru, ${s.laporan.harga_baru} harga baru`
+                        : s.s === "ok" ? `Dimuat: ${s.laporan.barang_baru} barang baru, ${s.laporan.barang_diubah} diubah, ${s.laporan.satuan_baru} satuan baru, ${s.laporan.harga_baru} harga baru${s.laporan.satuan_diubah ? `, ${s.laporan.satuan_diubah} isi satuan diubah` : ""}`
                         : s.s === "kirim" ? "Mengirim…"
                           : s.s === "tolak" ? "Ditolak, tidak ada yang disimpan di bagian ini"
                             : s.s === "beku" ? "Belum pasti: koneksi putus atau jawaban tidak sampai"
@@ -459,14 +513,14 @@ export function ImporBarang({ toko, pemilik, namaToko }: { toko: string; pemilik
           {selesai ? (
             <PesanInfo warna="hijau">
               <div>
-                Selesai: {bagian.length} bagian dimuat. Barang baru {jumlah((l) => l.barang_baru)}, diubah {jumlah((l) => l.barang_diubah)}, satuan baru {jumlah((l) => l.satuan_baru)}, harga baru {jumlah((l) => l.harga_baru)}.
+                Selesai: {bagian.length} bagian dimuat. Barang baru {jumlah((l) => l.barang_baru)}, diubah {jumlah((l) => l.barang_diubah)}, satuan baru {jumlah((l) => l.satuan_baru)}, harga baru {jumlah((l) => l.harga_baru)}{nIsiDiubah > 0 ? `, isi satuan diubah ${nIsiDiubah}` : ""}.
               </div>
               {belumCocok.length ? <div>Supplier utama yang belum cocok dengan daftar supplier ({belumCocok.length} barang): nama disimpan, dan ditautkan saat supplier itu dimuat.</div> : null}
               {catatan.length ? <ul className="list-disc pl-5">{catatan.slice(0, 20).map((c, i) => <li key={i}>{c.lembar ? `${c.lembar} ` : ""}baris {c.baris}: {c.pesan}</li>)}</ul> : null}
             </PesanInfo>
           ) : null}
           <div className="flex gap-2">
-            <Tombol disabled={jalan || selesai || membacaToqoo || niat.sibuk || (nUbah > 0 && !centang) || (takDiperiksa.length > 0 && !paham)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
+            <Tombol disabled={jalan || selesai || membacaToqoo || niat.sibuk || (nUbah > 0 && !centang) || (nIsi > 0 && !setujuIsi) || (nNol > 0 && !setujuNol) || (takDiperiksa.length > 0 && !paham)} onClick={() => void muat()}>{mulai ? "Lanjutkan" : "Muat"}</Tombol>
           </div>
         </div>
       ) : h ? <PesanInfo warna="kuning">Tidak ada baris yang bisa dimuat dari berkas ini.</PesanInfo> : null}
