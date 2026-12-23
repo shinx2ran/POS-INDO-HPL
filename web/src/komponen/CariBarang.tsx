@@ -56,7 +56,8 @@ function Sorot({ teks, rentang }: { teks: string; rentang: { mulai: number; akhi
 
 export const CariBarang = forwardRef<CariBarangRef, {
   uid: string;
-  tingkat: TingkatHarga;
+  /** the price tier of the rows; [rev 3.56] a function gives it per store (the cart's customer can have another tier in each) */
+  tingkat: TingkatHarga | ((tokoId: string) => TingkatHarga);
   tokoDicari: string[];
   tokoBadge: Record<string, string> | null;
   onPilih: (p: PilihanBarang) => void;
@@ -70,8 +71,11 @@ export const CariBarang = forwardRef<CariBarangRef, {
   const input = useRef<HTMLInputElement>(null);
   const [teks, setTeks] = useState("");
   const [teksCari, setTeksCari] = useState("");
-  const [sorotan, setSorotan] = useState(0);
-  const [dipindah, setDipindah] = useState(false);
+  /**
+   * [rev 3.56] The highlighted row, by its item: `kunci` names the search it belongs to, `pindah` = the cashier moved to it. Only another search
+   * starts at the first row again; a catalogue read again under the same text (every 60 s) leaves the highlight on the same item.
+   */
+  const [sorot, setSorot] = useState<{ kunci: string; id: string; pindah: boolean } | null>(null);
   const [pesanFav, setPesanFav] = useState<string | null>(null);
   /** Escape on an empty box closes the list until the next input (8.5.5) */
   const [tutup, setTutup] = useState(false);
@@ -108,11 +112,23 @@ export const CariBarang = forwardRef<CariBarangRef, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [katalog, versi, teksCari, riwayat, tokoDicari.join(","), kembaran],
   );
-  const itemLama = tampil()?.lama;
-  useEffect(() => {
-    setSorotan(0);
-    setDipindah(false);
-  }, [hasil]);
+  const v = tampil();
+  const itemLama = v?.lama;
+  const kunciSorot = `${tokoDicari.join(",")}|${teksCari}`;
+  const letak = ((): number => {
+    if (!sorot || sorot.kunci !== kunciSorot) return -1;
+    const baris = (id: string | undefined): number => hasil.hasil.findIndex((h) => h.item.id === id);
+    const i = baris(sorot.id);
+    return i >= 0 ? i : baris(v?.ganti.get(sorot.id)?.id);   // its twin took its place in the list (the old stock ran out)
+  })();
+  const sorotan = Math.max(0, letak);
+  const dipindah = letak >= 0 && !!sorot?.pindah;
+  const sorotKe = (i: number, pindah: boolean) => {
+    const h = hasil.hasil[i];
+    if (h) setSorot({ kunci: kunciSorot, id: h.item.id, pindah });
+  };
+  // a new search, or the highlighted item left the list: the first row (set while rendering, so no key ever meets an old highlight)
+  if (letak < 0 && hasil.hasil.length) sorotKe(0, false);
 
   const ubahTeks = (t: string) => {
     setTeks(t);
@@ -133,6 +149,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
     if (!simpanTeks) {
       setTeks("");
       setTeksCari("");
+      setSorot(null);   // the list of recents and favourites starts at its first row, also when it was the list on show
     }
     input.current?.focus();
   };
@@ -163,8 +180,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
     const n = hasil.hasil.length;
     const gerak = (ke: number) => {
       e.preventDefault();
-      setSorotan(Math.max(0, Math.min(n - 1, ke)));
-      setDipindah(true);
+      sorotKe(Math.max(0, Math.min(n - 1, ke)), true);
     };
     if (e.key === "ArrowDown") gerak(sorotan + 1);
     else if (e.key === "ArrowUp") gerak(sorotan - 1);
@@ -232,7 +248,8 @@ export const CariBarang = forwardRef<CariBarangRef, {
         {(tutup ? [] : hasil.hasil).map((h, i) => {
           const satuan = katalog.satuan(h.item.id);
           const s0 = satuan[0];
-          const harga = s0 ? hargaUntuk(s0, tingkat) : null;
+          const t = typeof tingkat === "function" ? tingkat(h.item.tokoId) : tingkat;
+          const harga = s0 ? hargaUntuk(s0, t) : null;
           const stok = s0 ? Number(s0.stokDasar) : 0;
           const min = s0?.stokMinimum ? Number(s0.stokMinimum) : null;
           const warnaStok = stok <= 0 ? "text-red-600" : min !== null && stok <= min ? "text-amber-600" : "text-slate-600";
@@ -246,7 +263,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
               aria-selected={terpilih}
               className={`flex cursor-pointer items-start gap-2 border-b border-slate-100 px-2 py-1 ${terpilih ? "bg-blue-100" : "hover:bg-slate-50"}`}
               onClick={() => tambah(h)}
-              onMouseMove={() => { if (i !== sorotan) { setSorotan(i); setDipindah(true); } }}
+              onMouseMove={() => { if (i !== sorotan) sorotKe(i, true); }}
             >
               <button type="button" tabIndex={-1} aria-label={h.favorit ? "Hapus favorit" : "Jadikan favorit"} className="text-lg text-amber-500"
                 onClick={(e) => { e.stopPropagation(); bintang(h.item.id); }}>{h.favorit ? "★" : "☆"}</button>
@@ -263,7 +280,7 @@ export const CariBarang = forwardRef<CariBarangRef, {
                 {satuan.length > 1 ? (
                   <div className="mt-0.5 flex flex-wrap gap-1">
                     {satuan.slice(1).map((s) => {
-                      const hs = hargaUntuk(s, tingkat);
+                      const hs = hargaUntuk(s, t);
                       return <button key={s.satuanJualId} type="button" tabIndex={-1} className="rounded border border-slate-300 px-1 text-xs hover:bg-blue-50"
                         onClick={(e) => { e.stopPropagation(); tambah(h, s); }}>{s.satuan} {hs.harga !== null ? angka(hs.harga) : "-"}</button>;
                     })}

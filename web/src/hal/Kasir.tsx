@@ -10,7 +10,7 @@ import { catatPakai, type RiwayatCari } from "@pos/cari";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
-import { type NotaLengkap, PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
+import { type BarisKatalog, type NotaLengkap, PELANGGAN_UMUM_ID, type PelangganToko, type TingkatHarga } from "../data/jenis.ts";
 import {
   adaTarifKomisi,
   type BagianToko,
@@ -22,6 +22,7 @@ import {
   fiturTerpasang,
   galatCampur,
   galatMetode,
+  hargaUntuk,
   hitungKeranjang,
   type IsianKertas,
   jumlahKomisi,
@@ -49,11 +50,11 @@ import {
   persetujuanBagian,
   periksaQty,
   rincianNotaKertas,
+  satuanHarga,
   sidikHargaKertas,
   sidikNotaKertas,
   tambahBaris,
   tanpaPersetujuan,
-  tingkatDipakai,
   tingkatSendiri,
   tokoKeranjang,
 } from "../data/keranjang.ts";
@@ -122,6 +123,8 @@ const pesanBayarDua = (m: MetodeKasir): string => (m === "campur" ? "Keranjang j
 const PESAN_ISIAN_LEPAS = "Diskon nota dan ongkos kirim per toko dilepas karena keranjang kembali satu toko. Isi lagi bila perlu.";
 /** [rev 3.56] a Tahan whose answer never came: pressing Tahan again sends the same request, so the cart is held once */
 const PESAN_TAHAN_RAGU = "Hasil Tahan belum diketahui. Keranjang ini mungkin sudah masuk daftar Ditahan. Tekan Tahan lagi untuk memeriksa.";
+/** [rev 3.56] a refresh of the catalogue changed the price of a line in the open cart */
+const PESAN_HARGA_BERUBAH = "Harga berubah. Periksa total.";
 /** [rev 3.56] The refusals that say the till's copy is old: of the customer's terms (tier, debt, limit), or of the store's rules (limits, payment methods). */
 const TOLAK_SYARAT: ReadonlySet<string> = new Set(["HARGA_BERUBAH", "TINGKAT_PERLU_PERSETUJUAN", "TEMPO_TIDAK_DIIZINKAN", "TEMPO_JATUH_TEMPO", "TEMPO_LEWAT_LIMIT"]);
 const TOLAK_ATURAN: ReadonlySet<string> = new Set(["DISKON_PERLU_PERSETUJUAN", "ONGKIR_PERLU_PERSETUJUAN", "METODE_TIDAK_AKTIF", "BAYAR_CAMPUR_BELUM"]);
@@ -209,7 +212,7 @@ function PilihPelanggan({ toko, pelanggan, ubah, kanan }: { toko: string; pelang
 
 /** Another customer (or Umum): every cart approval names its customer (decision 182), so they go. */
 const gantiPelanggan = (x: Keranjang, p: PelangganToko | null): Keranjang => ({
-  ...x, pelanggan: p, tingkat: null, persetujuanTingkatId: null, persetujuanTempoId: null, jenisNota: p?.jenisNotaBiasa ?? "eceran",
+  ...x, pelanggan: p, tingkat: null, persetujuanTingkatId: null, persetujuanTempoId: null, jenisNota: p?.jenisNotaBiasa ?? "eceran", fakturOtomatis: p?.jenisNotaBiasa === "faktur_pajak",
   persetujuanDiskonId: null, persetujuanOngkirId: null,
   bayarToko: Object.fromEntries(Object.entries(x.bayarToko).map(([t, b]) => [t, { ...b, persetujuanTempoId: null, persetujuanDiskonId: null, persetujuanOngkirId: null }])),
 });
@@ -221,7 +224,7 @@ interface KirimTahan { kunci: string; toko: string; muatan: Record<string, unkno
 interface SedangDiisi { komit: () => "salah" | "sama" | "ubah"; menyusun: () => boolean }
 
 /** The quantity cell of a cart line: the dots show while typing; the number is taken when the box is left or Enter is pressed (as before). */
-function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void; sedangDiisi: { current: SedangDiisi | null } }) {
+function QtyBaris({ label, salah, qty, pakai, selesai, sedangDiisi }: { label: string; salah: boolean; qty: string; pakai: (q: string) => void; selesai: () => void; sedangDiisi: { current: SedangDiisi | null } }) {
   const [teks, setTeks] = useState(qtyTampil(qty));
   const [cacat, setCacat] = useState(false);
   /** Takes the typed number now (a keyboard save does not leave the cell first): false when it is not a quantity */
@@ -249,7 +252,12 @@ function QtyBaris({ label, salah, qty, pakai, sedangDiisi }: { label: string; sa
         if (q) pakai(q);
         else { setTeks(qtyTampil(qty)); setCacat(false); }
       }}
-      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+      onKeyDown={(e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        e.currentTarget.blur();   // takes the number
+        selesai();
+      }} />
   );
 }
 
@@ -298,7 +306,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   useEffect(() => { if (aktif) void muatDitahanRef.current(); }, [aktif, lokasi.key]);
   // [rev 3.56] and once the connection is back while a Tahan is in doubt
   useEffect(() => { if (tahanRagu && !putus) void muatDitahanRef.current(); }, [tahanRagu, putus]);
-  const [berubah, setBerubah] = useState<Set<number>>(new Set());
+  /** The lines marked "harga berubah", by the selling unit whose price they follow (satuanHarga), so a mark stays with its line when another one goes */
+  const [berubah, setBerubah] = useState<ReadonlySet<string>>(new Set());
+  /** [rev 3.56] a catalogue refresh changed a price of this cart: said until the next press on Proses, and only while such a line is there */
+  const [hargaBaru, setHargaBaru] = useState(false);
   const [memuat, setMemuat] = useState(true);
   const [galatKatalog, setGalatKatalog] = useState<string | null>(null);
   const [koreksi, setKoreksi] = useState<ModeKoreksi | null>(null);
@@ -410,10 +421,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const tokoCart = koreksi?.nota.toko_id ?? k.baris[0]?.tokoId ?? tokoIds[0] ?? null;
   const anggotaCart = tokoJual.find((t) => t.toko.id === tokoCart) ?? null;
   const badge = tokoJual.length > 1 ? Object.fromEntries(tokoJual.map((t) => [t.toko.id, t.toko.kode])) : null;
-  /** [two-store cart] the stores of the cart's lines (ascending) and, when there are two, the store the customer was not read for */
+  /** [two-store cart] the stores of the cart's lines (ascending) and the store the customer was not read for: the cart's other one, else the other selling store */
   const tokoUrut = tokoKeranjang(k);
   const cartDuaToko = tokoUrut.length > 1;
-  const tokoLain = cartDuaToko && k.pelanggan ? (tokoUrut.find((t) => t !== k.pelanggan!.tokoId) ?? null) : null;
+  // [rev 3.56] read as soon as he is picked, also while the cart has one store: the search shows that store's rows at his tier there (8.5.5)
+  const tokoLain = k.pelanggan && !koreksi ? ((cartDuaToko ? tokoUrut : tokoIds).find((t) => t !== k.pelanggan!.tokoId) ?? null) : null;
   const kunciPelLain = tokoLain && k.pelanggan ? `${tokoLain}|${k.pelanggan.pelangganId}` : null;
   const namaToko = (t: string): string => tokoJual.find((x) => x.toko.id === t)?.toko.nama ?? t;
   /** the cart's customer as one store knows them: null for Umum, and while the other store's terms are not read yet */
@@ -449,7 +461,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (!t) return;
     tertunda.current = null;
     if (t.bagi) setBagiKe((n) => n + 1);
-    if (t.bersih) { setBerubah(new Set()); setTolak(null); }
+    if (t.bersih) setTolak(null);
     if (t.pesan) { setInfo(t.pesan); pesanBagiAkhir.current = t.pesan; }
   }, [k]);
 
@@ -537,6 +549,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setPeriksaToko([]);
     setTahanRagu(null);
     setBerubah(new Set());
+    setHargaBaru(false);
     if (kunciIsiRef.current) mauFokusCari.current = true;   // the search box is still disabled in this render: focused when the lock lifts
     cariRef.current?.fokus();
   };
@@ -637,6 +650,10 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       .catch(() => { if (!batal) setPelLain({ kunci: kunciPelLain, status: "gagal", p: null }); });
     return () => { batal = true; };
   }, [adapter, kunciPelLain, cobaPelLain]);
+  // [rev 3.56] now they are needed: a read that failed while the cart had one store is tried once more
+  const pelLainGagal = useRef(false);
+  pelLainGagal.current = pelLain?.status === "gagal";
+  useEffect(() => { if (cartDuaToko && pelLainGagal.current) setCobaPelLain((c) => c + 1); }, [cartDuaToko]);
 
   // [two-store cart] Back to one store: the stores' own discounts and delivery fees are not moved to the remaining nota (their
   // approvals were asked per store); they are cleared and the cashier is told, so nothing changes the nota unseen.
@@ -713,10 +730,13 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         : x[t]?.hari === hari ? x : { ...x, [t]: { hari, nilai: PAJAK_KOMISI_GAGAL } }));   // (a failed second read keeps what this day's first one said)
     });
   }, [adapter]);
+  // [rev 3.56] the store whose tax row decides whether the customer's usual "Faktur pajak" stays ticked (the store his terms were read for)
+  const tokoFaktur = k.fakturOtomatis ? (k.pelanggan?.tokoId ?? null) : null;
   useEffect(() => {
+    if (tokoFaktur && !mintaPajak.current.has(`${hariPajak}|${tokoFaktur}`)) bacaPajak(tokoFaktur, hariPajak);
     if (!penerimaId) return;
     for (const t of tokoUrutTeks ? tokoUrutTeks.split(",") : []) if (!mintaPajak.current.has(`${hariPajak}|${t}`)) bacaPajak(t, hariPajak);
-  }, [bacaPajak, penerimaId, tokoUrutTeks, hariPajak]);
+  }, [bacaPajak, penerimaId, tokoUrutTeks, hariPajak, tokoFaktur]);
   useEffect(() => {
     const lihatHari = () => setHariPajak(tanggalWib(new Date()));
     const t = setInterval(lihatHari, 30_000);
@@ -733,10 +753,38 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   }, [dialogProyek, aktif]);
   const pajakDi = (t: string): PajakKomisi | null => (pajakToko[t]?.hari === hariPajak ? pajakToko[t].nilai : null);
 
+  // [rev 3.56] A store that is not PKP today cannot give a Faktur pajak: the tick the customer's usual nota made goes off (never the cashier's own).
+  // While that is not known (not read yet, or the read failed) it stays: the database refuses it where it is wrong, and no faktur is dropped unseen.
+  const fakturLepas = tokoFaktur !== null && pajakToko[tokoFaktur]?.hari === hariPajak && !pajakToko[tokoFaktur].nilai?.gagal && !pajakToko[tokoFaktur].nilai?.pajak.pkp;
+  useLayoutEffect(() => {
+    if (fakturLepas) setK((x) => (x.fakturOtomatis && x.pelanggan?.tokoId === tokoFaktur ? { ...x, jenisNota: "eceran", fakturOtomatis: false } : x));
+  }, [fakturLepas, tokoFaktur]);
+
   const satuanDari = useCallback((id: string) => katalog.barisSatuan(id), [katalog]);
   const sidikHarga = kertas ? sidikHargaKertas(k, kertas) : null;
   const hargaTetap = hargaKertas && hargaKertas.sidik === sidikHarga ? hargaKertas.harga : null;
   useEffect(() => { if (hargaKertas && hargaKertas.sidik !== sidikHarga) setHargaKertas(null); }, [hargaKertas, sidikHarga]);
+  // [rev 3.56] (8.5.2) A catalogue refresh that changes the price of a line in the open cart marks the line and says so, as a refused save does.
+  // The unit's row as last drawn is compared with its row now, both at the line's tier now: a tier, customer or unit change is not a price change.
+  const barisLihat = useRef<ReadonlyMap<string, BarisKatalog>>(new Map());
+  useEffect(() => {
+    const kini = new Map<string, BarisKatalog>();
+    const kena: string[] = [];
+    for (const b of k.baris) {
+      const id = satuanHarga(b);
+      const s = id ? katalog.barisSatuan(id) : null;
+      if (!id || !s) continue;
+      kini.set(id, s);
+      const lama = barisLihat.current.get(id);
+      if (!lama || lama === s || hargaTetap?.[id] !== undefined) continue;   // (a paper nota's price of its date does not follow the list)
+      const t = tingkatDari(k, b.tokoId);
+      if (hargaUntuk(lama, t).harga !== hargaUntuk(s, t).harga) kena.push(id);
+    }
+    barisLihat.current = kini;
+    // a mark goes with the last line of its unit
+    setBerubah((x) => (kena.length || [...x].some((id) => !kini.has(id)) ? new Set([...x, ...kena].filter((id) => kini.has(id))) : x));
+    if (kena.length && tolak?.kode !== "HARGA_BERUBAH") setHargaBaru(true);   // (that refusal already says it)
+  });
   const h = hitungKeranjang(k, satuanDari, hargaTetap);
   // [two-store cart] each store's part is a cart of its own with its own total; the whole cart's `h` is not used for it
   const bagian: BagianToko[] = cartDuaToko ? pecahKeranjang(k, satuanDari, pelangganUntuk) : [];
@@ -782,7 +830,6 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const perlu = anggotaCart && !cartDuaToko
     ? periksaPersetujuan(koreksi && arah !== "tambah" ? { ...kPeriksa, metode: "tunai" } : kPeriksa, anggotaCart.toko, koreksi ? { ...h, total: selisihJumlah } : h, satuanDari)
     : null;
-  const tingkat = tingkatDipakai(k);
   const galatBaris = k.baris.map((b) => {
     const s = satuanDari(b.satuanJualId);
     return s ? periksaQty(b.qty, s) : "SATUAN_TIDAK_VALID";
@@ -974,7 +1021,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     else if (j.kode === "HARGA_BERUBAH") {
       await katalog.segarkan(anggotaCart.toko.id).catch(() => undefined);
       const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
-      setBerubah(new Set((r.baris ?? []).filter((b, i) => b.harga_satuan !== h.harga[i]?.harga).map((b) => b.no_baris - 1)));
+      tandaiBerubah((r.baris ?? []).filter((b, i) => b.harga_satuan !== h.harga[i]?.harga).map((b) => b.no_baris - 1));
     }
   };
 
@@ -1032,6 +1079,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (!anggotaCart) return;
     setTolak(null);
     setInfo(null);
+    setHargaBaru(false);
     setTersimpan(null);
     // [rev 3.13 review 3] an unsettled paper send is repeated as it was sent: no local check or approval can stand in its way
     if (kertas && terkirimKertas) return void kirimKertas(terkirimKertas.id, terkirimKertas.sidik, terkirimKertas.m);
@@ -1131,6 +1179,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setCobaPelLain((c) => c + 1);
   };
 
+  /** Marks the lines (places in the cart that was sent) whose price the refusal gives differently, beside the ones marked already. */
+  const tandaiBerubah = (idx: readonly number[]) => {
+    const id = idx.flatMap((i) => { const b = k.baris[i]; const x = b ? satuanHarga(b) : null; return x ? [x] : []; });
+    setBerubah((x) => new Set([...x, ...id]));
+  };
+
   /** What a refused save of a sale (ordinary or paper) does besides showing the refusal; the cart and its key stay. */
   const sesudahTolak = async (j: Jawaban, tokoId: string) => {
     sesudahKomisi(j, tokoId);
@@ -1139,7 +1193,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       // ask KatalogKasirSejak at once, put the database's prices on the lines, the cashier saves again (same key)
       await katalog.segarkan(tokoId).catch(() => undefined);
       const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
-      setBerubah(new Set((r.baris ?? []).filter((b, i) => b.harga_satuan !== h.harga[i]?.harga).map((b) => b.no_baris - 1)));
+      tandaiBerubah((r.baris ?? []).filter((b, i) => b.harga_satuan !== h.harga[i]?.harga).map((b) => b.no_baris - 1));
       await hargaiBagiKini();
     } else if (j.kode === "STOK_TIDAK_CUKUP" || j.kode === "KEMBARAN_MASIH_ADA") {
       await sesudahStok();
@@ -1295,8 +1349,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       const p = bagian.find((x) => x.tokoId === t);
       const r = (j.rincian ?? {}) as { baris?: { no_baris: number; harga_satuan: number }[] };
       if (p) {
-        setBerubah(new Set((r.baris ?? []).filter((b) => b.harga_satuan !== p.h.harga[b.no_baris - 1]?.harga)
-          .flatMap((b) => (p.idx[b.no_baris - 1] === undefined ? [] : [p.idx[b.no_baris - 1]!]))));
+        tandaiBerubah((r.baris ?? []).filter((b) => b.harga_satuan !== p.h.harga[b.no_baris - 1]?.harga)
+          .flatMap((b) => (p.idx[b.no_baris - 1] === undefined ? [] : [p.idx[b.no_baris - 1]!])));
       }
       await hargaiBagiKini();
     } else if (j.kode === "STOK_TIDAK_CUKUP" || j.kode === "KEMBARAN_MASIH_ADA") await sesudahStok();
@@ -1594,10 +1648,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     if (dari) fokusKembali(dari, () => document.querySelector<HTMLElement>("[data-ditahan]"));
   };
 
+  const barisBerubah = (b: BarisKeranjang): boolean => { const id = satuanHarga(b); return id !== null && berubah.has(id); };
+  const hargaBerubahTampil = hargaBaru && k.baris.some(barisBerubah);
   // A message that appears or changes (after Simpan or F9, from this screen or from the server) is brought into view inside the panel.
   useEffect(() => {
     kotakPesan.current?.scrollIntoView?.({ block: "nearest" });
-  }, [info, tolak, tersimpan, periksa, pulih, tahanRagu, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
+  }, [info, hargaBerubahTampil, tolak, tersimpan, periksa, pulih, tahanRagu, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
 
   /** Closes the manual-price dialog and puts the focus back where it was. */
   const tutupHargaManual = () => {
@@ -1838,7 +1894,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         {galatKatalog ? <PesanInfo warna="kuning">{galatKatalog}</PesanInfo> : null}
         {/* [rev 3.13 review] a paper send of unknown outcome: the entry is in doubt, nothing is added to it */}
         <fieldset disabled={kunciIsi} className="contents">
-          <CariBarang ref={cariRef} uid={uid} tingkat={tingkat} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} kembaran={kembaranAktif} />
+          <CariBarang ref={cariRef} uid={uid} tingkat={(t) => tingkatDari(k, t)} tokoDicari={koreksi ? [koreksi.nota.toko_id] : tokoIds} tokoBadge={badge} onPilih={pilih} riwayat={riwayat} ubahRiwayat={setRiwayat} kembaran={kembaranAktif} />
         </fieldset>
         <div><Tombol varian="kedua" className="text-xs" onClick={() => segarkan(true)}>Muat ulang katalog</Tombol></div>
       </div>
@@ -1923,7 +1979,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
             </select>
           </label>
           <label className="flex items-center gap-1">
-            <input type="checkbox" checked={k.jenisNota === "faktur_pajak"} disabled={cartDuaToko && k.jenisNota !== "faktur_pajak"} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined} onChange={(e) => ubahK((x) => ({ ...x, jenisNota: e.target.checked ? "faktur_pajak" : "eceran" }))} />
+            <input type="checkbox" checked={k.jenisNota === "faktur_pajak"} disabled={cartDuaToko && k.jenisNota !== "faktur_pajak"} title={cartDuaToko ? CATATAN_DUA_TOKO : undefined} onChange={(e) => ubahK((x) => ({ ...x, jenisNota: e.target.checked ? "faktur_pajak" : "eceran", fakturOtomatis: false }))} />
             Faktur pajak
           </label>
           {!koreksi ? (
@@ -1949,18 +2005,18 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
                 const hg = hargaBaris[i]!;
                 const g = galatBaris[i];
                 return (
-                  <tr key={`${b.satuanJualId}-${i}`} className={`border-b ${i === barisTolak ? "bg-red-50" : berubah.has(i) ? "bg-amber-50" : ""}`} data-testid="baris-keranjang">
+                  <tr key={`${b.satuanJualId}-${i}`} className={`border-b ${i === barisTolak ? "bg-red-50" : barisBerubah(b) ? "bg-amber-50" : ""}`} data-testid="baris-keranjang">
                     <td className="kb-nama py-1 pr-2">
                       <div>{barang?.nama ?? s?.nama ?? "?"}{cartDuaToko && badge ? <span className="ml-1 rounded bg-slate-100 px-1 text-xs text-slate-600" data-testid="toko-baris">{badge[b.tokoId]}</span> : null}</div>
                       {g ? <div className="text-xs text-red-600">{PESAN_QTY[g] ?? PESAN_KODE[g] ?? g}</div> : null}
-                      {berubah.has(i) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
+                      {barisBerubah(b) ? <div className="text-xs text-amber-700">harga berubah</div> : null}
                       {kertas && hargaTetap?.[b.satuanJualId] !== undefined && !b.hargaManual ? <div className="text-xs text-amber-800" data-testid="harga-tanggal-kertas">harga tanggal {tanggalTampil(kertas.tanggal)}</div> : null}
                       {/* [rev 3.16] a manual price needs no approval (decision 286); the line stays marked */}
                       {b.hargaManual ? <div className="text-xs text-blue-700" data-testid="harga-manual">harga manual</div> : null}
                     </td>
                     <td className="kb-qty">
                       <QtyBaris label={`Qty baris ${i + 1}`} salah={!!g} qty={b.qty} key={`${b.qty}-${bagiKe}`} sedangDiisi={qtySedangDiisi}
-                        pakai={(q) => ubahQty(i, q, b)} />
+                        pakai={(q) => ubahQty(i, q, b)} selesai={() => cariRef.current?.fokus()} />
                     </td>
                     <td className="kb-sat px-1">
                       <select aria-label={`Satuan baris ${i + 1}`} className="kontrol-baris h-9 rounded border border-slate-300 px-1 max-[799px]:h-11 max-[799px]:w-full" value={b.satuanJualId}
@@ -2141,10 +2197,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
 
         <label className="flex items-center gap-2 text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
-        {info || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh || pulih || tahanRagu ? (
+        {info || hargaBerubahTampil || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh || pulih || tahanRagu ? (
           <div ref={kotakPesan} className="flex scroll-mb-32 flex-col gap-2">
             {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Proses lagi (kunci yang sama).</PesanInfo> : null}
             {kasirPenuh && sebab ? <PesanInfo warna="kuning">{pesanKasirPenuh(sebab)}</PesanInfo> : null}
+            {hargaBerubahTampil ? <PesanInfo warna="kuning">{PESAN_HARGA_BERUBAH}</PesanInfo> : null}
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             {tahanRagu ? <PesanInfo warna="kuning">{PESAN_TAHAN_RAGU}</PesanInfo> : null}
             {tersimpan ? (

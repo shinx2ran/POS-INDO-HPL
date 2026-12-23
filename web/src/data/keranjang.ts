@@ -89,6 +89,8 @@ export interface Keranjang {
   baris: BarisKeranjang[];
   pelanggan: PelangganToko | null;
   jenisNota: "eceran" | "faktur_pajak";
+  /** [rev 3.56] "Faktur pajak" was ticked by the customer's usual nota, not by the cashier: it goes off again in a store that is not PKP today. Screen-only. */
+  fakturOtomatis?: boolean;
   tingkat: TingkatHarga | null;
   persetujuanTingkatId: string | null;
   diskon: number;
@@ -125,6 +127,13 @@ export function hargaUntuk(b: BarisKatalog, t: TingkatHarga): { harga: number | 
   if (h !== null) return { harga: h, standar: false };
   return { harga: b.hargaStandar, standar: t !== "standar" };
 }
+
+/**
+ * [rev 3.56] The selling unit whose list price a cart line follows: its own, or the big unit of a half of a unit filled from both stores; null for
+ * a price the cashier typed (no list price moves it).
+ */
+export const satuanHarga = (b: Pick<BarisKeranjang, "satuanJualId" | "hargaManual" | "hargaBagi">): string | null =>
+  b.hargaBagi ? b.hargaBagi.besar : b.hargaManual ? null : b.satuanJualId;
 
 /** The quantity rule of 2.1 rule 7 (per item since rev 3.4), checked before sending (8.5.5). */
 export function periksaQty(qty: string, satuan: Pick<BarisKatalog, "isi" | "qtyPecahanBoleh">): "QTY_TIDAK_VALID" | "QTY_HARUS_BULAT" | "QTY_PECAHAN_TIDAK_VALID" | null {

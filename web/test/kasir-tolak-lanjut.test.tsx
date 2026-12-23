@@ -120,7 +120,7 @@ describe("the customer in the cart is read again", () => {
     const baca = vi.spyOn(a, "pelangganById").mockRejectedValueOnce(new GalatTransport("Failed to fetch"));
     await proses(u);
     await tolakan("HARGA_BERUBAH");
-    await waitFor(() => expect(baca).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(baca.mock.calls.filter(([t]) => t === CV)).toHaveLength(1));   // (his terms in the other store are read again too)
     await waitFor(() => expect(screen.queryByText(/Memuat pelanggan/)).toBeNull());
     expect(screen.queryByText(/tidak bisa dimuat/)).toBeNull();
     await proses(u);
