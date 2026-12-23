@@ -137,6 +137,8 @@ export function bacaStokToqoo(berkas) {
 const hariWib = (us) => isoDariUtc(new Date(Number(us / 1000n) + WIB_MS));
 /** The clock's precision of a count time (decision 254): a link's typed time to the second, a paper Jam to the minute. */
 const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
+/** [rev 3.56] How many days before this load's first count day an earlier load may have been counted (as a Tanggal may differ). */
+const HARI_SUSULAN = 14;
 
 /**
  * The count-day subtraction (4.9, decisions 137, 153, 154, 253, 254).
@@ -144,16 +146,26 @@ const PRESISI = { detik: 1_000_000n, menit: 60_000_000n };
  * inclusive, and a count day that neither date of any line names is returned in `hariTanpaBaris` (the caller warns).
  * [rev 3.56] A line is ignored only when both its Tgl Transaksi and its Tgl Input fall before the first count day; a line
  * after the last one is judged like a count-day line (the shop may still sell in Toqoo between the count and the load), and
- * those whose Tgl Transaksi is after it are returned in `setelahHariTerakhir`. Otherwise, per item, instants alone
- * decide: in the same second (link) or minute (paper Jam) as the earliest or the latest time: listed ("sama detik/menit
- * dengan jam hitung"); before the earliest: before; between the earliest and the latest: listed ("antara dua jam
- * hitung"); after the latest: taken out.
+ * those whose Tgl Transaksi is after it are returned in `setelahHariTerakhir`.
+ * [rev 3.56] (decision 154 amended) A line typed on another day than its Tgl Transaksi is listed, unless both dates are after
+ * the item's latest count day: then it is certainly after the count and is judged like any other line.
+ * Otherwise, per item, instants alone decide: in the same second (link) or minute (paper Jam) as the earliest or the
+ * latest time: listed ("sama detik/menit dengan jam hitung"); before the earliest: before; between the earliest and the
+ * latest: listed ("antara dua jam hitung"); after the latest: taken out.
+ * [rev 3.56] Two stores: a name that also belongs to an item of the other store (`namaLain`) that is not the twin is listed as
+ * matching more than one item. In a twin pair (`kembaran`) the sale is taken out at the old stock only: for the other side a sale
+ * not typed before its count is listed with the old stock's kode, never taken out.
+ * [rev 3.56] A late sheet of an item already loaded (`sudahDimuat`): its sales typed before this count, from HARI_SUSULAN days
+ * before the first count day on, are listed as between two count times, as one combined file would list them.
  * @param {{
  *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string,
  *     presisi?: "detik" | "menit" } }>,  // counted items by barang id
  *   namaToqoo: { barang_id: string, kode: string, nama_toqoo: string }[],                        // the store's items' Toqoo names
  *   satuan: Map<string, Map<string, bigint>>,                                                     // barang id -> unit -> isi (thousandths)
  *   kodeBarang: Map<string, string>,                                                              // barang id -> kode
+ *   namaLain?: { barang_id: string, kode: string, toko: string, nama_toqoo: string }[],           // the other store's items' Toqoo names
+ *   kembaran?: Map<string, { id: string, kode: string, toko: string, stokLama: boolean }>,        // barang id -> its twin; stokLama: the twin is the old stock
+ *   sudahDimuat?: Set<string>,                                                                    // barang ids with an opening layer (a late sheet)
  *   penjualan: ReturnType<typeof bacaPenjualan>, stokToqoo: Map<string, Set<string>>,
  * }} o
  */
@@ -175,6 +187,14 @@ export function hitungPenjualan(o) {
     if (!keBarang.has(n)) keBarang.set(n, new Set());
     keBarang.get(n).add(t.barang_id);
   }
+  /** @type {Map<string, Map<string, { kode: string, toko: string }>>} */
+  const keLain = new Map();
+  for (const t of o.namaLain ?? []) {
+    const n = normNama(t.nama_toqoo);
+    if (!keLain.has(n)) keLain.set(n, new Map());
+    keLain.get(n).set(t.barang_id, t);
+  }
+  const awalSusulan = pertama === null ? null : tambahHari(pertama, -HARI_SUSULAN);
   /** @type {Map<string, { milli: bigint, baris: { lembar: string, baris: number, milli: bigint }[] }>} */
   const dikurangi = new Map();
   /** @type {{ lembar: string, baris: number, nama: string, qty: string, invoice: string, sebab: string }[]} */
@@ -187,8 +207,11 @@ export function hitungPenjualan(o) {
   const daftar = (b, sebab) => didaftar.push({ lembar: b.lembar, baris: b.baris, nama: b.nama, qty: teks(b.qtyMentah), invoice: b.invoice, sebab });
   for (const b of o.penjualan.baris) {
     const tglInput = b.input.hari;
+    const cocok = [...(keBarang.get(b.kunci) ?? [])];
+    // [rev 3.56] a late sheet of an item that is already in the books: counted before, at a time the books do not hold
+    const susulan = cocok.length === 1 && o.hitung.has(cocok[0]) && (o.sudahDimuat?.has(cocok[0]) ?? false);
     // [rev 3.56] ignored only when both dates fall before the first count day: a later sale is off the shelf at the load too
-    if (pertama === null || (b.trx.hari < pertama && tglInput < pertama)) {
+    if (pertama === null || (b.trx.hari < pertama && tglInput < pertama && !(susulan && b.trx.hari >= awalSusulan))) {
       hariLain++;
       continue;
     }
@@ -198,34 +221,53 @@ export function hitungPenjualan(o) {
       continue;
     }
     if (tglInput !== b.trx.hari) {
-      daftar(b, `diinput belakangan (Tgl Transaksi ${b.trx.hari}, Tgl Input ${b.input.tampil})`);
-      continue;
+      // [rev 3.56] (decision 154 amended) no doubt only when both dates are after the item's latest count day
+      const dihitung = cocok.length === 1 ? o.hitung.get(cocok[0]) : undefined;
+      const hariAkhir = dihitung && hariWib(dihitung.acuan.us);
+      if (!hariAkhir || b.trx.hari <= hariAkhir || tglInput <= hariAkhir) {
+        daftar(b, `diinput belakangan (Tgl Transaksi ${b.trx.hari}, Tgl Input ${b.input.tampil})`);
+        continue;
+      }
     }
-    const cocok = [...(keBarang.get(b.kunci) ?? [])];
     if (cocok.length === 0) {
       daftar(b, "Nama SKU tidak cocok dengan barang mana pun di toko ini");
       continue;
     }
-    if (cocok.length > 1) {
-      daftar(b, `Nama SKU cocok dengan lebih dari satu barang (${cocok.map((id) => o.kodeBarang.get(id)).sort().join(", ")})`);
+    // [rev 3.56] the other store's items of that name, the item's own twin left out: one sale is never taken out in two stores
+    const lain = [...(keLain.get(b.kunci) ?? new Map())].filter(([x]) => !cocok.some((id) => o.kembaran?.get(id)?.id === x));
+    if (cocok.length + lain.length > 1) {
+      daftar(b, `Nama SKU cocok dengan lebih dari satu barang (${[...cocok.map((id) => o.kodeBarang.get(id)).sort(), ...lain.map(([, x]) => `${x.kode} di toko ${x.toko}`).sort()].join(", ")})`);
       continue;
     }
     const id = cocok[0];
     const kode = o.kodeBarang.get(id);
     const h = o.hitung.get(id);
+    const masuk = /** @type {bigint} */ (b.input.us);
+    const presisi = h?.acuan.presisi ?? "detik";
+    const p = PRESISI[presisi];
+    const kembar = o.kembaran?.get(id);
+    if (kembar?.stokLama && !(h && !susulan && masuk / p < (h.acuan.awalUs ?? h.acuan.us) / p)) {
+      // [rev 3.56] old stock first: only the old stock's own load takes this sale out (typed before this item's count: below)
+      daftar(b, keLain.get(b.kunci)?.has(kembar.id)
+        ? `penjualan ini dikurangi di muatan toko ${kembar.toko}, dari stok lama ${kembar.kode} (kembaran ${kode}), bukan di sini. Bila stok lama itu sudah habis terjual, betulkan ${kode} dengan tangan`
+        : `barang ${kode} punya stok lama ${kembar.kode} di toko ${kembar.toko} dengan nama Toqoo lain, jadi penjualan ini tidak dikurangi di toko mana pun. Stok lama dijual lebih dulu: betulkan ${kembar.kode} dengan tangan`);
+      continue;
+    }
     if (!h) {
       daftar(b, `barang ${kode} tidak ada di hitungan ini`);
       continue;
     }
-    const masuk = /** @type {bigint} */ (b.input.us);
     const awal = h.acuan.awalUs ?? h.acuan.us;
     const akhir = h.acuan.us;
-    const presisi = h.acuan.presisi ?? "detik";
-    const p = PRESISI[presisi];
     const kenaJam = [[awal, h.acuan.awalTampil ?? h.acuan.tampil], [akhir, h.acuan.tampil]].find(([t]) => masuk / p === t / p);
     if (kenaJam) {
       // inside the clock's precision of a count time: neither before nor after can be told (decision 254)
       daftar(b, `sama ${presisi} dengan jam hitung (${kenaJam[1]})`);
+      continue;
+    }
+    if (masuk < awal && susulan) {
+      // [rev 3.56] after the first count: maybe taken out by that load, maybe sold from this shelf before it was counted
+      daftar(b, `antara dua jam hitung (muatan yang sudah ada, jamnya tidak tercatat, dan hitungan susulan ini ${h.acuan.awalTampil ?? h.acuan.tampil})`);
       continue;
     }
     if (masuk < awal) {

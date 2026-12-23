@@ -96,3 +96,33 @@ describe("[rev 3.56] a line is ignored only when both its dates fall before the 
     assert.deepEqual(r.hariTanpaBaris, ["2026-12-30"]);
   });
 });
+
+describe("[rev 3.56] (decision 154 amended) a line typed late whose two dates are both after the item's latest count day", () => {
+  // UJI-A counted on Thu 26 Nov 15:00, UJI-B on Sat 28 Nov 15:00 (the last count day). Each line is 3 units of UJI-A or UJI-B.
+  const hitung = { "UJI-A": acuan("2026-11-26T15:00:00"), "UJI-B": acuan("2026-11-28T15:00:00") };
+  /** A line dated `trx` and typed at `ketik`. */
+  const telat = (n, nama, trx, ketik) => ({ ...baris(n, nama, ketik, 3), trx: { hari: trx } });
+
+  it("is taken out: nobody can have counted those goods (dated 27 Nov, typed 28 Nov 09:00)", () => {
+    const r = jalan(hitung, [telat(2, "UJI-A", "2026-11-27", "2026-11-28T09:00:00")]);
+    assert.equal(r.dikurangi.get("UJI-A")?.milli, 3000n);
+    assert.deepEqual(r.didaftar, []);
+  });
+  it("dated after the last count day of all: taken out and in the list of sales after it", () => {
+    const r = jalan(hitung, [telat(2, "UJI-B", "2026-11-29", "2026-11-30T09:00:00")]);
+    assert.equal(r.dikurangi.get("UJI-B")?.milli, 3000n);
+    assert.deepEqual(r.setelahHariTerakhir.map((b) => b.baris), [2]);
+  });
+  it("one date on or before the item's latest count day: still listed for a hand check", () => {
+    const r = jalan({ ...hitung, "UJI-C": acuan("2026-11-28T08:00:00", "2026-11-26T08:00:00") }, [
+      telat(2, "UJI-A", "2026-11-26", "2026-11-27T09:00:00"), // sold on its count day: before or after 15:00 is not known
+      telat(3, "UJI-A", "2026-11-25", "2026-11-27T09:00:00"),
+      telat(4, "UJI-B", "2026-11-27", "2026-11-29T09:00:00"), // after UJI-A's day, not after UJI-B's own
+      telat(5, "UJI-C", "2026-11-27", "2026-11-29T09:00:00"), // between its two count days
+      telat(6, "UJI-X", "2026-11-29", "2026-11-30T09:00:00"), // no such item
+    ]);
+    assert.deepEqual(r.didaftar.map((d) => d.baris), [2, 3, 4, 5, 6]);
+    for (const d of r.didaftar) assert.match(d.sebab, /^diinput belakangan/);
+    assert.equal(r.dikurangi.size, 0);
+  });
+});

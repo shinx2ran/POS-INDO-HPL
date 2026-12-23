@@ -18,12 +18,16 @@
 //   common:  --nomor-batch <n>        default <KODE>-STOK-<n> / -PIUTANG-<n> / -MODAL-<n>, the next free one
 //            --tanggal <YYYY-MM-DD>   the batch date, default today (WIB); every row is dated before it
 //            --uid <uid>              the owner's user id; default the store's only active pemilik
-//            --lanjut-tanpa <file>    row numbers to go on WITHOUT (they are not loaded)
+//            --lanjut-tanpa <file>    row numbers to go on WITHOUT (they are not loaded). [rev 3.56] An entry of this list or of
+//                                     --muat-juga that matches no row of the file stops the run: the list belongs to another file
 //            --laporan <file>         also write the report to a file
 //   stok:    --stok-tambahan          the store already has an opening stock load; load this one ON TOP of it (a re-saved
 //                                     count file must NOT be loaded again: that doubles the stock). [rev 3.56] With --penjualan it
 //                                     stops for an item that is already loaded and has sales to take out here: the same sale could be
-//                                     taken out twice; empty with kosongkan-produksi (before the first 2027 nota) and load one combined file
+//                                     taken out twice; count the late sheet again with the shop closed and load it without the two Toqoo reports, or (before the
+//                                     first 2027 nota) empty with kosongkan-produksi and load one combined file. What it cannot settle is
+//                                     listed: a loaded item's sales typed before the late sheet's time, and sales taken out of an item that
+//                                     an earlier load may have sold out
 //            --stok-nol               a store that opens with NO stock (the CV, spec decision 326): loads an EMPTY stock batch
 //                                     (0 rows, total 0) on purpose, without any file, because purchases, stock adjustments and
 //                                     counts are refused (STOK_AWAL_BELUM_DIMUAT) until the store has a stock batch. Only with
@@ -35,29 +39,36 @@
 //                                     count loads once
 //            --penjualan <xlsx> --stok-toqoo <xlsx>   (both together) Toqoo's Laporan Penjualan covering every count day, and the
 //                                     days after it up to the last selling day in Toqoo [rev 3.56], and Laporan Stok Aktual: the
-//                                     sales after each item's count time are taken out
+//                                     sales after each item's count time are taken out. [rev 3.56] Twin items: the sale is taken
+//                                     out at the old stock only; an item without a Toqoo name goes by its twin's (bacaNamaToqoo)
 //            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam.
-//                                     [rev 3.56] A count over several days: the optional column Tanggal on the Hitung sheets gives a
-//                                     row its own date; a row without one was counted on --tanggal-hitung
+//                                     [rev 3.56] A count over several days: the optional column Tanggal on the Hitung sheets gives
+//                                     each row its own date (on every row, or on none: a sheet without the column was counted on
+//                                     --tanggal-hitung). A count date or time later than now, a Tanggal more than 14 days from
+//                                     --tanggal-hitung, or a date column with an unknown heading stops the run
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default 2027-01-03 for both stores: they start together, owner decision 8 Dec)
-//   modal_awal:   --jumlah <Rp>       default the store's own Modal awal laci (toko.modal_awal_default, Pengaturan toko)
+//   modal_awal:   --jumlah <Rp>       default the store's own Modal awal laci (toko.modal_awal_default, Pengaturan toko).
+//                                     [rev 3.56] In production refused before 1 Jan 2027 WIB, unless the batch number starts with GLADI
 //   connection (as terapkan-sql): --url <pg url> [--peran <role>] [--lingkungan lokal|latihan]
 //            --cloud --lingkungan latihan|produksi [--instance ...] [--pengguna ...]
 //
-// Exit code 0: nothing wrong (and, with --muat, loaded). 1: a problem in the files, a refusal, or bad options.
+// Exit code 0: nothing wrong (and, with --muat, loaded). 1: a problem in the files, a refusal, or bad options: nothing was loaded.
+// [rev 3.56] 4: the connection was lost while the load was being saved, so it is NOT KNOWN whether it was done. 5: the load was
+// done, but something after it failed (the report could not be written). The fixed lines of all these: tools/lib/saldo-awal.mjs.
 import { parseArgs } from "node:util";
 import fs from "node:fs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
-  HARI_JUAL_PERTAMA, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, GalatCommit, HARI_JUAL_PERTAMA, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
   hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
-  TANDA_TANPA_BARIS,
+  TANDA_DAFTAR_TIDAK_COCOK, TANDA_SUDAH_DIMUAT, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI, TANDA_TIDAK_DIMUAT, TOLAK_MODAL_TERLALU_AWAL,
 } from "./lib/saldo-awal.mjs";
 import { bacaPenjualan, bacaStokToqoo } from "./lib/penjualan-hitung.mjs";
 import { hariIniWib, milliDariTeks, tampilQty, tampilRupiah, tanggalSah } from "./lib/angka.mjs";
 import { waktuSekarang } from "./lib/rilis.mjs";
+import { AWALAN_BATCH_GLADI, MULAI_JUAL_ASLI } from "./lib/tahap.mjs";
 
 const JENIS = ["stok", "piutang_awal", "modal_awal"];
 
@@ -99,10 +110,12 @@ function cetakMasalah(lap, masalah) {
   if (masalah.some((m) => m.skip)) {
     lap.tulis("  Baris yang bermasalah boleh dibiarkan tidak dimuat dengan --lanjut-tanpa <berkas nomor baris>.");
   }
+  if (masalah.some((m) => m.kode === "daftar_tidak_cocok")) lap.tulis(TANDA_DAFTAR_TIDAK_COCOK);
 }
 
-/** Per counted item: counted, taken out as count-day sales, left to load; then every sales line not taken out (4.9). */
-function cetakPerBarang(lap, siap, adaPenjualan) {
+/** Per counted item: counted, taken out as count-day sales, left to load; then every sales line not taken out (4.9). `ulang`: the
+ *  items of a load on top whose sales an earlier load may have taken out already [rev 3.56]. */
+function cetakPerBarang(lap, siap, adaPenjualan, ulang) {
   const p = siap.penjualan;
   lap.tulis("");
   if (adaPenjualan) lap.tulis("Per barang (satuan dasar): dihitung - terjual setelah dihitung = dimuat");
@@ -122,9 +135,23 @@ function cetakPerBarang(lap, siap, adaPenjualan) {
     const s = p.setelahHariTerakhir;
     lap.tulis(`Penjualan setelah hari hitung terakhir (${p.hariHitung[p.hariHitung.length - 1]}): ${dua(s.length)}${s.length ? `, diperiksa per barang seperti baris hari hitung (${s.map(lokasi).join(", ")})` : ""}`);
   }
+  // [rev 3.56] a question, not a stop: the export may end on the last count day while the shop sold on in Toqoo
+  if (p.hariHitung.length > 0 && p.setelahHariTerakhir.length === 0) {
+    lap.tulis(`Tidak ada baris penjualan setelah ${p.hariHitung[p.hariHitung.length - 1]}: apakah toko masih berjualan di Toqoo setelah hari itu? Bila ya, ekspor lagi Laporan Penjualan sampai hari terakhir berjualan di Toqoo`);
+  }
   // [rev 3.11] (decision 254) a warning, not a stop: the export may not cover a count day
   for (const d of p.hariTanpaBaris) lap.tulis(`Tidak ada baris penjualan untuk ${d}: apakah ekspor mencakup hari itu?`);
+  // [rev 3.56] the items that went by their twin's Toqoo name
+  const pinjam = p.namaKembaran;
+  lap.tulis(`Barang tanpa nama Toqoo sendiri yang memakai nama kembarannya: ${pinjam.length}${pinjam.length ? ` (${pinjam.map((x) => `${x.kode}: nama dari ${x.dari.kode} di toko ${x.dari.toko}`).join("; ")})` : ""}`);
   lap.tulis("");
+  if (ulang.length > 0) {
+    // [rev 3.56] an item that an earlier load sold out has no layer that would tell: listed, not stopped
+    lap.tulis(`Barang tanpa lapisan saldo awal yang penjualannya dikurangi di muatan tambahan ini (${ulang.length}); periksa dengan tangan:`);
+    for (const b of ulang) {
+      lap.tulis(`  ${b.kode}: dikurangi ${tampilQty(b.dikurangi)} (${p.dikurangi.get(b.id).baris.map(lokasi).join(", ")}). Bila barang ini ada di muatan sebelumnya dan habis terjual di sana, penjualan ini sudah dikurangi di sana`);
+    }
+  }
   if (p.didaftar.length === 0) {
     lap.tulis("Baris penjualan yang tidak dikurangi dan perlu diperiksa: tidak ada");
     return;
@@ -133,7 +160,11 @@ function cetakPerBarang(lap, siap, adaPenjualan) {
   for (const d of p.didaftar) lap.tulis(`  ${lokasi(d)}: ${d.sebab} - "${d.nama}" QTY ${d.qty || "-"}${d.invoice ? ` (No Invoice ${d.invoice})` : ""}`);
 }
 
-async function utama(argv) {
+/**
+ * @param {string[]} argv
+ * @param {{ tercatat: boolean }} keadaan `tercatat` is set once a real load is in the books: whatever fails after it is exit code 5 [rev 3.56]
+ */
+async function utama(argv, keadaan) {
   const { values: a, positionals } = parseArgs({ args: argv, options: OPSI, allowPositionals: true, strict: true });
   const jenis = positionals[0];
   if (positionals.length !== 1 || !JENIS.includes(jenis)) {
@@ -142,10 +173,14 @@ async function utama(argv) {
   if (!a.toko) throw new Error("--toko is needed (the store's Kode, CV or TOKO2)");
   if (a.coba && a.muat) throw new Error("--coba (dry run) and --muat (load for real) exclude each other");
   const coba = !a.muat;
-  const tanggal = a.tanggal ?? hariIniWib(waktuSekarang());
+  const sekarang = waktuSekarang();
+  const tanggal = a.tanggal ?? hariIniWib(sekarang);
   if (!tanggalSah(tanggal)) throw new Error("--tanggal must be a date written YYYY-MM-DD");
   if (a["nomor-batch"] !== undefined && !/^.{1,40}$/.test(a["nomor-batch"].trim())) throw new Error("--nomor-batch must be 1 to 40 characters");
   if (a["hari-jual-pertama"] !== undefined && !tanggalSah(a["hari-jual-pertama"])) throw new Error("--hari-jual-pertama must be a date written YYYY-MM-DD");
+  // [rev 3.56] a row list that would not be read is refused, never passed over
+  if (a["muat-juga"] !== undefined && jenis !== "piutang_awal") throw new Error("--muat-juga is for piutang_awal only");
+  if (a["lanjut-tanpa"] !== undefined && jenis === "modal_awal") throw new Error("--lanjut-tanpa is for stok and piutang_awal only");
   // the files each jenis needs, checked before any connection
   const stokNol = a["stok-nol"];
   const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: a.jumlah === undefined ? [] : ["jumlah"] }[jenis];
@@ -181,9 +216,16 @@ async function utama(argv) {
   const muatJuga = bacaDaftarBaris(a["muat-juga"]);
 
   const { klien, tutup, label, lingkungan } = await bukaSesuaiLingkungan(a, { urlBolehLatihan: true });
+  // [rev 3.56] pg also reports a lost connection as an event; without a listener it ends the process before the outcome is told
+  klien.on("error", () => {});
   const lap = new Laporan();
   let keluar = 0;
   try {
+    // [rev 3.56] the session is dated the day of the run (the rehearsal's float is emptied again before 1 January)
+    if (jenis === "modal_awal" && lingkungan === "produksi" && hariIniWib(sekarang) < MULAI_JUAL_ASLI
+      && !(a["nomor-batch"] ?? "").trim().toUpperCase().startsWith(AWALAN_BATCH_GLADI)) {
+      throw new Error(TOLAK_MODAL_TERLALU_AWAL);
+    }
     const toko = await cariToko(klien, a.toko);
     // the store's batches of this jenis as the run begins: compared again under the store lock (decision 252)
     const batchAwal = await batchToko(klien, toko.id, jenis);
@@ -211,7 +253,9 @@ async function utama(argv) {
     } else if (jenis === "stok") {
       const opname = a["dari-opname"] ? await bacaOpnameAwal(klien, a["dari-opname"].trim(), toko) : null;
       const penjualan = a.penjualan ? { penjualan: bacaPenjualan(a.penjualan), stokToqoo: bacaStokToqoo(a["stok-toqoo"]) } : undefined;
-      siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan,
+      const ada = await stokAwalAda(klien, toko.id);
+      const tambahan = a["stok-tambahan"] && ada.batch.length > 0;
+      siap = await siapkanStok(klien, { toko, hitung: a.hitung, opname: opname?.baris, barang: a.barang, lanjutTanpa, penjualan, sekarang, sudahDimuat: tambahan ? ada.kode : undefined,
         tanggalHitung: a.hitung && penjualan ? a["tanggal-hitung"] : undefined });
       if (opname) {
         berkasSha256 = hashOpname(opname.id);
@@ -232,20 +276,32 @@ async function utama(argv) {
         lap.tulis("");
         lap.tulis(`Lembar dibaca: ${siap.lembarDibaca.map((l) => `${l.nama} (${l.baris} baris)`).join(", ")}`);
         lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
+        if (a["lanjut-tanpa"]) lap.tulis(`${AWALAN_BARIS_DILEWATI}${siap.dilewati.length}`);
         if (penjualan) {
           lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
           lap.tulis(`Hari hitung: ${a["tanggal-hitung"]}; jam hitung tiap baris dari kolom Jam (WIB); barang yang dihitung di beberapa baris memakai jam paling akhir`);
-          if (siap.barisPerTanggal.length > 0) {
-            lap.tulis(`Kolom Tanggal: ${siap.barisPerTanggal.map(([t, n]) => `${dua(n)} dihitung ${t}`).join(", ")}; baris tanpa Tanggal memakai ${a["tanggal-hitung"]}`);
+          // [rev 3.56] always, per sheet: which days its rows were counted on, or that --tanggal-hitung was used
+          for (const l of siap.lembarDibaca) {
+            const bawaan = `semua barisnya memakai --tanggal-hitung ${a["tanggal-hitung"]}`;
+            const n = (l.perTanggal ?? []).reduce((t, [, x]) => t + x, 0);
+            lap.tulis(`Kolom Tanggal di lembar "${l.nama}": ${{
+              dibaca: `dibaca, ${dua(n)} bertanggal${n ? ` (${l.perTanggal.map(([t, x]) => `${dua(x)} ${t}`).join(", ")})` : ""}`,
+              kosong: `ada tetapi kosong; ${bawaan}`,
+              tidak_ada: `tidak ada; ${bawaan}`,
+              masalah: "tidak dibaca (lihat MASALAH)",
+            }[l.tanggal]}`);
           }
+        } else {
+          lap.tulis("Kolom Tanggal: tidak dibaca, begitu juga Jam (tanpa --penjualan dan --stok-toqoo)");
         }
       }
-      if (opname || penjualan) cetakPerBarang(lap, siap, Boolean(penjualan));
+      // [rev 3.56] only an earlier load that had rows can have sold an item out (the empty --stok-nol batch cannot)
+      const ulang = penjualan && tambahan && ada.batch.some((b) => b.jumlah_baris > 0) ? siap.perBarang.filter((b) => b.dikurangi > 0n && !ada.kode.includes(b.kode)) : [];
+      if (opname || penjualan) cetakPerBarang(lap, siap, Boolean(penjualan), ulang);
       lap.tulis(`${siap.masalah.length ? "Barang yang lolos pemeriksaan (belum dimuat, ada masalah)" : "Barang yang akan dimuat"}: ${siap.jumlahBaris}   Jumlah total (satuan dasar): ${tampilQty(siap.totalQty)}`);
       lap.tulis(`Nilai total stok (jumlah x Harga modal per satuan dasar): ${tampilRupiah(siap.totalNilai)}`);
       if (siap.nol.length) lap.tulis(`Dihitung 0, tidak dimuat (${siap.nol.length}): ${siap.nol.join(", ")}`);
       if (siap.habis.length) lap.tulis(`Habis terjual setelah dihitung, tidak dimuat (${siap.habis.length}): ${siap.habis.join(", ")}`);
-      const ada = await stokAwalAda(klien, toko.id);
       if (ada.batch.length > 0) {
         const daftarBatch = ada.batch.map((b) => `batch ${b.nomor_batch} (${b.jumlah_baris} baris, ${tampilRupiah(BigInt(b.total_nilai))}, dimuat ${b.tanggal})`).join("; ");
         const sama = siap.rincian.map((r) => r.kode).filter((c) => ada.kode.includes(c)).sort();
@@ -259,7 +315,7 @@ async function utama(argv) {
           // [rev 3.56] an earlier load may already have taken these sales out, which its layers cannot tell: stop, never skip
           for (const b of penjualan ? siap.perBarang.filter((x) => x.dikurangi > 0n && ada.kode.includes(x.kode)) : []) {
             siap.masalah.push({ kode: "penjualan_terpotong_dua_kali", lembar: "Stok awal", baris: null, skip: false,
-              pesan: `"${b.kode}" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi ${tampilQty(b.dikurangi)} karena penjualan setelah dihitung (${siap.penjualan.dikurangi.get(b.id).baris.map(lokasi).join(", ")}): penjualan yang sama bisa terpotong dua kali. Kosongkan dulu dengan kosongkan-produksi (mengosongkan semua muatan, hanya bisa sebelum nota pertama 2027), lalu muat satu berkas gabungan yang berisi semua lembar hitungan` });
+              pesan: `"${b.kode}" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi ${tampilQty(b.dikurangi)} karena penjualan setelah dihitung (${siap.penjualan.dikurangi.get(b.id).baris.map(lokasi).join(", ")}): penjualan yang sama bisa terpotong dua kali. Jalan keluarnya, juga setelah nota pertama 2027: hitung ulang lembar susulan ini saat toko tutup, lalu muat dengan --stok-tambahan TANPA kedua laporan Toqoo (--penjualan dan --stok-toqoo), jadi tidak ada yang bisa terpotong dua kali. Jalan lain, hanya sebelum nota pertama 2027: kosongkan dengan kosongkan-produksi (mengosongkan semua muatan), lalu muat satu berkas gabungan yang berisi semua lembar hitungan` });
           }
         }
       }
@@ -281,10 +337,12 @@ async function utama(argv) {
       }
       if (siap.tokoLain) lap.tulis(`Baris toko lain diabaikan: ${siap.tokoLain}   Baris kosong: ${siap.kosongBaris}`);
       if (siap.dilewati.length) lap.tulis(`Dilewati (--lanjut-tanpa): ${siap.dilewati.map(lokasi).join(", ")}`);
+      if (a["lanjut-tanpa"]) lap.tulis(`${AWALAN_BARIS_DILEWATI}${siap.dilewati.length}`);
       if (siap.bukanDimuat.length) {
         lap.tulis("");
-        lap.tulis("TIDAK DIMUAT di toko mana pun - utang 2026 atas Toko kedua (tulis ulang di bawah CV, lalu muat sebagai batch CV):");
+        lap.tulis(TANDA_TIDAK_DIMUAT);
         for (const b of siap.bukanDimuat) lap.tulis(`  ${lokasi(b)}: ${b.kode} tanggal ${b.tanggal} Rp ${b.jumlah}`);
+        lap.tulis(`${AWALAN_BARIS_TIDAK_DIMUAT}${siap.bukanDimuat.length}`);
       }
       if (siap.dipindah.length) {
         lap.tulis("");
@@ -334,8 +392,16 @@ async function utama(argv) {
         const baru = (await batchToko(klien, toko.id, jenis)).filter((b) => !batchAwal.some((x) => x.id === b.id));
         return baru.length === 0 ? [] : [`Selama alat ini berjalan, muatan ${jenis} lain masuk ke toko ${toko.kode}: batch ${baru.map((b) => b.nomor_batch).join(", ")}. Tidak ada yang dimuat; jalankan lagi supaya pemeriksaannya memakai data terbaru.`];
       };
-      const j = await panggilMuat(klien, { uid, tokoId: toko.id, muatan, coba, periksa });
-      if (j.ditahan) {
+      const j = await panggilMuat(klien, { uid, tokoId: toko.id, muatan, coba, periksa }).catch((err) => {
+        if (err instanceof GalatCommit) return null;
+        throw err;
+      });
+      keadaan.tercatat = !coba && j?.ok === true;
+      if (j === null) {
+        lap.tulis("");
+        lap.tulis(TANDA_TIDAK_DIKETAHUI);
+        keluar = KELUAR_TIDAK_DIKETAHUI;
+      } else if (j.ditahan) {
         lap.tulis("");
         lap.tulis(`DIHENTIKAN: ${j.ditahan.join(" ")}`);
         keluar = 1;
@@ -354,20 +420,27 @@ async function utama(argv) {
       }
     }
   } finally {
-    await tutup();
+    await tutup().catch(() => {}); // [rev 3.56] a connection that breaks while closing changes nothing any more
   }
   const teksLap = lap.toString();
   console.log(teksLap);
-  if (a.laporan) fs.writeFileSync(a.laporan, `${teksLap}\n`);
+  try {
+    if (a.laporan) fs.writeFileSync(a.laporan, `${teksLap}\n`);
+  } catch (err) {
+    if (keluar !== KELUAR_TIDAK_DIKETAHUI) throw err; // that outcome matters more than its report file
+    console.error(`muat-saldo-awal: ${err instanceof Error ? err.message : err}`);
+  }
   return keluar;
 }
 
 if (adalahSkripUtama(import.meta.url)) {
-  utama(process.argv.slice(2)).then(
+  const keadaan = { tercatat: false };
+  utama(process.argv.slice(2), keadaan).then(
     (kode) => process.exit(kode),
     (err) => {
       console.error(`muat-saldo-awal: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      if (keadaan.tercatat) console.log(TANDA_SUDAH_DIMUAT);
+      process.exit(keadaan.tercatat ? KELUAR_SUDAH_DIMUAT : 1);
     },
   );
 }

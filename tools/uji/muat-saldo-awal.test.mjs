@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { after, before, describe, it } from "node:test";
-import { uraikanTolakan } from "../lib/saldo-awal.mjs";
+import * as saldo from "../lib/saldo-awal.mjs";
 import { PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 import { HEADER_HITUNG, TOKO_ID, aksiPada, berkasBarang, berkasHitung, berkasPiutang, buatXlsx, dbDunia, tulisBerkas } from "./saldo-bantu.mjs";
 
@@ -423,6 +423,41 @@ describe("piutang_awal: the owner's sheet", () => {
     assert.deepEqual(await jejak(), awal);
   });
 
+  it("[rev 3.56] a --lanjut-tanpa or --muat-juga entry that matches no row of the file stops the run, dry and real", async () => {
+    // rows 2 and 3 are debts; the list names a sheet "Piutang" that is not there, and row 9 lies below the last row
+    const f = berkas("p8.xlsx", berkasPiutang([["PLG-D", "CV", "D-1", "2026-11-03", null, 1000000, "Ya", null], ["PLG-F", "CV", "D-2", "2026-11-03", null, 25000000, "Ya", null]]));
+    const awal = await jejak();
+    for (const extra of [["--muat"], []]) {
+      const h = muat("piutang_awal", ["--toko", "CV", "--pelanggan", f, "--lanjut-tanpa", daftar("tanpa8.txt", ["Piutang!3", "Piutang awal!2"]), "--muat-juga", daftar("juga8.txt", ["9"]), ...extra]);
+      assert.deepEqual(await jejak(), awal, `exit ${h.status}: the debt on row 3 was loaded though the list names it`);
+      assert.equal(h.status, 1, h.semua);
+      assert.ok(h.keluar.includes("\n  --lanjut-tanpa: tidak ada baris yang cocok untuk: Piutang!3\n"), h.keluar);
+      assert.ok(h.keluar.includes("\n  --muat-juga: tidak ada baris yang cocok untuk: 9\n"), h.keluar);
+      assert.ok(h.keluar.split("\n").includes(saldo.TANDA_DAFTAR_TIDAK_COCOK));
+      assert.match(h.keluar, /Tidak ada panggilan ke database untuk memuat/);
+    }
+    // the count sheet has the same rule: a blank row is no row
+    const hitung = berkas("h8.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 1], [null, null], ["UJI-LEM", 2]] }]));
+    const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", berkas("b8.xlsx", berkasBarang([["UJI-PLF", "batang", 1, 1], ["UJI-LEM", "kaleng", 1, 1]])),
+      "--stok-tambahan", "--lanjut-tanpa", daftar("tanpa8b.txt", ["Hitung!3", "hitung!4"])]);
+    assert.equal(h.status, 1, h.semua);
+    assert.ok(h.keluar.includes("\n  --lanjut-tanpa: tidak ada baris yang cocok untuk: Hitung!3\n"), h.keluar);
+  });
+
+  it("[rev 3.56] the rows really left out are counted in one fixed line; rows loaded in no store too", () => {
+    const f = berkas("p9.xlsx", berkasPiutang([["PLG-D", "CV", "E-1", "2026-11-03", null, 1000, "Ya", null], ["PLG-F", "CV", "E-2", "2026-11-03", null, 2000, "Ya", null],
+      ["PLG-F", "Toko kedua", "E-3", "2026-11-03", null, 700000, "Ya", null]]));
+    // row 3 named twice is one row left out; row 3 is not in the total: Rp 1.000
+    const h = muat("piutang_awal", ["--toko", "CV", "--pelanggan", f, "--lanjut-tanpa", daftar("tanpa9.txt", ["Piutang awal!3", "3"])]);
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /Baris yang akan dimuat: 1 .*Total \(Rp\): Rp 1\.000\n/);
+    const baris = h.keluar.split("\n");
+    assert.ok(baris.includes(`${saldo.AWALAN_BARIS_DILEWATI}1`), h.keluar);
+    assert.ok(baris.includes(saldo.TANDA_TIDAK_DIMUAT) && baris.includes(`${saldo.AWALAN_BARIS_TIDAK_DIMUAT}1`), h.keluar);
+    const tanpa = muat("piutang_awal", ["--toko", "CV", "--pelanggan", berkas("p9b.xlsx", berkasPiutang([["PLG-D", "CV", "E-1", "2026-11-03", null, 1000, "Ya", null]]))]);
+    assert.ok(!tanpa.keluar.includes(saldo.AWALAN_BARIS_DILEWATI) && !tanpa.keluar.includes(saldo.AWALAN_BARIS_TIDAK_DIMUAT), tanpa.keluar);
+  });
+
   it("store 2: its January rows pass, 2026 rows of Toko kedua are listed and its run goes on, the CV's rows are not read", async () => {
     // A dry run: the database clock is still in 2026, so it will not accept a January 2027 date yet (BARIS_TIDAK_VALID
     // kolom tanggal, shown by the tool); what is checked here is what the tool reads and reports.
@@ -517,12 +552,12 @@ describe("refusals of the database are shown in Indonesian with the Excel rows",
 
   it("uraikanTolakan turns payload row numbers into sheet rows", () => {
     const peta = new Map([[1, [{ lembar: "Hitung", baris: 7 }, { lembar: "Hitung rak 2", baris: 3 }]], [2, [{ lembar: "Hitung", baris: 9 }]]]);
-    const t = uraikanTolakan({ ok: false, kode: "BARIS_TIDAK_VALID", pesan: "Ada baris yang tidak valid", rincian: { baris: [{ no: 1, kolom: "qty" }, { no: 2, kolom: "kode_barang" }] } }, peta).join("\n");
+    const t = saldo.uraikanTolakan({ ok: false, kode: "BARIS_TIDAK_VALID", pesan: "Ada baris yang tidak valid", rincian: { baris: [{ no: 1, kolom: "qty" }, { no: 2, kolom: "kode_barang" }] } }, peta).join("\n");
     assert.match(t, /Hitung!7, Hitung rak 2!3: kolom qty tidak valid/);
     assert.match(t, /Hitung!9: kolom kode_barang tidak valid/);
-    const b = uraikanTolakan({ ok: false, kode: "BARANG_TOKO_LAIN", pesan: "x", rincian: { baris: [2], kode: ["UJI-T2"] } }, peta).join("\n");
+    const b = saldo.uraikanTolakan({ ok: false, kode: "BARANG_TOKO_LAIN", pesan: "x", rincian: { baris: [2], kode: ["UJI-T2"] } }, peta).join("\n");
     assert.match(b, /Hitung!9: kode "UJI-T2"/);
-    const c = uraikanTolakan({ ok: false, kode: "TOTAL_KONTROL_BEDA", pesan: "x", rincian: { jumlah_baris: 3, jumlah_baris_dihitung: 2, total_nilai: 10, total_nilai_dihitung: 9 } }, peta).join("\n");
+    const c = saldo.uraikanTolakan({ ok: false, kode: "TOTAL_KONTROL_BEDA", pesan: "x", rincian: { jumlah_baris: 3, jumlah_baris_dihitung: 2, total_nilai: 10, total_nilai_dihitung: 9 } }, peta).join("\n");
     assert.match(c, /Jumlah baris 3 \(dihitung database 2\); total nilai 10 \(dihitung database 9\)/);
   });
 });
@@ -631,6 +666,10 @@ describe("options and the environment", () => {
     assert.match(jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV"]).galat, /stok needs --hitung/);
     assert.match(jalankanAlat("tools/muat-saldo-awal.mjs", ["piutang_awal", "--toko", "CV", "--pelanggan", "/tidak/ada.xlsx"]).galat, /file not found/);
     assert.match(jalankanAlat("tools/muat-saldo-awal.mjs", ["modal_awal", "--toko", "CV", "--jumlah", "1", "--tanggal", "2026-02-30"]).galat, /YYYY-MM-DD/);
+    // [rev 3.56] a row list that the jenis would not read is refused, never passed over
+    const d = daftar("opsi.txt", ["2"]);
+    assert.match(jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV", "--muat-juga", d]).galat, /--muat-juga is for piutang_awal only/);
+    assert.match(jalankanAlat("tools/muat-saldo-awal.mjs", ["modal_awal", "--toko", "CV", "--lanjut-tanpa", d]).galat, /--lanjut-tanpa is for stok and piutang_awal only/);
   });
 
   it("produksi is reached only with --cloud, and never through --url; --cloud with lokal is refused", () => {

@@ -289,7 +289,7 @@ describe("--dari-opname with the count-day sales: the dry run", () => {
   });
 
   it("a count day with no line in Laporan Penjualan is named as a warning; the run goes on", () => {
-    assert.doesNotMatch(h.keluar, /Tidak ada baris penjualan/);
+    assert.doesNotMatch(h.keluar, /Tidak ada baris penjualan untuk/);
     const lain = berkas("penjualan-hari-lain.xlsx", laporanPenjualan([JUAL[14]])); // only the D-1 line
     const w = muat(["--toko", "CV", "--dari-opname", opname, "--barang", barang, "--penjualan", lain, "--stok-toqoo", stokToqoo, "--coba"]);
     assert.equal(w.status, 0, w.semua);
