@@ -13,12 +13,14 @@ import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu, CV } from "../src/data/palsu.ts";
 import { teksVersi } from "../src/data/versi.ts";
+import { pengaturanUji } from "../src/hal/UjiSerentak.tsx";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { SEKARANG } from "./bantu.ts";
 
 type M = Record<string, unknown>;
 type Laci = Awaited<ReturnType<AdapterPalsu["sesiKasAktif"]>>;
-type Kirim = { kunci: string; muatan: M; ke: number };
+/** ke: its number over the whole run, from 1; pada: when it left (ms) */
+type Kirim = { kunci: string; muatan: M; ke: number; pada: number };
 const TANDA = "LATIHAN - BUKAN NOTA ASLI";
 const SAJA_LATIHAN = "Halaman ini hanya untuk aplikasi latihan.";
 
@@ -35,10 +37,13 @@ class Serentak extends AdapterPalsu {
   ubahKatalog: (b: BarisKatalog[]) => BarisKatalog[] = (b) => b;
   ubahLaci: (l: Laci) => Laci = (l) => l;
   gerbang: Promise<void> | null = null;
+  sayaPutus = false;
+  /** how often the memberships were read */
+  bacaSaya = 0;
 
   override async aksiSekali(aksi: string, toko: string, kunci: string, muatan: M): Promise<Jawaban> {
     if (aksi !== "simpan_nota") return super.aksiSekali(aksi, toko, kunci, muatan);
-    const x: Kirim = { kunci, muatan: structuredClone(muatan), ke: this.kirim.length + 1 };
+    const x: Kirim = { kunci, muatan: structuredClone(muatan), ke: this.kirim.length + 1, pada: performance.now() };
     this.kirim.push(x);
     this.puncak = Math.max(this.puncak, ++this.jalan);
     try {
@@ -51,6 +56,11 @@ class Serentak extends AdapterPalsu {
     } finally {
       this.jalan--;
     }
+  }
+  override async siapaSaya() {
+    this.bacaSaya++;
+    if (this.sayaPutus) throw new GalatTransport("Failed to fetch", "other", null);
+    return super.siapaSaya();
   }
   override async katalogKasir(toko: string, batas: number, lewati: number) { return this.ubahKatalog(await super.katalogKasir(toko, batas, lewati)); }
   override async sesiKasAktif(toko: string) { return this.ubahLaci(await super.sesiKasAktif(toko)); }
@@ -94,8 +104,9 @@ const papanUji = (b: BarisKatalog[], stok: (x: string) => string) => b.map((r) =
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: SEKARANG });
   vi.stubEnv("VITE_FIREBASE_PROJECT_ID", "proyek-latihan-contoh");
+  pengaturanUji.acak = () => 0;
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+afterEach(() => { delete pengaturanUji.acak; vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const tertutup = async (a: Serentak) => {
   await screen.findByText(SAJA_LATIHAN);
@@ -130,6 +141,40 @@ it("guard: checked again at the press (the page was open when the project became
   act(() => tombol.click());
   await act(() => new Promise((r) => setTimeout(r, 30)));
   expect(a.kirim).toHaveLength(0);
+});
+const tekanMulai = async (a: Serentak, ubah: () => void) => {
+  const u = userEvent.setup();
+  buka(a);
+  const pilihan = await screen.findByLabelText("Barang untuk uji");
+  await u.selectOptions(pilihan, within(pilihan).getByRole("option", { name: /Papan Uji/ }));
+  ubah();
+  await u.click(screen.getByRole("button", { name: "Mulai uji" }));
+};
+const tidakJalan = async (a: Serentak, pesan: string) => {
+  // the run ended: with a message, or (the faulty way) with a result
+  await waitFor(() => expect(screen.queryByText(pesan) ?? screen.queryByTestId("hasil-akhir")).not.toBeNull(), { timeout: 5_000 });
+  expect(a.kirim).toHaveLength(0);
+  expect(screen.getByText(pesan)).toBeTruthy();
+  expect(screen.queryByTestId("hasil-akhir")).toBeNull();
+  expect(await a.riwayatHariIni(CV, 100, 0)).toHaveLength(0);
+};
+it.each(["CV CONTOH JAYA", "GLADI - BUKAN NOTA ASLI"])("guard: the nota header became %j on another device after the page was opened, the press saves nothing", async (namaNota) => {
+  const a = await siapkan();
+  await tekanMulai(a, () => { a.toko.find((t) => t.id === CV)!.namaNota = namaNota; });
+  await tidakJalan(a, "Tanda latihan toko ini sudah berubah. Uji tidak dijalankan.");
+  // the same page, once the header is the practice one again: the next press reads it again and runs
+  a.toko.find((t) => t.id === CV)!.namaNota = TANDA;
+  await userEvent.setup().click(screen.getByRole("button", { name: "Mulai uji" }));
+  await screen.findByTestId("hasil-akhir");
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(screen.queryByText(/Tanda latihan/)).toBeNull();
+});
+it("guard: the store cannot be read at the press, nothing is saved", async () => {
+  const a = await siapkan();
+  let sebelum = 0;
+  await tekanMulai(a, () => { a.sayaPutus = true; sebelum = a.bacaSaya; });
+  await tidakJalan(a, "Toko tidak bisa diperiksa. Uji tidak dijalankan. Coba lagi.");
+  expect(a.bacaSaya).toBeGreaterThan(sebelum);
 });
 it("the page has no menu entry", async () => {
   buka(await siapkan());
@@ -212,7 +257,7 @@ it("requests that fail at the first attempt are sent again with the same key and
   await uji(a);
   expect(gagal()).toEqual([]);
   expect(akhir()).toBe("HASIL: LULUS");
-  expect(bukti("ulang")).toContain("3 dari 14 percobaan pertama gagal. 3 kiriman ulang: simpan bersamaan gagal sekali lalu berhasil saat dikirim ulang (catat untuk agen)");
+  expect(bukti("ulang")).toContain("3 dari 14 percobaan pertama gagal. 3 kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang, paling banyak 1 kali untuk satu permintaan (catat untuk agen)");
   expect(a.kirim).toHaveLength(17);
   expect(a.kirim[2]!.kunci).toBe(a.kirim[1]!.kunci);     // the resend carries the key and the payload of the first attempt
   expect(a.kirim[2]!.muatan).toEqual(a.kirim[1]!.muatan);
@@ -221,17 +266,48 @@ it("requests that fail at the first attempt are sent again with the same key and
   expect(bukti("stok")).toContain("terbaca 21 lembar");
   expect(screen.getAllByTestId("permintaan-uji")[1]!.textContent).toContain("tanpa jawaban (other: could not serialize access)");
 });
-it("a request without any answer is given up after 5 resends and the run ends GAGAL", async () => {
+it("a request without any answer is given up after 8 resends and the run ends GAGAL", async () => {
   const a = await siapkan();
   let kunci = "";
   a.atur = (x) => { if (x.ke === 1) kunci = x.kunci; return x.kunci === kunci ? "hilang" : undefined; };
   await uji(a);
-  expect(a.kirim.filter((x) => x.kunci === kunci)).toHaveLength(6);
+  expect(a.kirim.filter((x) => x.kunci === kunci)).toHaveLength(9);
   expect(akhir()).toBe("HASIL: GAGAL");
   expect(gagal()).toEqual(["permintaan", "ulang"]);   // what was saved still adds up: 12 notas, 18 units
   expect(bukti("permintaan")).toContain("13 dari 14 permintaan berhasil, 12 nota berbeda");
-  expect(bukti("ulang")).toContain("5 kiriman ulang, dan ada permintaan yang tidak berhasil");
+  expect(bukti("ulang")).toContain("8 kiriman ulang, dan ada permintaan yang tidak berhasil");
   expect(screen.getAllByTestId("permintaan-uji")[0]!.textContent).toContain("Tidak ada jawaban");
+});
+it("a request that needs 7 resends still ends LULUS, and the line says how often one request was sent again", async () => {
+  const a = await siapkan();
+  // the 1st request is lost 7 times, the 2nd once
+  const hilang = new Map<string, number>();
+  a.atur = (x) => {
+    if (x.ke <= 2) hilang.set(x.kunci, x.ke === 1 ? 7 : 1);
+    const sisa = hilang.get(x.kunci) ?? 0;
+    hilang.set(x.kunci, sisa - 1);
+    return sisa > 0 ? "hilang" : undefined;
+  };
+  await uji(a);
+  expect(akhir()).toBe("HASIL: LULUS");
+  expect(bukti("ulang")).toContain("2 dari 14 percobaan pertama gagal. 8 kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang, paling banyak 7 kali untuk satu permintaan (catat untuk agen)");
+});
+it("without the tests' own setting a resend waits 300 ms plus the sender's random 0-500 ms, so requests that failed together do not come back together", async () => {
+  delete pengaturanUji.acak;
+  const a = await siapkan();
+  // round A only: both first attempts fail at the same commit; one draws nearly nothing, the other nearly everything
+  a.atur = (x) => (x.ke <= 2 ? "hilang" : undefined);
+  const undian = [0, 0.9];
+  buka(a);
+  const u = userEvent.setup();
+  const pilihan = await screen.findByLabelText("Barang untuk uji");
+  await u.selectOptions(pilihan, within(pilihan).getByRole("option", { name: /Papan Uji/ }));
+  vi.spyOn(Math, "random").mockImplementation(() => undian.shift() ?? 0);
+  await u.click(screen.getByRole("button", { name: "Mulai uji" }));
+  await screen.findByTestId("hasil-akhir", undefined, { timeout: 10_000 });
+  const [pertama, kedua] = [a.kirim[2]!, a.kirim[3]!];
+  expect(kedua.pada - pertama.pada).toBeGreaterThan(350);   // 450 ms apart
+  expect(akhir()).toBe("HASIL: LULUS");
 });
 it("a refusal is final: not sent again, shown with its code, GAGAL", async () => {
   const a = await siapkan();

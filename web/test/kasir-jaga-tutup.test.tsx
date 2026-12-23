@@ -9,6 +9,7 @@ import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { useJagaTutup } from "../src/komponen/useJagaTutup.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, TOKO2 } from "./bantu.ts";
 
@@ -132,3 +133,19 @@ it("another page of the app: the kept cart is still guarded; the page unmounted:
   layar.unmount();
   bebas();
 }, 40_000);
+
+it("two users of the hook at once (the kept Kasir and another page): either one going off leaves the other's guard", () => {
+  const Pemakai = ({ jaga }: { jaga: boolean }) => { useJagaTutup(jaga); return null; };
+  const dua = (a: boolean, b: boolean) => <><Pemakai jaga={a} /><Pemakai jaga={b} /></>;
+  const layar = render(dua(true, false));   // a line in the cart
+  dijaga();
+  layar.rerender(dua(true, true));          // the other page guards too
+  expect(browserBertanya()).toBe(true);
+  layar.rerender(dua(true, false));         // the other page is done, the cart is still there
+  dijaga();
+  layar.rerender(dua(true, true));
+  layar.rerender(dua(false, true));         // the cart is emptied while the other page still guards
+  dijaga();
+  layar.rerender(dua(false, false));
+  bebas();
+});

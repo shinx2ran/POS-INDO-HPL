@@ -43,8 +43,13 @@ const RONDE_C = 1;
 const JUMLAH_NOTA = RONDE_A.length + RONDE_B.length + 1;
 const JUMLAH_PERMINTAAN = JUMLAH_NOTA + 1;
 const JUMLAH_SATUAN = [...RONDE_A, ...RONDE_B, RONDE_C].reduce((a, q) => a + q, 0);
-/** At most 5 resends, 300 ms apart (not the till's 1, 2 and 4 s: nobody waits here, and what counts is that a resend was needed). */
-const OPSI: OpsiKirim = { jeda: [300, 300, 300, 300, 300], acak: () => 0 };
+/**
+ * [rev 3.56] At most 8 resends, 300 ms apart (not the till's 1, 2 and 4 s: nobody waits here, and what counts is that a resend was needed), each
+ * plus the sender's own random 0-500 ms: under REPEATABLE READ all that lose fail at the same commit, and without it they come back together and lose again.
+ */
+const OPSI: OpsiKirim = { jeda: Array<number>(8).fill(300) };
+/** Tests only: a fixed `acak` makes the waits above short and the same every time. The app never sets it. */
+export const pengaturanUji: Pick<OpsiKirim, "acak"> = {};
 const HALAMAN = 1000;
 
 interface BarangUji { s: BarisKatalog; stok: bigint }
@@ -108,7 +113,7 @@ async function kirimSatu(adapter: Adapter, toko: string, ronde: Ronde, s: BarisK
       }
     },
   });
-  const h = await kirimAksi<{ nota: NotaLengkap }>(perekam, "simpan_nota", toko, kunci, muatan, OPSI);
+  const h = await kirimAksi<{ nota: NotaLengkap }>(perekam, "simpan_nota", toko, kunci, muatan, { ...OPSI, ...pengaturanUji });
   // an attempt without an error of its own was given up by kirimAksi after its time limit
   const gagal = (h.jenis === "jawaban" ? catatan.slice(0, -1) : catatan).map((x) => x ?? "waktu habis menunggu jawaban");
   const jawaban = h.jenis === "jawaban" ? h.jawaban : null;
@@ -159,6 +164,7 @@ function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok
   const stok = (m: bigint) => `${qtyTampil(milliKeTeks(m))} ${s.satuanDasar}`;
   const gagalPertama = permintaan.filter((p) => p.gagal.length > 0).length;
   const ulang = permintaan.reduce((a, p) => a + Math.max(0, p.percobaan - 1), 0);
+  const ulangTerbanyak = Math.max(...permintaan.map((p) => p.percobaan - 1));
   const gantiLaci = sesudah.sesi !== null && sesudah.sesi.sesiKasId !== sebelum.sesi.sesiKasId;
   const TAK_TERBACA = "tidak bisa dibaca setelah uji";
   return [
@@ -178,7 +184,7 @@ function periksaHasil(permintaan: Permintaan[], s: BarisKatalog, sebelum: { stok
       isi: `${gagalPertama} dari ${JUMLAH_PERMINTAAN} percobaan pertama gagal. ${
         !semuaOk ? `${ulang} kiriman ulang, dan ada permintaan yang tidak berhasil (catat untuk agen)`
           : ulang === 0 ? "0 kiriman ulang: basis data melayani simpan bersamaan tanpa gagal"
-            : `${ulang} kiriman ulang: simpan bersamaan gagal sekali lalu berhasil saat dikirim ulang (catat untuk agen)`}` },
+            : `${ulang} kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang, paling banyak ${ulangTerbanyak} kali untuk satu permintaan (catat untuk agen)`}` },
   ];
 }
 
@@ -250,12 +256,17 @@ function UjiToko({ anggota }: { anggota: Keanggotaan }) {
   useEffect(() => { void muat(); }, [muat]);
 
   const jalankan = async () => {
-    // the guard once more, at the moment of the press
-    if (!bolehUji(anggota)) return;
     setHasil(null);
     setPesan(null);
-    setLangkah("Membaca stok dan laci sebelum uji");
     const masih = () => terpasang.current;
+    // [rev 3.56] the guard once more, at the moment of the press, on the membership as the database has it now: the one of the context was read
+    // at sign-in, and the store's nota header may have been changed since then on another device
+    setLangkah("Memeriksa toko");
+    const saya = await bacaDenganUlang(() => adapter.siapaSaya(), masih);
+    if (!masih()) return;
+    if (!saya.ok) return setPesan("Toko tidak bisa diperiksa. Uji tidak dijalankan. Coba lagi.");
+    if (!bolehUji(saya.nilai?.keanggotaan.find((k) => k.toko.id === toko) ?? null)) return setPesan("Tanda latihan toko ini sudah berubah. Uji tidak dijalankan.");
+    setLangkah("Membaca stok dan laci sebelum uji");
     const bacaDua = () => Promise.all([bacaDenganUlang(() => bacaKatalog(adapter, toko), masih), bacaDenganUlang(() => adapter.sesiKasAktif(toko), masih)]);
     const [b0, l0] = await bacaDua();
     if (!masih()) return;

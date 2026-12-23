@@ -9,7 +9,10 @@ const tanya = (e: BeforeUnloadEvent): void => { e.preventDefault(); e.returnValu
 export function useJagaTutup(jaga: boolean): void {
   useEffect(() => {
     if (!jaga) return;
-    window.addEventListener("beforeunload", tanya);
-    return () => window.removeEventListener("beforeunload", tanya);
+    // [rev 3.56] a function of its own for each user of the hook: the browser keeps one function only once, so with a shared one the first user
+    // to go off also took away the guard of the other (the kept Kasir and "Uji simpan serentak")
+    const f = (e: BeforeUnloadEvent): void => tanya(e);
+    window.addEventListener("beforeunload", f);
+    return () => window.removeEventListener("beforeunload", f);
   }, [jaga]);
 }
