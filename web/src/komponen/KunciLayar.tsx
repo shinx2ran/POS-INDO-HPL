@@ -9,10 +9,13 @@
 // Unlocking or taking over with a PIN waits for the PIN phase's lock-screen design (12.3 #13).
 // [rev 3.56] Keluar asks first while a sale of the signed-in user has an unknown outcome on this device (data/ragu.ts), as the
 // Keluar of the top bar does. The screen stays locked while it asks: checking the nota needs the password, signing out does not.
+// The question shows only while such a sale exists (it goes when the record goes, here or in another tab) and never outlives the lock
+// it was asked on. The keyboard always has somewhere to go: when the question opens or closes the focus is put in the password box
+// (the button that had it is gone), and a key pressed while the focus is outside the card puts it there too.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GalatMasuk } from "../data/adapter.ts";
 import { aktifTersimpan, KUNCI_LAYAR, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan } from "../data/kunciLayar.ts";
-import { adaRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
+import { adaRagu, dengarRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { useApp } from "../konteks.tsx";
 import { PesanInfo, Tombol } from "./umum.tsx";
 
@@ -36,6 +39,8 @@ export function KunciLayar() {
   const [tanyaKeluar, setTanyaKeluar] = useState(false);
   const terakhir = useRef(Date.now());
   const form = useRef<HTMLFormElement>(null);
+  const kotakSandi = useRef<HTMLInputElement>(null);
+  const [, tik] = useState(0);
 
   const kunci = useCallback(() => {
     setTerkunci(true);
@@ -81,11 +86,27 @@ export function KunciLayar() {
     // typing in the lock's own field keeps its default action (the text, Enter submits the form)
     const tahan = (e: KeyboardEvent) => {
       e.stopPropagation();
-      if (!(e.target instanceof Node && form.current?.contains(e.target))) e.preventDefault();
+      if (e.target instanceof Node && form.current?.contains(e.target)) return;
+      e.preventDefault();
+      // [rev 3.56] the focus is outside the card (on the page body): this key does nothing, the next ones go to the password box
+      kotakSandi.current?.focus();
     };
     window.addEventListener("keydown", tahan, { capture: true });
     return () => window.removeEventListener("keydown", tahan, { capture: true });
   }, [terkunci]);
+
+  // [rev 3.56] The question belongs to the lock it was asked on: a lock opened in any way (here, or by another tab) starts the next one plain.
+  useEffect(() => { if (!terkunci) setTanyaKeluar(false); }, [terkunci]);
+  // ... and it shows only while a sale is in doubt: drawn again when a record goes, here or in another tab
+  useEffect(() => (terkunci ? dengarRagu(() => tik((x) => x + 1)) : undefined), [terkunci]);
+  const tanya = tanyaKeluar && adaRagu(uid);
+  // [rev 3.56] The question opened or closed: the button that was pressed is gone, so the focus would be on the page body, where the
+  // lock takes every key. It goes to the password box (the message says to type the password; Tab from there reaches the buttons).
+  const tanyaLalu = useRef(tanya);
+  useEffect(() => {
+    if (tanyaLalu.current !== tanya && terkunci) kotakSandi.current?.focus();
+    tanyaLalu.current = tanya;
+  }, [tanya, terkunci]);
 
   if (!terkunci) return null;
 
@@ -120,12 +141,12 @@ export function KunciLayar() {
         <h1 className="text-center text-xl font-bold text-blue-900">{TEKS_TERKUNCI}</h1>
         <p className="text-center text-sm text-slate-600">{saya?.nama} · {tokoAktif?.toko.nama}</p>
         <label className="flex flex-col text-sm">{TEKS_BUKA_KUNCI}
-          <input aria-label="Sandi" type="password" autoComplete="current-password" autoFocus className="rounded border border-slate-300 px-2 py-2"
+          <input ref={kotakSandi} aria-label="Sandi" type="password" autoComplete="current-password" autoFocus className="rounded border border-slate-300 px-2 py-2"
             value={sandi} onChange={(e) => setSandi(e.target.value)} />
         </label>
         {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
         <button type="submit" disabled={sibuk} className="rounded bg-blue-800 px-3 py-2 font-semibold text-white disabled:bg-slate-400">Buka</button>
-        {tanyaKeluar ? (
+        {tanya ? (
           <>
             <PesanInfo warna="kuning">{PESAN_KELUAR_RAGU} Buka kunci dengan sandi untuk memeriksanya di Kasir.</PesanInfo>
             <div className="flex gap-2">

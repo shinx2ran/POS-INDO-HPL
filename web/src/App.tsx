@@ -1,9 +1,9 @@
 // Routes and the sign-in gate (7.1): nothing but the sign-in screen until Firebase Auth knows the user
 // and SiapaSaya has answered.
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import type { Adapter } from "./data/adapter.ts";
-import { adaRagu, PESAN_KELUAR_RAGU } from "./data/ragu.ts";
+import { adaRagu, dengarRagu, PESAN_KELUAR_RAGU } from "./data/ragu.ts";
 import { adalahAdmin, Kerangka } from "./komponen/Kerangka.tsx";
 import { BannerKoneksi, PesanInfo, Tombol } from "./komponen/umum.tsx";
 import { PenyediaApp, useApp } from "./konteks.tsx";
@@ -57,10 +57,15 @@ function Gerbang({ children }: { children: ReactNode }) {
   // [rev 3.56] Keluar pressed while a sale of this user has an unknown outcome (data/ragu.ts): the uid it was asked for, so the
   // question never shows to the next user
   const [tanyaKeluar, setTanyaKeluar] = useState<string | null>(null);
+  // [rev 3.56] ... and it does not outlive the page it was asked on (the app loaded after "Coba lagi"), and shows only while such a
+  // sale exists: drawn again when a record goes, here or in another tab
+  const [, tik] = useState(0);
+  useEffect(() => { if (saya) setTanyaKeluar(null); }, [saya]);
+  useEffect(() => dengarRagu(() => tik((x) => x + 1)), []);
   if (auth === undefined) return <p className="p-6 text-center text-slate-500">Memuat…</p>;
   if (auth === null) return <Masuk />;
   if (!saya) {
-    const tanya = tanyaKeluar === auth.uid;
+    const tanya = tanyaKeluar === auth.uid && adaRagu(auth.uid);
     const keluar = () => { setTanyaKeluar(null); void adapter.keluar(); };
     return (
       <div className="flex min-h-screen flex-col">

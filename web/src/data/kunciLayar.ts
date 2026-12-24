@@ -5,6 +5,9 @@
 // Only typing the password clears them: the lock's own Buka, or the sign-in form of this tab (a mark in this
 // tab's sessionStorage, set before the sign-in starts, read once by the lock when it mounts). Signing out does
 // not, so signing out in one tab never opens a locked one.
+// [rev 3.56] A write the browser refuses (storage full, or not allowed) is left out without an error, as data/ragu.ts does: the
+// right password must still open the lock, and a lock or an activity time that could not be written only means that a reload goes
+// by the last time that was written (older, so locked sooner, never later).
 
 /** The uid whose screen is locked. */
 export const KUNCI_LAYAR = "pos:terkunci";
@@ -18,8 +21,10 @@ export function terkunciTersimpan(uid: string): boolean {
 }
 
 export function simpanTerkunci(uid: string | null): void {
-  if (uid) simpan()?.setItem(KUNCI_LAYAR, uid);
-  else simpan()?.removeItem(KUNCI_LAYAR);
+  try {
+    if (uid) simpan()?.setItem(KUNCI_LAYAR, uid);
+    else simpan()?.removeItem(KUNCI_LAYAR);
+  } catch { /* refused by the browser: see the note at the top */ }
 }
 
 export function aktifTersimpan(uid: string): number | null {
@@ -32,7 +37,9 @@ export function aktifTersimpan(uid: string): number | null {
 }
 
 export function simpanAktif(uid: string, waktu: number): void {
-  simpan()?.setItem(AKTIF_LAYAR, JSON.stringify({ uid, waktu }));
+  try {
+    simpan()?.setItem(AKTIF_LAYAR, JSON.stringify({ uid, waktu }));
+  } catch { /* refused by the browser: see the note at the top */ }
 }
 
 const BARU_MASUK = "pos:baru-masuk";
@@ -40,8 +47,10 @@ const BARU_MASUK = "pos:baru-masuk";
 /** The sign-in form of this tab is about to check the password (true), or it failed (false). */
 export function tandaiBaruMasuk(ya: boolean): void {
   if (typeof sessionStorage === "undefined") return;
-  if (ya) sessionStorage.setItem(BARU_MASUK, "1");
-  else sessionStorage.removeItem(BARU_MASUK);
+  try {
+    if (ya) sessionStorage.setItem(BARU_MASUK, "1");
+    else sessionStorage.removeItem(BARU_MASUK);
+  } catch { /* refused by the browser: the lock then keeps its state after this sign-in, the safe side */ }
 }
 
 /**
