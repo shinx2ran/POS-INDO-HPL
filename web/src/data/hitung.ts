@@ -128,14 +128,47 @@ export function ukurSelisihJam(waktuServer: string | undefined, dikirim: number,
   return Math.abs(selisih) <= SELISIH_JAM_MAKS_MS ? selisih : undefined;
 }
 
+/**
+ * [rev 3.56] The phone's two clocks (ms) at one moment: `dinding` is the wall clock, which can be moved at any time; `monoton` only runs on,
+ * whatever is done to the wall clock, but on many phones it stands still while the phone sleeps. Since the offset was measured the two can have
+ * run apart in two ways. The wall clock fell behind: it was set back, for certain (`mundur`, 0 or less). The wall clock got ahead: it was set
+ * forward, or the phone slept (`maju`, 0 or more; see `majukanJam` and `geserJam`). Both live in memory: a page loaded again measures anew. A
+ * browser without performance.now() has no second clock: both then stay 0.
+ */
+export interface AcuanJam { dinding: number; monoton: number; mundur: number; maju: number }
+export const acuanJam = (): AcuanJam => {
+  const dinding = Date.now();
+  return { dinding, monoton: typeof performance === "undefined" ? dinding : performance.now(), mundur: 0, maju: 0 };
+};
+/**
+ * [rev 3.56] The reference taken on to now. `tampak` = the page was visible all the time since `a`. When it was not, the phone may have slept:
+ * a wall clock that got ahead then counts as no move (the measured offset stands). A wall clock that fell behind was set back in any case.
+ */
+export const majukanJam = (a: AcuanJam, tampak: boolean): AcuanJam => {
+  const kini = acuanJam();
+  const beda = (kini.dinding - a.dinding) - (kini.monoton - a.monoton);
+  return { ...kini, mundur: a.mundur + Math.min(beda, 0), maju: a.maju + (tampak ? Math.max(beda, 0) : 0) };
+};
+/**
+ * [rev 3.56] How far the wall clock was moved since the offset `terukur` (server minus phone) was measured (+ = set forward). Set back counts in
+ * full. Set forward counts only as far as the clock was slow: a slow clock that jumps ahead was corrected (the phone took network time), but a
+ * clock that was right does not jump ahead by itself. What looks like that is a sleep the page was not told of (a visibility event that came late
+ * or not at all), and counting it would date every row typed afterwards too early by the length of that sleep, on a phone whose clock is right.
+ */
+export const geserJam = (a: AcuanJam, terukur: number): number => a.mundur + Math.min(a.maju, Math.max(terukur - a.mundur, 0));
+
 /** [rev 3.56] When something was typed: the phone's clock at that moment and the offset in force then (server minus phone;
  *  absent = none was measured yet). The two stay together: a later measurement never re-dates what was typed before it. */
 export interface WaktuKetik {
   pada: string;
   selisih_jam_ms?: number;
 }
-export const waktuKetik = (selisih: number | undefined): WaktuKetik =>
-  ({ pada: new Date().toISOString(), ...(selisih === undefined ? {} : { selisih_jam_ms: selisih }) });
+/** Now, with the offset in force: the measured one (`terukur`) less what the wall clock was moved since (`jam`: the reference of that measurement). */
+export const waktuKetik = (terukur: number | undefined, jam: AcuanJam | null): WaktuKetik => {
+  const pada = new Date().toISOString();
+  if (terukur === undefined) return { pada };
+  return { pada, selisih_jam_ms: Math.round(terukur - (jam ? geserJam(majukanJam(jam, true), terukur) : 0)) };
+};
 /** `w` with the given offset when it has none of its own. */
 const lengkapi = <T extends WaktuKetik>(w: T, selisih: number | undefined): T =>
   (w.selisih_jam_ms !== undefined || selisih === undefined ? w : { ...w, selisih_jam_ms: selisih });
@@ -170,8 +203,8 @@ export function sidikKode(kode: string): string {
 export const AWALAN_DAFTAR = "pos:hitung:daftar:";
 export const kunciSimpanan = (kode: string): string => `${AWALAN_DAFTAR}${sidikKode(kode)}`;
 
-/** One typed count: the item, its area, the unit and the text as typed; `pada` is when it was last typed (an entry of the
- *  chat: when its message was written). */
+/** One typed count: the item, its area, the unit and the text as typed; `pada` is when its quantity was last typed (an entry
+ *  of the chat: when its message was written). Choosing another unit does not move it. */
 export interface IsianHitung extends WaktuKetik {
   area: string;
   barang_id: string;
@@ -333,11 +366,13 @@ export function bacaIsian(x: IsianHitung, b: BarangTautanHitung): HasilQty {
 }
 
 /** [rev 3.56] The one offset of a send: the newest measured. When the clock is now too far off to measure (over 24 hours),
- *  any row's own offset will do as long as every row has one; else none is sent and the database marks the rows. */
+ *  any row's own offset will do as long as every row has one (one over 24 hours is refused by the database, so then 0: the
+ *  rows' times are made to fit whatever is sent); else none is sent and the database marks the rows. */
 export function selisihKirim(isian: IsianHitung[], terukur: number | undefined): number | undefined {
   if (terukur !== undefined) return terukur;
   const waktu = isian.filter((x) => x.teks.trim() !== "").flatMap((x): WaktuKetik[] => x.bagian ?? [x]);
-  return waktu.every((w) => w.selisih_jam_ms !== undefined) ? waktu.at(-1)?.selisih_jam_ms : undefined;
+  if (waktu.length === 0 || waktu.some((w) => w.selisih_jam_ms === undefined)) return undefined;
+  return waktu.map((w) => w.selisih_jam_ms!).filter((s) => Math.abs(s) <= SELISIH_JAM_MAKS_MS).at(-1) ?? 0;
 }
 
 /** The rows of kirim_hitung from the typed list; null when an entry is not valid yet or the list is empty.

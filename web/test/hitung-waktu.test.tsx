@@ -1,8 +1,9 @@
 // [rev 3.56] The count-link phone page (4.9): the time each row is sent with. A chat entry has the time its message was
 // written, whenever a card or question is tapped; a row keeps the clock offset in force when it was typed, whatever is
 // measured later; "Tambah" sends both parts, each with its own time. `ke(n)` puts the server's clock n minutes after the
-// start; `geser` is how far the phone's clock is ahead of it. Fake backend only; every name is invented.
-import { render, screen, waitFor, within } from "@testing-library/react";
+// start; `geser` is how far the phone's clock is ahead of it; the phone's monotonic clock (performance.now()) runs with the
+// server's clock whatever `geser` does, and stands still while the phone sleeps (`tidur`). Fake backend only; every name is invented.
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,8 @@ const LEM = "Lem Kuning 1 kg";
 const MENIT = 60_000;
 let server = 0;
 let geser = 0;
+/** how long the phone has slept, in ms */
+let tidur = 0;
 const ke = (menit: number) => {
   server = SEKARANG.getTime() + menit * MENIT;
   vi.setSystemTime(server + geser);
@@ -26,7 +29,9 @@ const ke = (menit: number) => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   geser = 0;
+  tidur = 0;
   ke(0);
+  vi.spyOn(performance, "now").mockImplementation(() => 5_000 + server - SEKARANG.getTime() - tidur);
   pengaturanHitung.jeda = [1, 1, 1];
   pengaturanHitung.acak = () => 0;
 });
@@ -418,5 +423,315 @@ describe("\"Tambah\" keeps both times (kO-4)", () => {
     await jawab(u, "Tambah");
     await kirim(u);
     expect(diterima(a)).toEqual([["10", 0], ["2", 40]]);
+  });
+});
+
+describe("the phone's clock is moved while the page stays open (O8-1)", () => {
+  const layarPonsel = (keadaan: "visible" | "hidden") => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(keadaan);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  };
+
+  it("60 minutes slow at the open, right from minute 30, 10 typed at minute 40, a reload: the row is dated minute 40", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    geser = -60 * MENIT;
+    ke(0);
+    const h = halaman(a);
+    await jumlah(HPL);
+    geser = 0;
+    ke(30);
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(45);
+    h.unmount();
+    halaman(a);
+    await jumlah(HPL);
+    ke(110);
+    await kirim(u);
+    expect(p[0]!.selisih_jam_ms).toBe(0);
+    expect(diterima(a)).toEqual([["10", 40]]);
+    expect(screen.queryByText(/Jam ponsel tidak cocok/)).toBeNull();
+  });
+
+  it("the same without the reload; a row typed before the correction keeps its own time", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = -60 * MENIT;
+    ke(0);
+    halaman(a);
+    await jumlah(HPL);
+    ke(10);
+    await u.type(await jumlah(LEM), "2");
+    geser = 0;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["2", 10], ["10", 40]]);
+  });
+
+  it.each([false, true])("60 minutes fast at the open, set back at minute 30, 10 typed at minute 40 (a reload: %s)", async (muat) => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = 60 * MENIT;
+    ke(0);
+    const h = halaman(a);
+    await jumlah(HPL);
+    geser = 0;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(45);
+    if (muat) { h.unmount(); halaman(a); await jumlah(HPL); }
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["10", 40]]);
+    expect(screen.queryByText(/Jam ponsel tidak cocok/)).toBeNull();
+  });
+
+  it("a chat message written after the correction", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = -60 * MENIT;
+    ke(0);
+    halaman(a);
+    await keChat(u);
+    geser = 0;
+    ke(40);
+    await tulis(u, "gudang\nHPL-0001 10");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["10", 40]]);
+  });
+
+  it("a move that leaves the clock at most 2 minutes off counts as none, as in the database", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    halaman(a);
+    await jumlah(HPL);
+    geser = 1.5 * MENIT;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(110);
+    await kirim(u);
+    expect(dikirim(p)).toEqual([["10", 41.5]]);
+    expect(diterima(a)).toEqual([["10", 41.5]]);
+  });
+
+  it("the phone slept 60 minutes with the screen off (its monotonic clock stood still): the clock was not moved, no row is", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    halaman(a);
+    await u.type(await jumlah(LEM), "2");
+    ke(5);
+    layarPonsel("hidden");
+    tidur = 60 * MENIT;
+    ke(65);
+    layarPonsel("visible");
+    ke(70);
+    await u.type(await jumlah(HPL), "7");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["2", 0], ["7", 70]]);
+  });
+
+  it("set back while the screen was off: a sleep cannot look like that, so the row is right", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = 60 * MENIT;
+    ke(0);
+    halaman(a);
+    await jumlah(HPL);
+    ke(5);
+    layarPonsel("hidden");
+    geser = 0;
+    ke(10);
+    layarPonsel("visible");
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["10", 40]]);
+  });
+
+  it("a sleep the page was not told of (no visibility event), the phone's clock right: the row is dated when it was typed", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    halaman(a);
+    await u.type(await jumlah(LEM), "2");
+    ke(5);
+    tidur = 60 * MENIT;
+    ke(70);
+    await u.type(await jumlah(HPL), "7");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["2", 0], ["7", 70]]);
+  });
+
+  it("the hidden event arrives only after the sleep, the phone's clock right: the row is dated when it was typed", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    halaman(a);
+    await jumlah(HPL);
+    tidur = 60 * MENIT;
+    ke(65);
+    layarPonsel("hidden");
+    layarPonsel("visible");
+    ke(70);
+    await u.type(await jumlah(HPL), "7");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["7", 70]]);
+  });
+
+  it("60 minutes slow at the open, right from minute 30, and a sleep of 20 minutes the page was not told of: only the correction counts", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = -60 * MENIT;
+    ke(0);
+    halaman(a);
+    await jumlah(HPL);
+    geser = 0;
+    tidur = 20 * MENIT;
+    ke(60);
+    await u.type(await jumlah(HPL), "10");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["10", 60]]);
+  });
+
+  it("the phone's clock right at the open, then set back 60 minutes, then right again: both moves count", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    halaman(a);
+    await jumlah(HPL);
+    geser = -60 * MENIT;
+    ke(20);
+    await u.type(await jumlah(LEM), "2");
+    geser = 0;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(110);
+    await kirim(u);
+    expect(diterima(a)).toEqual([["2", 20], ["10", 40]]);
+  });
+
+  it("a clock that was right and is set FORWARD 60 minutes with the page open is not followed (it reads like a sleep): the row keeps the phone's time", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    halaman(a);
+    await jumlah(HPL);
+    geser = 60 * MENIT;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    ke(45);
+    await kirim(u);
+    // dated minute 100 by the phone, which is after the arrival: the database takes the arrival and marks the row
+    expect(diterima(a)).toEqual([["10", 45]]);
+    expect(a.hitung.kiriman.at(-1)!.selisih_jam_ms).toBe(0);
+  });
+
+  it("the clock is set back 3 days while the page is open, then a reload: the send carries an offset the database takes, the row its true time", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    const h = halaman(a);
+    await jumlah(HPL);
+    geser = -3 * 24 * 60 * MENIT;
+    ke(40);
+    await u.type(await jumlah(HPL), "10");
+    h.unmount();
+    halaman(a);
+    await jumlah(HPL);
+    ke(110);
+    await kirim(u);
+    expect(Math.abs(p[0]!.selisih_jam_ms!)).toBeLessThanOrEqual(24 * 60 * MENIT);
+    expect(diterima(a)).toEqual([["10", 40]]);
+  });
+
+  it("a browser without performance.now(): the offset measured at the open is used, as before", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    geser = -60 * MENIT;
+    ke(0);
+    vi.stubGlobal("performance", undefined);
+    try {
+      halaman(a);
+      await jumlah(HPL);
+      ke(40);
+      await u.type(await jumlah(HPL), "10");
+      expect(simpanan().isian.map((x) => [x.teks, x.selisih_jam_ms])).toEqual([["10", 60 * MENIT]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("choosing another unit is not a count (O8-2)", () => {
+  /** Chooses the other unit of the item in the list. */
+  const gantiSatuan = async (u: U, nama: string) => {
+    const s = screen.getByLabelText<HTMLSelectElement>(`Satuan ${nama}`);
+    const lain = [...s.options].find((o) => o.value !== s.value)!.value;
+    await u.selectOptions(s, lain);
+    return lain;
+  };
+
+  it("10 typed at minute 0, only the unit chosen at minute 40: sent as minute 0 in the new unit; a quantity typed later is timed anew", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    halaman(a);
+    await u.type(await jumlah(LEM), "10");
+    ke(40);
+    const satuan = await gantiSatuan(u, LEM);
+    expect(simpanan().isian.map((x) => [x.teks, menit(x.pada), x.satuan_jual_id])).toEqual([["10", 0, satuan]]);
+    ke(50);
+    await gantiSatuan(u, LEM);
+    await u.type(await jumlah(LEM), "5");
+    expect(simpanan().isian.map((x) => [x.teks, menit(x.pada)])).toEqual([["105", 50]]);
+    ke(60);
+    await gantiSatuan(u, LEM);
+    await kirim(u);
+    expect(dikirim(p)).toEqual([["105", 50]]);
+    expect(p[0]!.baris[0]!.satuan_jual_id).toBe(satuan);
+  });
+
+  it("the row keeps the clock offset of its typing, and the parts of a \"Tambah\" stay two rows", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    geser = -60 * MENIT;
+    ke(0);
+    halaman(a);
+    await keChat(u);
+    await tulis(u, "gudang\nLEM-0001 10");
+    ke(20);
+    await tulis(u, "LEM-0001 2");
+    await jawab(u, "Tambah");
+    await keDaftar(u);
+    await u.click(screen.getByRole("button", { name: "Gudang" }));
+    geser = 0;
+    ke(40);
+    const satuan = await gantiSatuan(u, LEM);
+    expect((await jumlah(LEM)).value).toBe("12");
+    await kirim(u);
+    expect(diterima(a)).toEqual([["10", 0], ["2", 20]]);
+    expect(p[0]!.baris.map((b) => b.satuan_jual_id)).toEqual([satuan, satuan]);
+  });
+
+  it("a unit chosen before any quantity: the quantity has the time it is typed", async () => {
+    const u = userEvent.setup();
+    const a = adapter();
+    const p = rekam(a);
+    halaman(a);
+    await jumlah(LEM);
+    const satuan = await gantiSatuan(u, LEM);
+    ke(40);
+    await u.type(await jumlah(LEM), "3");
+    await kirim(u);
+    expect(dikirim(p)).toEqual([["3", 40]]);
+    expect(p[0]!.baris[0]!.satuan_jual_id).toBe(satuan);
   });
 });

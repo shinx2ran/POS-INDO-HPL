@@ -13,9 +13,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import {
-  adaTanpaSelisih, BATAS_BARIS_KIRIM, bacaIsian, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, denganTambahan, gabungDaftar,
+  type AcuanJam, acuanJam, adaTanpaSelisih, BATAS_BARIS_KIRIM, bacaIsian, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung,
+  daftarTautanLain, denganTambahan, gabungDaftar,
   hapusKunci, hapusSimpanan, type InfoTautanHitung, isianBerselisih, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan,
-  type KirimTertunda, kunciSimpanan,
+  type KirimTertunda, kunciSimpanan, majukanJam,
   type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, selisihKirim, simpanKode,
   type Simpanan, simpananBerselisih, simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurSelisihJam, waktuKetik, type WaktuKetik,
 } from "../data/hitung.ts";
@@ -96,6 +97,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const simpananRef = useRef(simpanan);
   simpananRef.current = simpanan;
   const metaRef = useRef<MetaTautan | null>(null);
+  /** [rev 3.56] the phone's two clocks when the offset in metaRef was measured, taken on at each change of visibility */
+  const jamRef = useRef<AcuanJam | null>(null);
+  const waktuKini = useCallback((): WaktuKetik => waktuKetik(metaRef.current?.selisih_jam_ms, jamRef.current), []);
 
   // The fragment never stays in the address bar (a screenshot or a shared page address would carry the code).
   useEffect(() => {
@@ -109,6 +113,15 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     return () => {
       hidup.current = false;
     };
+  }, []);
+
+  // [rev 3.56] What the two clocks say is judged apart for the time the page was visible and the time it was hidden (the phone may have slept)
+  useEffect(() => {
+    const ubah = () => {
+      if (jamRef.current) jamRef.current = majukanJam(jamRef.current, document.visibilityState !== "visible");
+    };
+    document.addEventListener("visibilitychange", ubah);
+    return () => document.removeEventListener("visibilitychange", ubah);
   }, []);
 
   /** The list as it is now, in the ref at once (a send reads it before React has rendered) and in the state. */
@@ -147,7 +160,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       try {
         const dikirim = Date.now();
         const h = await adapter.bukaTautanHitung(kode, perangkat);
-        const tiba = Date.now();
+        const jam = acuanJam();
+        const tiba = jam.dinding;
         if (batal) return;
         if (h.jawaban.ok && h.jawaban.data) {
           const info = h.jawaban.data.tautan;
@@ -158,6 +172,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area, stok_opname_id: info.stok_opname_id,
             ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }) };
           metaRef.current = meta;
+          jamRef.current = jam;
           // [rev 3.56] what was typed before any measurement takes this first one, written at once: a later one is not for it
           if (selisih_jam_ms !== undefined && adaTanpaSelisih(simpananRef.current)) ubahSimpanan((s) => simpananBerselisih(s, selisih_jam_ms));
           setBuka({ s: "ok", info, barang: daftar });
@@ -186,7 +201,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const isianPeta = useMemo(() => new Map(simpanan.isian.map((x) => [kunciIsian(x.area, x.barang_id), x])), [simpanan.isian]);
 
   /** A change of the list drops the made-ready send: the next send is another list and gets its own key.
-   *  [rev 3.56] `saat` is when the chat message of the entry was written; an entry typed in the list is timed now. */
+   *  [rev 3.56] `saat` is when the chat message of the entry was written; an entry typed in the list is timed now. Choosing another
+   *  unit for a quantity that is there is not a count: the entry keeps its time, its clock offset and its parts. */
   const ubahIsian = useCallback((area: string, b: BarangTautanHitung, teks: string, satuanId?: string, saat?: WaktuKetik) => {
     ubahSimpanan((s) => {
       const k = kunciIsian(area, b.barang_id);
@@ -195,13 +211,14 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       const rest = s.isian.filter((x) => kunciIsian(x.area, x.barang_id) !== k);
       // an empty box is dropped, unless its unit was changed: the choice is kept for when the count is typed
       const bawaan = satuan === (satuanAwal(b)?.satuan_jual_id ?? "");
-      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest,
-        { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, ...(saat ?? waktuKetik(metaRef.current?.selisih_jam_ms)), nama: b.nama }];
+      const hanyaSatuan = !saat && lama !== undefined && lama.teks === teks && lama.satuan_jual_id !== satuan;
+      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest, hanyaSatuan ? { ...lama, satuan_jual_id: satuan }
+        : { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, ...(saat ?? waktuKini()), nama: b.nama }];
       return { ...s, isian, kirim: null };
     });
     setKirim({ s: "diam" });
     setCatatanTab(false);
-  }, [ubahSimpanan]);
+  }, [ubahSimpanan, waktuKini]);
 
   /** [rev 3.56] "Tambah": the entry shows the sum and keeps both quantities, each with its own time. */
   const tambahIsian = useCallback((area: string, b: BarangTautanHitung, jumlah: string, tambahan: string, saat: WaktuKetik) => {
@@ -214,7 +231,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   // [rev 3.13] the chat fills the SAME typed list, keyed by item AND area, through the list's own writer
   const obrolan = useObrolan({
     adapter, kode: kode ?? "", perangkat, area: buka.s === "ok" ? buka.info.area : [], daftar: buka.s === "ok" ? buka.barang : [], barang, simpanan,
-    simpananRef, ubahSimpanan, isiEntri: ubahIsian, tambahEntri: tambahIsian, waktuTulis: () => waktuKetik(metaRef.current?.selisih_jam_ms), hidup,
+    simpananRef, ubahSimpanan, isiEntri: ubahIsian, tambahEntri: tambahIsian, waktuTulis: waktuKini, hidup,
   });
 
   const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda, ulangi: (lama: KirimTertunda) => void) => {
