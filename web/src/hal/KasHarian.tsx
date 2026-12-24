@@ -5,6 +5,8 @@
 // One request key per entry (useNiat): kept after a refusal (the form may be edited and sent again, also with the approval
 // the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
 // edited or closed; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
+// [rev 3.56] Once Periksa found nothing recorded, "Buang catatan ini" may drop it. A frozen entry typed for another drawer than the one open now
+// says so: its payload names no drawer (but for the count), so it would be booked in the drawer of now.
 // The entry survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and
 // its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
@@ -12,7 +14,7 @@
 // (pindah_uang dari 'laci' ke 'kas'). A cashier's transfer above batas_kas_keluar_bebas is refused with MUATAN_TIDAK_VALID
 // {kolom: 'persetujuan_id'}; the screen then asks the owner's approval of kind 'pindah_uang' (rincian = the payload without versi) and sends
 // that same payload with the approved persetujuan_id under the same key (the Biaya screen's flow). The owner never needs one.
-import { type Aksi, type Jawaban, panjangCatatan } from "@pos/kontrak";
+import { type Aksi, type DataBukaSesiKas, type Jawaban, panjangCatatan } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { KeadaanLaci, MutasiLaci, SesiKas } from "../data/jenis.ts";
@@ -107,6 +109,20 @@ const AKSI_NIAT: Record<Nama, Aksi> = {
   buka: "buka_sesi_kas", masuk: "catat_kas_masuk", keluar: "catat_kas_keluar", setor: "setor_bank", pindah: "pindah_uang", tutup: "tutup_sesi_kas",
   pemilik: "catat_uang_pemilik",
 };
+
+/** [rev 3.56] The drawer just opened, as the opening's own answer gives it: nothing but its float has been in it yet. */
+function laciBaru(toko: string, data: unknown): KeadaanLaci | null {
+  const x = (data as Partial<DataBukaSesiKas> | null)?.sesi_kas as Partial<DataBukaSesiKas["sesi_kas"]> | undefined;
+  if (!x?.id || !x.tanggal) return null;
+  const modal = Number(x.modal_awal);
+  return {
+    sesi: {
+      tokoId: toko, sesiKasId: x.id, tanggal: x.tanggal, terbuka: true, dibukaOleh: x.dibuka_oleh ?? "", dibukaPada: x.dibuka_pada ?? "", modalAwal: modal, uangSeharusnya: modal,
+      penjualanTunai: 0, pelunasan: 0, kasMasuk: 0, kasKeluar: 0, setorBank: 0, pindah: 0, ditutupPada: null, ditutupOleh: null, uangDihitung: null, selisih: null,
+    },
+    mutasi: [],
+  };
+}
 
 /** Keyed by store: a switch reopens the screen empty, so nothing of the other store's drawer, form or approval dialog stays. */
 export function KasHarian() {
@@ -234,6 +250,8 @@ function KasHarianToko({ toko }: { toko: string }) {
   /** The entry whose outcome is unknown, if any: while there is one, the form is locked and nothing else may be sent. */
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
+  /** [rev 3.56] the request key Periksa found nothing recorded for, until the next send: that entry may be dropped */
+  const [belumAda, setBelumAda] = useState<string | null>(null);
 
   // [rev 3.56] another drawer is on screen than the one the typed amounts are for (another till closed or opened it): the open form and the
   // amounts go. While an entry is frozen or on its way they stay as sent; this then happens as soon as its outcome is known.
@@ -251,16 +269,26 @@ function KasHarianToko({ toko }: { toko: string }) {
     }
   }
 
-  /** Show the ok answer of an entry (also one that landed while this screen was closed). */
-  const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
+  // [rev 3.56] a frozen entry that goes into the drawer open at the moment it is sent. Not the opening, not the count (it names its drawer), not
+  // money of the bank or the office cash. `sesi` undefined: a copy kept by an earlier version of the app, its drawer is not known.
+  const sesiBeku = beku ? (niat.tampilnya(beku) as Tampil | undefined)?.sesi : undefined;
+  const bekuDiLaci = beku !== null && beku !== "buka" && beku !== "tutup" && (niat.tertahan(beku)?.muatan.tempat ?? "laci") === "laci";
+  const bekuLaciLain = bekuDiLaci && sesiLayar !== undefined && sesiBeku !== undefined && sesiBeku !== sesiLayar;
+  // off without a drawer to book it in, and until the drawer is read (whether it is another one is not known before)
+  const bolehUlang = !bekuDiLaci || (sesiLayar !== undefined && !(bekuLaciLain && sesiLayar === null));
+
+  /** Show the ok answer of an entry (also one that landed while this screen was closed). [rev 3.56] `segar`: recorded just now by
+   *  this very send (not an older answer, repeated or found by Periksa). */
+  const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined, segar = false) => {
     // [rev 3.38] an opening that closed the drawer of an earlier day automatically says so (the answer names that day)
     const otomatis = nama === "buka" ? (jawaban.data as { sesi_ditutup_otomatis?: { tanggal?: string } } | null | undefined)?.sesi_ditutup_otomatis : undefined;
     setPesan(otomatis?.tanggal ? `Laci dibuka. Laci tanggal ${tanggalPanjang(otomatis.tanggal)} ditutup otomatis tanpa dihitung.` : BERHASIL[nama], true, jawaban.peringatan);
     setForm(null);
     setUangPemilik(null);
     setMintaPindah(null);
-    // [rev 3.56] the opening card stays until the drawer is read again: without its amount its button is off, so it cannot be sent a second time
-    if (nama === "buka") { setBukaBaru(false); setModalAwal(null); }
+    // [rev 3.56] the drawer on screen before the opening is out of date from here on (yesterday's, or none). The new one is shown at once from the
+    // answer, so what is typed now is for it and stays when it has been read again; after an older answer nothing is shown until that read
+    if (nama === "buka") { setBukaBaru(false); setModalAwal(null); setLaci(segar ? laciBaru(toko, jawaban.data) : null); }
     void muat();
     if (nama === "tutup" && jawaban.data) {
       // the slip's first line; this screen is keyed by store, so it is the store whose drawer was closed
@@ -269,10 +297,10 @@ function KasHarianToko({ toko }: { toko: string }) {
     }
   };
   /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
-  const selesai = (nama: Nama, jawaban: Jawaban) => {
+  const selesai = (nama: Nama, jawaban: Jawaban, segar = false) => {
     const tampil = niat.tampilnya(nama) as Tampil | undefined;
     niat.selesai(nama);
-    tampilkanHasil(nama, jawaban, tampil);
+    tampilkanHasil(nama, jawaban, tampil, segar);
   };
   // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
   useEffect(() => {
@@ -294,7 +322,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   }, []);
 
   const urus = (nama: Nama, h: HasilTulis<Record<string, unknown>>) => {
-    if (h.jenis === "ok") selesai(nama, h.jawaban);
+    if (h.jenis === "ok") selesai(nama, h.jawaban, !h.jawaban.ulangan);
     else if (h.jenis === "tolak") setTolak(h.jawaban);
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
     // "tertunda": the screen was left before the ok landed; the result is shown once when it is opened again (nothing here)
@@ -317,6 +345,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
+    setBelumAda(null);
     const nama = beku;
     const dikirim = niat.tertahan(nama)?.muatan ?? null;
     const h = await niat.ulang<Record<string, unknown>>(nama, AKSI_NIAT[nama]);
@@ -328,15 +357,28 @@ function KasHarianToko({ toko }: { toko: string }) {
     if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
+    const kunci = niat.tertahan(beku)?.kunci ?? null;
     try {
       const j = await niat.periksa(beku);
       // a send is on its way (the buttons are off then): nothing is asked, nothing is said
       if (j === "sibuk") return;
       if (j) return selesai(beku, j);
+      setBelumAda(kunci);
       setPesan("Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).");
     } catch {
       setPesan("Tidak ada koneksi");
     }
+  };
+  /** [rev 3.56] Periksa found nothing recorded and the cashier does not want the entry any more: it goes with its key and its amounts, nothing is sent. */
+  const bisaBuang = beku !== null && belumAda !== null && belumAda === niat.tertahan(beku)?.kunci;
+  const buang = () => {
+    if (!beku || !bisaBuang || niat.sibuk) return;
+    niat.selesai(beku);
+    setBelumAda(null);
+    ulang(form);
+    // the same form stays, unlocked and empty (one of another drawer goes, above)
+    if (beku === "buka") setBukaBaru(true);
+    if (uangPemilik) setUangPemilik(formUangPemilikKosong(uangPemilik.jenis));
   };
 
   /** [rev 3.56] What a Kas masuk, Kas keluar or Setor bank still misses, named here (the payload check says only MUATAN_TIDAK_VALID); null = complete. */
@@ -436,9 +478,14 @@ function KasHarianToko({ toko }: { toko: string }) {
             {niat.sibuk
               ? <div>Permintaan sebelumnya masih dikirim. Tunggu sebentar.</div>
               : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}
-            <div className="mt-2 flex gap-2">
-              <Tombol disabled={niat.sibuk} onClick={() => void ulangKirim()}>Kirim ulang</Tombol>
+            {!niat.sibuk && bekuLaciLain
+              ? <div>{sesiLayar === null ? "Catatan ini diketik untuk laci sebelumnya, dan sekarang tidak ada laci yang terbuka."
+                : "Catatan ini diketik untuk laci sebelumnya. Kirim ulang akan mencatatnya di laci yang sekarang."}</div>
+              : null}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Tombol disabled={niat.sibuk || !bolehUlang} onClick={() => void ulangKirim()}>Kirim ulang</Tombol>
               <Tombol varian="kedua" disabled={niat.sibuk} onClick={() => void periksa()}>Periksa</Tombol>
+              {bisaBuang ? <Tombol varian="kedua" disabled={niat.sibuk} onClick={buang}>Buang catatan ini</Tombol> : null}
             </div>
           </PesanInfo>
         </div>
