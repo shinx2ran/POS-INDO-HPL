@@ -624,8 +624,11 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
   its largest item is a database action that burns an idempotency key (a sale whose outcome is unknown).
 - [x] The owner's steps from 24 Dec to 3 Jan, numbered: `docs/go-live-runbook.md`. Guides for the count and for purchases:
   `docs/panduan-hitung-stok.md`, `docs/panduan-pembelian.md`.
-- [ ] Spec rev 3.56: the header line, the decision rows from 417 on and the log entry for everything marked `[rev 3.56]` in the
-  code and tests (drafted per area from the code comments, merged into the spec, then checked against the code).
+- [x] Spec rev 3.56: the header line, the decision rows 417 to 478 and the log entry for everything marked `[rev 3.56]` in the
+  code and tests. Drafted per area from the code comments (nine agents), merged into the spec (three), then compared with the
+  code by independent readers in three rounds: 64, 6 and 11 corrections. The text was written after the code; its log entry
+  says how to treat a difference between the two. Eight points read in the code on the way are in
+  `docs/backlog-after-opening.md` (the older open points at its end).
 - [ ] Merge the work branch into the default branch, on the owner's word: GitHub shows the go-live workflows (Siapkan produksi,
   Kosongkan produksi, Muat saldo awal, Periksa siap jual, Akun pertama) only once their files are there.
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
