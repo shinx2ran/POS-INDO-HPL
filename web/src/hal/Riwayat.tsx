@@ -101,8 +101,12 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [alasan, setAlasan] = useState("");
   /** [rev 3.56] what the cashier must hand back after a Batalkan (the answer's `pengembalian`), under the cancel's own message only */
   const [kembalikan, setKembalikan] = useState<string | null>(null);
+  /** [rev 3.56] the answer of a reprint that was pressed before a cancel and landed after it: on its own line, the cancel's message stays */
+  const [pesanCetak, setPesanCetak] = useState<{ teks: string; ok: boolean } | null>(null);
   /** [rev 3.56] a new message of the panel (or none): the money of an earlier Batalkan is never repeated under another one */
-  const kabari = (teks: string | null, ok = false, kembali: string | null = null) => { setPesan(teks); setPesanOk(ok); setKembalikan(kembali); };
+  const kabari = (teks: string | null, ok = false, kembali: string | null = null) => { setPesan(teks); setPesanOk(ok); setKembalikan(kembali); setPesanCetak(null); };
+  /** [rev 3.56] goes up at each finished cancel, so a reprint can tell that one finished since it was pressed */
+  const batalSelesai = useRef(0);
   // [rev 3.56] (6.3 rules 1 and 2) one key per nota until ok; when no answer came the request is frozen with its key and approval, also after
   // the panel is closed and opened again: only "Periksa nota ini" and "Kirim ulang" are left, and the store cannot be switched meanwhile
   // [rev 3.56] a nota is cancelled once: from the ok on nothing more is sent from this panel, also while the list is read again
@@ -159,12 +163,17 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     // a phone or tablet puts the reprint on the PC's print list (minta_cetak, cetak_ulang)
     sedangCetak.current = true;
     setCetakDiminta(true);
+    const sebelum = batalSelesai.current;
     const h = await kirim("minta_cetak", toko, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat });
-    if (h.jenis === "jawaban" && h.jawaban.ok) { kabari("Masuk daftar cetak PC kasir", true); return; }
+    // [rev 3.56] a cancel finished since the press: its message, with the money to hand back, is told only once and is never taken away here
+    const adaBatal = batalSelesai.current !== sebelum;
+    const kabarCetak = (teks: string, ok: boolean) => (adaBatal ? setPesanCetak({ teks, ok }) : kabari(teks, ok));
+    if (h.jenis === "jawaban" && h.jawaban.ok) return kabarCetak("Masuk daftar cetak PC kasir", true);
     sedangCetak.current = false;
     setCetakDiminta(false);
-    if (h.jenis === "jawaban") { setTolak(h.jawaban); setKembalikan(null); }
-    else kabari("Tidak ada koneksi");
+    if (h.jenis !== "jawaban") return kabarCetak("Tidak ada koneksi", false);
+    setTolak(h.jawaban);
+    if (!adaBatal) { setKembalikan(null); setPesanCetak(null); }
   };
 
   /** Display-only: the surat jalan of this nota's current lines (a Koreksi replacement is the current nota). */
@@ -177,6 +186,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   /** The nota is cancelled (the ok answer of a send, of a Periksa, or one that landed after the panel was left). */
   const selesaiBatal = (j: Jawaban<DataBatal>, tampil: TampilBatal | undefined) => {
     const uang = j.data?.pengembalian;
+    batalSelesai.current++;
     setPeringatan(j.peringatan.map(teksPeringatan));
     kabari(`Nota ${baris.nomor} dibatalkan`, true, uang ? `Kembalikan ${rupiah(uang.jumlah)} ${tampil?.kembali.metode === "transfer" ? "lewat transfer" : "tunai dari laci"}` : null);
     niat.selesai(NIAT_BATAL);
@@ -266,6 +276,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
           </PesanInfo>
         ) : null}
         {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}{kembalikan ? <div className="mt-1 text-base font-bold">{kembalikan}</div> : null}</PesanInfo> : null}
+        {pesanCetak ? <PesanInfo warna={pesanCetak.ok ? "hijau" : "kuning"}>{pesanCetak.teks}</PesanInfo> : null}
         {peringatan.map((t) => <PesanInfo key={t} warna="kuning">{t}</PesanInfo>)}
         <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         {nota && (proyekId || penerimaId) ? (
@@ -358,7 +369,8 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
   const [bayar, setBayar] = useState("");
   const [kasirPilih, setKasirPilih] = useState("");
   const [tempo, setTempo] = useState("");
-  /** a nota found by its number on another date: not in `daftar`, but opened like one */
+  /** the row of the open nota as it was opened: one found by its number on another date is not in `daftar`, and [rev 3.56] one opened from the
+   *  list may be gone from it after a later read; the panel (and the money to hand back it tells) stays */
   const [luar, setLuar] = useState<BarisRiwayat | null>(null);
   const [infoCari, setInfoCari] = useState<string | null>(null);
   const [mencari, setMencari] = useState(false);
@@ -398,9 +410,19 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
     // [rev 3.35] one row by the nota's id: a kasir of an owner-only-reports store may not read the list of an earlier date
     return baca(() => adapter.riwayatNota(toko, notaId)).then((h) => (h.ok ? { baris: h.nilai } : { pesan: h.pesan }));
   };
-  /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
-  const cariSemuaTanggal = async (nomorLangsung?: string, ditinggal = () => false) => {
+  /** [rev 3.56] the number of the newest lookup; it also goes up when the cashier moves on (a nota opened or closed, the search text changed) */
+  const nomorCari = useRef(0);
+  const pindah = () => { nomorCari.current++; setMencari(false); };
+  const bukaDariDaftar = (r: BarisRiwayat) => { pindah(); setLuar(r); setBuka(r.notaId); };
+  const tutupNota = () => { pindah(); setBuka(null); };
+  /**
+   * "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. [rev 3.56] Only the newest
+   * lookup opens its nota, and only when the cashier did not move on meanwhile: another nota may be open, with a cancel under way.
+   */
+  const cariSemuaTanggal = async (nomorLangsung?: string, linkDitinggal = () => false) => {
     const nomor = (nomorLangsung ?? cari).trim();
+    const ini = ++nomorCari.current;
+    const ditinggal = () => ini !== nomorCari.current || linkDitinggal();
     setInfoCari(null);
     setMencari(true);
     try {
@@ -415,13 +437,14 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
       setLuar(r.baris);
       setBuka(r.baris.notaId);
     } finally {
-      setMencari(false);
+      if (ini === nomorCari.current) setMencari(false);
     }
   };
-  /** After a cancel in the dialog of a nota found by number: read its row again so the dialog shows its new status. */
+  /** After a cancel: read the row of the open nota again so the dialog shows its new status, also when the list does not hold the nota. */
   const muatUlangLuar = async (b: BarisRiwayat) => {
     const r = await barisNota(b.notaId);
-    if (r && "baris" in r && r.baris) setLuar(r.baris);
+    // [rev 3.56] a late row does not take the place of the nota opened after it
+    if (r && "baris" in r && r.baris) { const baru = r.baris; setLuar((lama) => (lama?.notaId === baru.notaId ? baru : lama)); }
   };
 
   // /riwayat?nota=<nomor>: a link from another screen (Tugas Coretax) opens that nota's detail, whatever its date
@@ -440,7 +463,7 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notaDiminta, toko]);
 
-  const ubahCari = (t: string) => { setCari(t); setInfoCari(null); setDariLink(false); };
+  const ubahCari = (t: string) => { if (t !== cari) pindah(); setCari(t); setInfoCari(null); setDariLink(false); };
   // options come from the loaded rows; a chosen value that no longer occurs (after a reload) counts as "Semua"
   const muatan = daftar ?? [];
   const caraBayar = [...new Set(muatan.map((r) => r.metode).filter((m): m is string => !!m))]
@@ -481,7 +504,7 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
           <thead><tr className="border-b text-left text-xs text-slate-500"><th>Nomor</th><th>Waktu</th><th>Pembeli</th><th>Kasir</th><th>Bayar</th><th className="text-right">Total</th><th>Status</th></tr></thead>
           <tbody>
             {tampil.map((r) => (
-              <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => setBuka(r.notaId)}>
+              <tr key={r.notaId} className={`cursor-pointer border-b hover:bg-blue-50 ${r.status !== "aktif" ? "text-slate-400 line-through" : ""}`} onClick={() => bukaDariDaftar(r)}>
                 <td className="whitespace-nowrap font-mono">{r.nomor}{r.asal === "kertas" ? <span className="ml-1 rounded bg-yellow-200 px-1 font-sans text-xs text-yellow-950" title="Nota kertas">kertas</span> : null}</td>
                 <td className="whitespace-nowrap">{waktuTampil(r.waktu)}</td><td>{r.pembeliNama}</td><td>{r.kasirNama}</td>
                 <td className="capitalize">{metodeTampil(r.metode)}{r.sisaTempo > 0 ? ` (sisa ${rupiah(r.sisaTempo)})` : ""}</td>
@@ -492,15 +515,15 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
         </table>
       </div>
       {daftar && !daftar.length ? <p className="p-4 text-center text-slate-400">Belum ada nota</p> : null}
-      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { setCari(""); setStatus(""); setBayar(""); setKasirPilih(""); setTempo(""); setInfoCari(null); }} /> : null}
+      {!!daftar?.length && !tampil.length ? <TidakCocok onHapus={() => { if (cari) pindah(); setCari(""); setStatus(""); setBayar(""); setKasirPilih(""); setTempo(""); setInfoCari(null); }} /> : null}
       {daftar && !tampil.length && cari.trim() && miripNomorNota(cari) ? (
         <div className="flex flex-col items-center gap-2 p-2">
           <Tombol disabled={mencari} onClick={() => void cariSemuaTanggal()}>Cari nomor ini di semua tanggal</Tombol>
           {infoCari ? <PesanInfo warna="kuning">{infoCari}</PesanInfo> : null}
         </div>
       ) : null}
-      {bukaBaris && arsip ? <DetailArsip key={bukaBaris.notaId} toko={toko} baris={bukaBaris} arsip={arsip} tutup={() => setBuka(null)} /> : null}
-      {bukaBaris && !arsip ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={() => setBuka(null)} muatUlang={() => { void muat(); if (!daftar?.some((r) => r.notaId === bukaBaris.notaId)) void muatUlangLuar(bukaBaris); }} /> : null}
+      {bukaBaris && arsip ? <DetailArsip key={bukaBaris.notaId} toko={toko} baris={bukaBaris} arsip={arsip} tutup={tutupNota} /> : null}
+      {bukaBaris && !arsip ? <DetailNota key={bukaBaris.notaId} toko={toko} baris={bukaBaris} tutup={tutupNota} muatUlang={() => { void muat(); void muatUlangLuar(bukaBaris); }} /> : null}
     </div>
   );
 }

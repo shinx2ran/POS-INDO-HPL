@@ -116,6 +116,47 @@ describe("Riwayat: 'Kembalikan Rp ...' belongs to the cancel's own message", () 
     expect(within(d).queryByText(KEMBALI)).toBeNull();
   }, 60_000);
 
+  // the reprint was pressed before the cancel and answered after it: the cancel's message stays, the reprint's own result stands beside it
+  const DITOLAK = { ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", pesan: "", data: null, rincian: null, peringatan: [], ulangan: false, ref_galat: null };
+  it.each([
+    ["ok", "Masuk daftar cetak PC kasir"], ["refused", /DOKUMEN_TIDAK_DITEMUKAN/], ["without an answer", "Tidak ada koneksi"],
+  ] as const)("a reprint pressed before the cancel and answered after it (%s) does not take it away", async (hasil, teks) => {
+    const { a, u, nomor } = await siap("Ponsel");
+    const d = await buka(u, nomor);
+    const asli = a.aksiSekali.bind(a);
+    let lepas!: () => void;
+    let mulai = 0;
+    const t = new Promise<void>((r) => { lepas = r; });
+    a.aksiSekali = (async (ak, toko, kunci, m) => {
+      if (ak !== "minta_cetak") return asli(ak, toko, kunci, m);
+      mulai++;
+      await t;
+      if (hasil === "refused") return DITOLAK;
+      if (hasil === "without an answer") throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, m);
+    }) as AdapterPalsu["aksiSekali"];
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    await waitFor(() => expect(mulai).toBe(1));
+    await u.type(within(d).getByLabelText("Alasan batal"), "pembeli batal");
+    await u.click(within(d).getByRole("button", { name: "Batalkan nota" }));
+    await isiPersetujuan(u);
+    await u.click(screen.getByRole("button", { name: "Setujui" }));
+    await within(d).findByText(KEMBALI);
+    lepas();
+    const cetak = await within(d).findByText(teks, undefined, { timeout: 15_000 });
+    expect(within(d).queryByText(KEMBALI)).not.toBeNull();
+    const batal = within(d).getByText(`Nota ${nomor} dibatalkan`);
+    expect(batal.textContent).toBe(`Nota ${nomor} dibatalkan${KEMBALI}`);
+    if (typeof teks === "string") expect(cetak.textContent).toBe(teks);   // on its own line
+    // a reprint pressed after the cancel (possible when the first one failed) says only its own result, as before
+    if (hasil === "ok") return;
+    a.aksiSekali = asli;
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    await within(d).findByText("Masuk daftar cetak PC kasir");
+    expect(within(d).queryByText(KEMBALI)).toBeNull();
+    expect(within(d).queryByText("Tidak ada koneksi")).toBeNull();
+  }, 60_000);
+
   it("a Coretax record saved after it says only that", async () => {
     let nomor = "";
     const { u } = await siapLayar("pemilik@contoh.test", "/riwayat", async (a) => {
