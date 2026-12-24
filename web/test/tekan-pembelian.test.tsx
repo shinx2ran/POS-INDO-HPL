@@ -177,6 +177,7 @@ describe("a refusal that lands after the screen was left is told once, with what
     await buka();
     await u.click(await screen.findByRole("button", { name: "Catat faktur diterima" }));
     await isi(u, "Nomor faktur", "0100012612345678");
+    await isi(u, "DPP faktur", "9166667");
     await tolakSetelahPergi(a, "catat_faktur_masukan", {
       kirim: () => u.click(screen.getByRole("button", { name: "Simpan faktur" })), pergi: () => ke(u, "Supplier"),
       kembali: async () => { await ke(u, "Pembelian"); await buka(); }, teks: "Belum tercatat: Faktur masukan 0100012612345678",

@@ -15,7 +15,7 @@ import { jawabanLokal } from "../data/kirim.ts";
 import type { FakturForm } from "../data/pembelian.ts";
 import { bidangTanggal, saring } from "../data/saring.ts";
 import { qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
-import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PILIHAN_STATUS_TAGIHAN, PilihSupplier, cocokStatusTagihan, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulDppKosong, PILIHAN_STATUS_TAGIHAN, PilihSupplier, cocokStatusTagihan, periksaNiat, statusTagihan, tolakDppKosong, uang } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
@@ -230,8 +230,10 @@ type NamaBeli = "faktur" | "faktur-batal" | "kait" | "batal";
 const NAMA_BELI: readonly NamaBeli[] = ["faktur", "faktur-batal", "kait", "batal"];
 const AKSI_BELI: Record<NamaBeli, Aksi> = { faktur: "catat_faktur_masukan", "faktur-batal": "catat_faktur_masukan", kait: "kaitkan_kas_pembelian", batal: "batalkan_pembelian" };
 const SEBUTAN_BELI: Record<NamaBeli, string> = { faktur: "faktur masukan", "faktur-batal": "pembatalan faktur", kait: "kaitan kas", batal: "pembatalan pembelian" };
+/** [rev 3.56] The faktur form of one purchase: `dpp` null = the box is empty. The DPP is not proposed (the read of a purchase does not carry it). */
+type IsiFakturBeli = Pick<FakturForm, "nomor" | "tanggal" | "ppn" | "npwp"> & { dpp: number | null };
 /** The display copy kept with an intent: the banner's label and the form as it was sent. */
-interface TampilBeli { label: string; faktur?: FakturForm | null; alasanFaktur?: string; kait?: { mutasiUangId: string; jumlah: number } | null }
+interface TampilBeli { label: string; faktur?: IsiFakturBeli | null; alasanFaktur?: string; kait?: { mutasiUangId: string; jumlah: number } | null }
 /** The text of an ok answer. */
 function teksBeli(nama: NamaBeli, jawaban: Jawaban): string {
   if (nama === "faktur") return "Faktur masukan dicatat";
@@ -270,7 +272,7 @@ function DetailBeli() {
     const n = NAMA_BELI.find((x) => niat.tidakPasti(x));
     return n ? ((niat.tampilnya(n) as TampilBeli | undefined) ?? null) : null;
   });
-  const [faktur, setFaktur] = useState<FakturForm | null>(pulih?.faktur ?? null);
+  const [faktur, setFaktur] = useState<IsiFakturBeli | null>(pulih?.faktur ?? null);
   const [alasanFaktur, setAlasanFaktur] = useState(pulih?.alasanFaktur ?? "");
   const [kait, setKait] = useState<{ mutasiUangId: string; jumlah: number } | null>(pulih?.kait ?? null);
   const [batal, setBatal] = useState<{ alasan: string; minta: boolean } | null>(null);
@@ -345,6 +347,21 @@ function DetailBeli() {
     const salinan: TampilBeli = { label, faktur, alasanFaktur, kait };
     urus(nama, await niat.tulis(nama, AKSI_BELI[nama], muatan, salinan));
   };
+  /** [rev 3.56] An empty DPP box sends nothing (it was recorded as a DPP of Rp 0); a typed 0 goes to the database. */
+  const simpanFaktur = async (idBeli: string, x: IsiFakturBeli) => {
+    if (niat.tertutup("faktur")) return;
+    if (x.dpp === null) {
+      setHasil(null);
+      setPesan(null);
+      if (!adaUangSalah()) return setTolak(tolakDppKosong("catat_faktur_masukan"));
+      fokusUangSalah();
+      return setTolak(jawabanLokal("catat_faktur_masukan", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+    }
+    await jalankan("faktur", {
+      versi: 1, pembelian_id: idBeli, jenis: "diterima", nomor_faktur: x.nomor.trim(), tanggal_faktur: x.tanggal, dpp: x.dpp, ppn: x.ppn,
+      ...(x.npwp.trim() ? { npwp_penjual: x.npwp.trim() } : {}), alasan: null,
+    }, `Faktur masukan ${x.nomor.trim()}`);
+  };
   const ulangKirim = async () => {
     if (!beku) return;
     setPesan(null);
@@ -378,7 +395,7 @@ function DetailBeli() {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {banner}
-      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
+      <PesanTolak jawaban={tolak} judul={judulDppKosong(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <section aria-label="Ringkasan" className="grid grid-cols-2 gap-x-6 gap-y-1 rounded bg-white p-3 text-sm sm:grid-cols-4">
         <div>Supplier<div className="font-semibold">{p.supplierNama}</div></div>
         <div>Tanggal nota<div>{tanggalTampil(p.tanggalNota)}</div></div>
@@ -420,16 +437,13 @@ function DetailBeli() {
           ))}
           {p.supplierPkp && !dibalik && !berlaku ? (faktur ? (
             <div className="flex flex-col gap-2">
-              <IsianFaktur nilai={faktur} ubah={setFaktur} />
+              <IsianFaktur dppBolehKosong nilai={faktur} ubah={setFaktur} />
               <div className="flex gap-2">
-                <Tombol onClick={() => void jalankan("faktur", {
-                  versi: 1, pembelian_id: p.id, jenis: "diterima", nomor_faktur: faktur.nomor.trim(), tanggal_faktur: faktur.tanggal, dpp: faktur.dpp, ppn: faktur.ppn,
-                  ...(faktur.npwp.trim() ? { npwp_penjual: faktur.npwp.trim() } : {}), alasan: null,
-                }, `Faktur masukan ${faktur.nomor.trim()}`)}>Simpan faktur</Tombol>
+                <Tombol onClick={() => void simpanFaktur(p.id, faktur)}>Simpan faktur</Tombol>
                 <Tombol varian="kedua" onClick={() => setFaktur(null)}>Batal</Tombol>
               </div>
             </div>
-          ) : <div><Tombol varian="kedua" onClick={() => setFaktur({ nomor: "", tanggal: hari, dpp: 0, ppn: p.ppn, npwp: "" })}>Catat faktur diterima</Tombol></div>) : null}
+          ) : <div><Tombol varian="kedua" onClick={() => setFaktur({ nomor: "", tanggal: hari, dpp: null, ppn: p.ppn, npwp: "" })}>Catat faktur diterima</Tombol></div>) : null}
           {berlaku && !dibalik ? (
             <div className="flex items-end gap-2">
               <label className="flex flex-col">Alasan membatalkan faktur<input aria-label="Alasan batal faktur" maxLength={200} className="rounded border px-2 py-1" value={alasanFaktur} onChange={(e) => setAlasanFaktur(e.target.value)} /></label>

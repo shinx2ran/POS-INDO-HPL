@@ -1,8 +1,9 @@
 // Shared pieces of the purchase screens (4.6-4.8): the role gate (purchase cost is never shown to a
 // kasir), the warnings list, the supplier picker and the status of a bill.
-import type { Jawaban } from "@pos/kontrak";
+import type { Aksi, Jawaban } from "@pos/kontrak";
 import { Fragment, type ReactNode } from "react";
 import type { Supplier, TagihanSupplier } from "../data/jenis.ts";
+import { jawabanLokal } from "../data/kirim.ts";
 import { rupiah } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { bolehPembelian } from "./Kerangka.tsx";
@@ -93,22 +94,37 @@ export const cocokStatusTagihan = (t: Pick<TagihanSupplier, "dibalik" | "sisa" |
 /** "Rp x" or "−" for a missing amount. */
 export const uang = (n: number | null | undefined) => (n === null || n === undefined ? "–" : rupiah(n));
 
+/** [rev 3.56] An empty DPP box holds a faktur back: focuses the box and gives the local refusal (judulDppKosong has its words). */
+export function tolakDppKosong(aksi: Aksi): Jawaban {
+  document.getElementById("dpp-faktur")?.focus();
+  return jawabanLokal(aksi, "", "MUATAN_TIDAK_VALID", { kolom: "dpp", lokal: true });
+}
+export const judulDppKosong = (j: Pick<Jawaban, "rincian"> | null): string | undefined =>
+  (j?.rincian?.lokal === true && j.rincian.kolom === "dpp" ? "Isi DPP faktur." : undefined);
+
+interface IsiFaktur<D extends number | null> { nomor: string; tanggal: string; dpp: D; ppn: number; npwp: string }
+
 /** The fields of a faktur pajak masukan (nomor, tanggal, DPP, PPN, NPWP penjual), shared by the forms. */
-export function IsianFaktur({ nilai, ubah, ketik, awalan = "" }: {
-  nilai: { nomor: string; tanggal: string; dpp: number; ppn: number; npwp: string };
-  /** `bidang`: [rev 3.56] which money box was typed in, for a caller that fills them in until then */
-  ubah: (n: { nomor: string; tanggal: string; dpp: number; ppn: number; npwp: string }, bidang?: "dpp" | "ppn") => void;
+export function IsianFaktur({ ketik, awalan = "", ...p }: {
   /** [rev 3.56] called at every change the person makes to a money box, readable or not (InputUang's `ketik`); `ubah` is not called for unreadable text */
   ketik?: (bidang: "dpp" | "ppn", terbaca: boolean) => void;
   awalan?: string;
-}) {
+} & (
+  /** `ubah`'s `bidang`: [rev 3.56] which money box was typed in, for a caller that fills them in until then */
+  | { dppBolehKosong?: false; nilai: IsiFaktur<number>; ubah: (n: IsiFaktur<number>, bidang?: "dpp" | "ppn") => void }
+  /** [rev 3.56] an empty DPP box is null, a typed 0 is 0 and stays visible (InputUang's `bolehKosong`): the caller refuses null (tolakDppKosong) */
+  | { dppBolehKosong: true; nilai: IsiFaktur<number | null>; ubah: (n: IsiFaktur<number | null>, bidang?: "dpp" | "ppn") => void })) {
+  const { nilai } = p;
+  const ubah = (x: Partial<IsiFaktur<number>>, bidang?: "dpp" | "ppn") => (p.dppBolehKosong ? p.ubah({ ...p.nilai, ...x }, bidang) : p.ubah({ ...p.nilai, ...x }, bidang));
+  const dpp = { id: `${awalan}dpp-faktur`, label: `${awalan}DPP faktur`, ketik: (t: boolean) => ketik?.("dpp", t) };
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-      <label className="flex flex-col text-sm">Nomor faktur<input aria-label={`${awalan}Nomor faktur`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.nomor} onChange={(e) => ubah({ ...nilai, nomor: e.target.value })} /></label>
-      <label className="flex flex-col text-sm">Tanggal faktur<input aria-label={`${awalan}Tanggal faktur`} type="date" className="rounded border px-2 py-1" value={nilai.tanggal} onChange={(e) => ubah({ ...nilai, tanggal: e.target.value })} /></label>
-      <InputUang id={`${awalan}dpp-faktur`} label={`${awalan}DPP faktur`} nilai={nilai.dpp} ketik={(t) => ketik?.("dpp", t)} ubah={(n) => ubah({ ...nilai, dpp: n }, "dpp")} />
-      <InputUang id={`${awalan}ppn-faktur`} label={`${awalan}PPN faktur`} nilai={nilai.ppn} ketik={(t) => ketik?.("ppn", t)} ubah={(n) => ubah({ ...nilai, ppn: n }, "ppn")} />
-      <label className="flex flex-col text-sm">NPWP penjual<input aria-label={`${awalan}NPWP penjual`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.npwp} onChange={(e) => ubah({ ...nilai, npwp: e.target.value })} /></label>
+      <label className="flex flex-col text-sm">Nomor faktur<input aria-label={`${awalan}Nomor faktur`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.nomor} onChange={(e) => ubah({ nomor: e.target.value })} /></label>
+      <label className="flex flex-col text-sm">Tanggal faktur<input aria-label={`${awalan}Tanggal faktur`} type="date" className="rounded border px-2 py-1" value={nilai.tanggal} onChange={(e) => ubah({ tanggal: e.target.value })} /></label>
+      {p.dppBolehKosong ? <InputUang {...dpp} bolehKosong nilai={p.nilai.dpp} ubah={(n) => p.ubah({ ...p.nilai, dpp: n }, "dpp")} />
+        : <InputUang {...dpp} nilai={p.nilai.dpp} ubah={(n) => ubah({ dpp: n }, "dpp")} />}
+      <InputUang id={`${awalan}ppn-faktur`} label={`${awalan}PPN faktur`} nilai={nilai.ppn} ketik={(t) => ketik?.("ppn", t)} ubah={(n) => ubah({ ppn: n }, "ppn")} />
+      <label className="flex flex-col text-sm">NPWP penjual<input aria-label={`${awalan}NPWP penjual`} maxLength={30} className="rounded border px-2 py-1 font-mono" value={nilai.npwp} onChange={(e) => ubah({ npwp: e.target.value })} /></label>
     </div>
   );
 }

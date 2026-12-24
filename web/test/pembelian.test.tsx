@@ -1468,3 +1468,182 @@ describe("[rev 3.56] Tagihan ongkir: the other-store confirmation and the faktur
     expect(screen.queryByText(/Cek faktur pajak\./)).toBeNull();
   });
 });
+
+describe("[rev 3.56] Tarik pembayaran: an unreadable amount is never replaced by the app's own figure", () => {
+  it("5rb stays red in its box and blocks every press; the corrected split is what is sent", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
+      const b1 = await beliTempo(x, "INV-LAM-601");
+      const b2 = await beliTempo(x, "INV-LAM-602", "5");
+      const aksi = async (nama: Parameters<AdapterPalsu["aksiSekali"]>[0], m: M) => {
+        const j = await x.aksiSekali(nama, CV, kunciBaru(), { versi: 1, ...m });
+        expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+        return j.data as M;
+      };
+      // paid 444.000, the purchase cancelled, 20.000 of its credit used for the second bill
+      await aksi("bayar_supplier", { supplier_id: LAMINASI, tempat: "rekening", jumlah: b1.total, alokasi: [{ pembelian_id: b1.id, jumlah: b1.total }] });
+      const pid = ((await aksi("minta_persetujuan", { jenis_aksi: "batalkan_pembelian", rujukan_id: b1.id, alasan: "retur", rincian: {} })).permintaan_persetujuan as { id: string }).id;
+      await x.putuskanPersetujuan({ toko: CV, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-pemilik-1", pin: "222222" });
+      await aksi("batalkan_pembelian", { pembelian_id: b1.id, alasan: "retur", persetujuan_id: pid });
+      await aksi("bayar_supplier", { supplier_id: LAMINASI, tempat: "rekening", jumlah: 0, alokasi: [], kredit: [{ dari: { pembelian_id: b1.id }, ke: { pembelian_id: b2.id }, jumlah: 20_000 }] });
+    });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findByRole("button", { name: "Batalkan" }));
+    await u.type(screen.getByLabelText("Alasan batal pembayaran"), "salah transfer");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembayaran" }));
+    await setujuiPemilik(u);
+    await screen.findByRole("region", { name: "Tarik pembayaran" });
+    const kolom = "Tarik dari INV-LAM-602";
+    expect([isian(kolom), isian("Tarik dari INV-LAM-601 (dibalik)")]).toEqual(["20.000", "424.000"]);
+    await tempel(u, kolom, "5rb");
+    const awal = jumlahSimpan(a, "batalkan_pembayaran_supplier");
+    for (const tekan of [1, 2]) {
+      await u.click(screen.getByRole("button", { name: "Batalkan dengan tarik ini" }));
+      await screen.findByText(/MUATAN_TIDAK_VALID/);
+      await waitFor(() => expect([tekan, isian(kolom), merah(kolom)]).toEqual([tekan, "5rb", true]));
+      expect(document.activeElement).toBe(screen.getByLabelText(kolom));
+    }
+    expect(jumlahSimpan(a, "batalkan_pembayaran_supplier") - awal).toBe(0);
+    await tempel(u, kolom, "20000");
+    await u.click(screen.getByRole("button", { name: "Batalkan dengan tarik ini" }));
+    await screen.findByText(/Pembayaran Rp 444\.000 dibatalkan/);
+    expect(jumlahSimpan(a, "batalkan_pembayaran_supplier") - awal).toBe(1);
+    expect((log(a, "batalkan_pembayaran_supplier").at(-1)!.muatan.tarik as { jumlah: number }[]).map((x) => x.jumlah)).toEqual([20_000, 424_000]);
+  });
+});
+
+describe("[rev 3.56] a faktur is not saved with a DPP nobody typed", () => {
+  const dpp = () => screen.getByLabelText("DPP faktur") as HTMLInputElement;
+  /** The detail of a purchase with PPN 44.000, its faktur form open with number and date typed. */
+  async function catatFaktur(u: U, nomor: string) {
+    const a = await siap("pemilik@contoh.test", "/pembelian", async (x) => { await beliTempo(x, nomor); });
+    await u.click(await screen.findByRole("link", { name: nomor }));
+    await u.click(await screen.findByRole("button", { name: "Catat faktur diterima" }));
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000611");
+    tanggal("Tanggal faktur", "2026-12-05");
+    expect([isian("DPP faktur"), isian("PPN faktur")]).toEqual(["", "44.000"]);
+    return a;
+  }
+  /** Pembelian baru with one line of 1.000.000 and the faktur box ticked: DPP 916.667 is proposed. */
+  async function baruBerfaktur(u: U, nomor: string) {
+    await isiPembelian(u, nomor, "1", "1000000");
+    await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000612");
+    expect(isian("DPP faktur")).toBe("916.667");
+  }
+
+  it("Catat faktur diterima: the DPP never touched sends nothing and gets the focus; 400.000 typed is saved with PPN 44.000", async () => {
+    const u = userEvent.setup();
+    const a = await catatFaktur(u, "INV-LAM-611");
+    await u.click(screen.getByRole("button", { name: "Simpan faktur" }));
+    await screen.findByText(/^(Isi DPP faktur\.|Faktur masukan dicatat)$/);
+    expect(log(a, "catat_faktur_masukan").map((x) => x.muatan.dpp)).toEqual([]);
+    expect(screen.getByText("Isi DPP faktur.")).toBeTruthy();
+    expect(document.activeElement).toBe(dpp());
+    await u.type(dpp(), "400000");
+    await u.click(screen.getByRole("button", { name: "Simpan faktur" }));
+    await screen.findByText("Faktur masukan dicatat");
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    expect(log(a, "catat_faktur_masukan").map((x) => [x.muatan.dpp, x.muatan.ppn])).toEqual([[400_000, 44_000]]);
+  });
+
+  it("Catat faktur diterima: a typed 0 stays visible and is sent as 0, for the database to judge", async () => {
+    const u = userEvent.setup();
+    const a = await catatFaktur(u, "INV-LAM-612");
+    await u.type(dpp(), "0");
+    await u.tab();
+    expect(dpp().value).toBe("0");
+    await u.click(screen.getByRole("button", { name: "Simpan faktur" }));
+    await screen.findByText("Faktur masukan dicatat");
+    expect(log(a, "catat_faktur_masukan").map((x) => x.muatan.dpp)).toEqual([0]);
+  });
+
+  it("Catat faktur diterima: an unreadable DPP keeps its own message, and stays", async () => {
+    const u = userEvent.setup();
+    const a = await catatFaktur(u, "INV-LAM-613");
+    await tempel(u, "DPP faktur", "400rb");
+    await u.click(screen.getByRole("button", { name: "Simpan faktur" }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    expect([isian("DPP faktur"), merah("DPP faktur"), jumlahSimpan(a, "catat_faktur_masukan")]).toEqual(["400rb", true, 0]);
+    expect(document.activeElement).toBe(dpp());
+  });
+
+  it("Pembelian baru: the proposed DPP emptied stays empty when a line is added and blocks the save until typed", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await baruBerfaktur(u, "INV-LAM-614");
+    await u.clear(dpp());
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect([isian("DPP faktur"), isian("PPN faktur")]).toEqual(["", "165.000"]);
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/^Isi DPP faktur\.$|Pembelian INV-LAM-614 disimpan/);
+    expect(log(a, "simpan_pembelian").map((x) => x.muatan.faktur)).toEqual([]);
+    expect(screen.getByText("Isi DPP faktur.")).toBeTruthy();
+    expect(document.activeElement).toBe(dpp());
+    await u.type(dpp(), "1375000");
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pembelian INV-LAM-614 disimpan/);
+    expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 165_000 });
+  });
+
+  it("Pembelian baru: a typed 0 is sent as 0, and is still shown when the purchase comes back frozen", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await baruBerfaktur(u, "INV-LAM-615");
+    await tempel(u, "DPP faktur", "0");
+    expect(isian("DPP faktur")).toBe("0");
+    const k = putusAksi(a, "simpan_pembelian");
+    k.sampai = false;
+    await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    await ke(u, "Supplier");
+    await waitFor(() => expect(terkunci()).toBe(false));
+    await ke(u, "Pembelian");
+    await u.click(await screen.findByRole("button", { name: "Pembelian baru" }));
+    await screen.findByText(/Pengiriman belum pasti/);
+    expect(isian("DPP faktur")).toBe("0");
+    k.putus = false;
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await screen.findByText(/Pembelian INV-LAM-615 disimpan/);
+    expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 0, ppn: 110_000 });
+  });
+
+  it("Pembelian baru: the box unticked and ticked again after a typed 0 follows the lines again, and is empty while they give no amount", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/baru");
+    await baruBerfaktur(u, "INV-LAM-616");
+    await tempel(u, "DPP faktur", "0");
+    for (let i = 0; i < 2; i++) await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+    expect(isian("DPP faktur")).toBe("916.667");
+    await u.clear(screen.getByLabelText("Harga baris 1"));
+    expect(isian("DPP faktur")).toBe("");
+  });
+
+  it("a senior's emptied DPP is refused before the owner is asked", async () => {
+    const u = userEvent.setup();
+    await siap("senior@contoh.test", "/pembelian/baru", (x) => x.aturPembelianOlehSenior(CV, true));
+    await baruBerfaktur(u, "INV-LAM-617");
+    await u.clear(dpp());
+    await u.click(screen.getByRole("button", { name: /^Minta persetujuan & simpan/ }));
+    await waitFor(() => expect(screen.queryByText("Isi DPP faktur.") ?? screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull());
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(document.activeElement).toBe(dpp());
+  });
+
+  it("Koreksi: an emptied DPP is refused before the approval is asked", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian", async (x) => { await beliTempo(x, "INV-LAM-618"); });
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-618" }));
+    await u.click(await screen.findByRole("button", { name: "Koreksi" }));
+    await u.type(await screen.findByLabelText("Alasan koreksi"), "faktur menyusul");
+    await u.click(await screen.findByLabelText("Faktur pajak sudah diterima"));
+    await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000618");
+    await u.clear(dpp());
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await waitFor(() => expect(screen.queryByText("Isi DPP faktur.") ?? screen.queryByRole("dialog", { name: "Persetujuan" })).not.toBeNull());
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(document.activeElement).toBe(dpp());
+  });
+});

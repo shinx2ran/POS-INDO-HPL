@@ -24,7 +24,7 @@ import { jawabanLokal, kunciBaru } from "../data/kirim.ts";
 import { type FormBeli, formDariPembelian, ikutHitungan, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
 import { type BedaPo, bedaPo, formDariPo, LABEL_BEDA, LABEL_STATUS_PO, type PoDetail } from "../data/po.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
-import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulTolakSupplier, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulDppKosong, judulTolakSupplier, PilihSupplier, periksaNiat, tolakDppKosong } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, niatTersimpan, useNiat } from "../komponen/niat.ts";
@@ -151,6 +151,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   const [hasil, setHasil] = useState<Hasil | null>(null);
   const [minta, setMinta] = useState<{ jenis: "pembelian" | "koreksi_pembelian"; rincian: Record<string, unknown>; muatan: Record<string, unknown> } | null>(null);
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
+  /** [rev 3.56] the 0 in the faktur's DPP was typed (the form keeps 0 for an empty box too; what was sent with a 0 had it typed) */
+  const [dppNol, setDppNol] = useState(pulih?.f.faktur?.dpp === 0);
   const beku = niat.tidakPasti(NAMA);
   const kunciForm = beku || niat.sibuk;
   // [rev 3.50] (decision 358) the PO this purchase receives, as last read: its open lines and prices, for the differences shown and for
@@ -216,6 +218,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   const total = pratinjau?.ok ? pratinjau.hasil.total : 0;
   // [rev 3.56] the form as shown and sent (a purchase restored frozen shows exactly what was sent)
   const fKini = beku ? f : ikutHitungan(f, pratinjau);
+  // [rev 3.56] the faktur's DPP as its box shows it: null = empty (emptied, or the lines give no amount), which blocks the save; a 0 only when typed
+  const dppKini = fKini.faktur ? (fKini.faktur.dpp === 0 && !dppNol ? null : fKini.faktur.dpp) : null;
   // the shared search (packages/cari), as Kasir and Penyesuaian call it: this store's active items, by code, name, words in any order and the
   // old Toqoo name; one entry per active selling unit of each item found, as the list always had
   const versiKat = kat.nomorVersi;
@@ -270,7 +274,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   // (the PO number is not read on a Koreksi, so it is not named): lowering what was received from a PO is a cancel and a new entry
   const judulTolak = tolak?.kode === "MUATAN_TIDAK_VALID" && tolak.rincian?.kolom === "pengganti.po_baris_id"
     ? "Koreksi tidak boleh mengurangi jumlah yang tercatat diterima dari PO. Untuk menguranginya, batalkan pembelian ini lalu input ulang."
-    : judulTolakSupplier(tolak);
+    : judulDppKosong(tolak) ?? judulTolakSupplier(tolak);
   const ubahBaris = (i: number, p: Partial<FormBeli["baris"][number]>) => ubah({ baris: f.baris.map((b, k) => (k === i ? { ...b, ...p } : b)) });
 
   const periksaGanda = async () => {
@@ -363,12 +367,16 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     if (!pratinjau?.ok) return setPesan("Periksa baris yang salah");
     if (lama && !alasan.trim()) return setPesan("Alasan koreksi wajib diisi");
     const diketahui = sup.pkp !== null;
+    const aksi = lama ? "koreksi_pembelian" : "simpan_pembelian";
+    const tanpaDpp = fKini.faktur !== null && dppKini === null;
     // [rev 3.56] an unreadable amount is refused before the owner is asked: the approval keeps the payload it was opened with, so an amount
     // corrected behind the dialog would not be the one approved and saved (without an approval useKirim refuses the send itself)
-    if ((lama || perluSetuju) && adaUangSalah()) {
+    if ((lama || perluSetuju || tanpaDpp) && adaUangSalah()) {
       fokusUangSalah();
-      return setTolak(jawabanLokal(lama ? "koreksi_pembelian" : "simpan_pembelian", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+      return setTolak(jawabanLokal(aksi, "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
     }
+    // [rev 3.56] an empty DPP box is not a DPP of Rp 0
+    if (tanpaDpp) return setTolak(tolakDppKosong(aksi));
     if (lama) {
       const pengganti = muatanPembelian(fKini, total, { supplierPkpDiketahui: diketahui, dokumenLain, pengganti: true });
       setMinta({ jenis: "koreksi_pembelian", rincian: { pengganti }, muatan: { versi: 1, pembelian_id: lama.id, alasan: alasan.trim(), pengganti } });
@@ -529,8 +537,11 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
           <section aria-label="Faktur pajak masukan" className="flex flex-col gap-2 rounded bg-white p-3">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
               // [rev 3.56] DPP and PPN follow the lines until typed (ikutHitungan); the NPWP is only what is typed from the faktur (decision 332)
-              onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: 0, ppn: 0, npwp: "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
-            {fKini.faktur ? <IsianFaktur nilai={fKini.faktur} ketik={ketikFaktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /> : null}
+              onChange={(e) => { setDppNol(false); ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: 0, ppn: 0, npwp: "" } : null }); }} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
+            {fKini.faktur ? <IsianFaktur dppBolehKosong nilai={{ ...fKini.faktur, dpp: dppKini }} ketik={ketikFaktur} ubah={(n, bidang) => {
+              if (bidang === "dpp") setDppNol(n.dpp === 0);
+              ubah({ faktur: { ...n, dpp: n.dpp ?? 0, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } });
+            }} /> : null}
           </section>
         ) : null}
 

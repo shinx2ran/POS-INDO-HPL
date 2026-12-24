@@ -261,8 +261,14 @@ function IsiUtang() {
 
   const kirimBatal = async (b: Batal, pid: string, tarik: BarisTarik[] | null) => {
     if (niat.tertutup("batal")) return;
-    setTolak(null);
     setPesan(null);
+    // [rev 3.56] an unreadable amount is refused while the tarik form is still on show: hiding it first would lose the text, and the form would
+    // come back with the app's own figure
+    if (tarik && adaUangSalah()) {
+      fokusUangSalah();
+      return setTolak(jawabanLokal("batalkan_pembayaran_supplier", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+    }
+    setTolak(null);
     // the approval dialog and the tarik form give way to the banner while the request is on its way or frozen
     setBatal({ ...b, tahap: "kirim" });
     const tampil: Tampil = { label: `Pembatalan pembayaran ${rupiah(b.p.jumlah)}`, supplierId: b.p.supplierId, supplier: sup?.supplierNama, jumlah: b.p.jumlah, tempat: b.p.tempat };
