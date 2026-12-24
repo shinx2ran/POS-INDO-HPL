@@ -1,11 +1,12 @@
 // [rev 3.56] Riwayat: a nota is cancelled once and a reprint asked once, also when the button is pressed again around the answer; "Batalkan nota"
 // stays off from the ok on; a refusal that lands after the nota was closed is told once when it is opened again. Every name and number is invented.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { GalatTransport } from "../src/data/adapter.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
 import { CV, muatanTunai, satuanDari } from "./bantu.ts";
-import { hilangkanJawaban, hitung, isiPersetujuan, kiriman, siapLayar, tekanTerus, tolakSetelahPergi, type U } from "./tekan-bantu.tsx";
+import { hilangkanJawaban, hitung, isiPersetujuan, kiriman, siapLayar, tahanKirim, tekanTerus, tolakSetelahPergi, type U } from "./tekan-bantu.tsx";
 
 async function siap(perangkat = "PC kasir") {
   let nomor = "";
@@ -29,6 +30,10 @@ async function isiBatal(u: U, nomor: string) {
   await u.click(screen.getByRole("button", { name: "Batalkan nota" }));
   await isiPersetujuan(u);
 }
+const ke = async (u: U, judul: string, menu = judul) => {
+  await u.click(within(screen.getByRole("navigation")).getByRole("link", { name: menu }));
+  await screen.findByRole("heading", { name: judul });
+};
 const laci = async (a: AdapterPalsu) => (await a.sesiKasAktif(CV)).sesi!.uangSeharusnya;
 
 describe("Riwayat: a second press around the answer", () => {
@@ -72,6 +77,88 @@ describe("Riwayat: a second press around the answer", () => {
       expect(await a.antrianCetak(CV)).toHaveLength(n);
       await u.click(within(d).getByRole("button", { name: "Tutup" }));
     }
+  }, 60_000);
+});
+
+describe("Riwayat: 'Kembalikan Rp ...' belongs to the cancel's own message", () => {
+  const KEMBALI = "Kembalikan Rp 52.000 tunai dari laci";
+  /** Cancelled in cash on a phone: the message and the money to hand back are on show. */
+  async function batalDiPonsel() {
+    const x = await siap("Ponsel");
+    await isiBatal(x.u, x.nomor);
+    await x.u.click(screen.getByRole("button", { name: "Setujui" }));
+    await screen.findByText(KEMBALI);
+    return { ...x, d: screen.getByRole("dialog", { name: "Detail nota" }) };
+  }
+  it("Cetak ulang after it says only that the reprint is on the list", async () => {
+    const { u, d } = await batalDiPonsel();
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    expect((await within(d).findByText(/Masuk daftar cetak/)).textContent).toBe("Masuk daftar cetak PC kasir");
+    expect(within(d).queryByText(KEMBALI)).toBeNull();
+  }, 60_000);
+
+  it("a refused reprint takes it away too, and so does one without an answer; a later reprint does not bring it back", async () => {
+    const { a, u, d } = await batalDiPonsel();
+    const asli = a.aksiSekali;
+    a.aksiSekali = (async (ak, toko, kunci, m) => ak === "minta_cetak"
+      ? { ok: false, kode: "DOKUMEN_TIDAK_DITEMUKAN", pesan: "", data: null, rincian: null, peringatan: [], ulangan: false, ref_galat: null }
+      : asli.call(a, ak, toko, kunci, m)) as AdapterPalsu["aksiSekali"];
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    await within(d).findByText(/DOKUMEN_TIDAK_DITEMUKAN/);
+    expect(within(d).queryByText(KEMBALI)).toBeNull();
+    a.aksiSekali = asli;
+    const k = hilangkanJawaban(a, "minta_cetak");
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    await within(d).findByText("Tidak ada koneksi", undefined, { timeout: 15_000 });
+    k.putus = false;
+    await u.click(within(d).getByRole("button", { name: "Cetak ulang" }));
+    await within(d).findByText("Masuk daftar cetak PC kasir");
+    expect(within(d).queryByText(KEMBALI)).toBeNull();
+  }, 60_000);
+
+  it("a Coretax record saved after it says only that", async () => {
+    let nomor = "";
+    const { u } = await siapLayar("pemilik@contoh.test", "/riwayat", async (a) => {
+      await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
+      const pel = (await a.daftarPelanggan(CV, "interior", 10, 0))[0]!;
+      const s = await satuanDari(a, CV, "HPL-0001");
+      const m = (total: number) => muatanTunai(s, "1", total, { jenis_nota: "faktur_pajak", pelanggan_id: pel.pelangganId });
+      const kunci = kunciBaru();
+      let j = await a.aksiSekali("simpan_nota", CV, kunci, m(185_000));
+      if (!j.ok) j = await a.aksiSekali("simpan_nota", CV, kunci, m((j.rincian as { total: number }).total));
+      expect(j.ok, j.kode ?? "").toBe(true);
+      nomor = (j.data as { nota: { nomor: string } }).nota.nomor;
+    });
+    await isiBatal(u, nomor);
+    await u.click(screen.getByRole("button", { name: "Setujui" }));
+    await screen.findByText(/^Kembalikan Rp .* tunai dari laci$/);
+    await u.click(screen.getByRole("button", { name: "Catat Coretax" }));
+    await u.type(await screen.findByLabelText("Nomor Coretax"), "0400000000001");
+    fireEvent.change(screen.getByLabelText("Tanggal Coretax"), { target: { value: "2026-12-07" } });   // the day of the fake backend
+    await u.type(screen.getByLabelText("Status Coretax"), "Approved");
+    await u.click(screen.getByRole("button", { name: "Simpan catatan" }));
+    expect((await screen.findByText(/^Catatan Coretax nota .* disimpan/)).textContent).toBe(`Catatan Coretax nota ${nomor} disimpan`);
+    expect(screen.queryByText(/Kembalikan Rp/)).toBeNull();
+  }, 60_000);
+
+  it("the ok landed after the page was left and the nota cannot be read when it is opened again: the money to hand back is still told", async () => {
+    const { a, u, nomor } = await siap();
+    await isiBatal(u, nomor);
+    const k = tahanKirim(a, "batalkan_nota");
+    await u.click(screen.getByRole("button", { name: "Setujui" }));
+    await waitFor(() => expect(k.mulai).toBe(1));
+    await ke(u, "Nota ditahan", "Ditahan");
+    k.lepas();
+    await waitFor(async () => expect((await a.riwayatHariIni(CV, 10, 0))[0]!.status).toBe("dibatalkan"));
+    let gagal = 0;
+    a.notaById = async () => { gagal++; throw new GalatTransport("Failed to fetch"); };
+    await ke(u, "Riwayat");
+    await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(nomor));
+    const d = await screen.findByRole("dialog", { name: "Detail nota" });
+    await waitFor(() => expect(gagal).toBe(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });   // the failed read has been handled
+    expect(within(d).getByText(`Nota ${nomor} dibatalkan`)).toBeTruthy();
+    expect(within(d).getByText(KEMBALI)).toBeTruthy();
   }, 60_000);
 });
 

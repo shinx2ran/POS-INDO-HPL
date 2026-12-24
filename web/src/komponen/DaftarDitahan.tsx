@@ -34,7 +34,8 @@ type StatusUbah = "dilanjutkan" | "dibuang";
 /**
  * [rev 3.56] (6.3 rule 1) The key of each Lanjutkan / Buang that has no answer yet, per signed-in user, store, held cart and status. It is
  * kept here, not in a component, so it outlives the F8 dialog and the Ditahan screen: the next press sends the same key and gets the stored
- * answer with the cart, where a new key would be refused (the cart is used up). It ends at any answer, ok or refused.
+ * answer with the cart, where a new key would be refused (the cart is used up). It ends at any answer, ok or refused, that was taken by the
+ * press it belongs to: a late one that nobody could take (see useUbahDitahan) leaves it here. Each press puts an entry of its own.
  */
 const belumDijawab = new Map<string, { kunci: string; d: NotaDitahan }>();
 const awalanBelum = (uid: string, toko: string, status: StatusUbah) => `${uid}|${toko}|${status}|`;
@@ -91,6 +92,9 @@ export interface PintuKasir { belumSelesai: boolean; serah: boolean; setSerah: (
  * Lanjutkan is refused (`setPenuh(true)`) while Kasir holds work, and otherwise Kasir is
  * reserved until the request has ended, so the cart that is used up always has an empty Kasir to land in: a refusal or failure releases it,
  * and on success `serahkan` is told the cart and must hand it to Kasir and release the reservation (Kerangka does, for the screen).
+ * [rev 3.56] The cart goes to the cashier who pressed, once: when somebody else (or nobody) is signed in by then, when a newer press of the
+ * same key exists or has taken the answer, or when the list was left (`bisaSerah` says no), nothing is handed over. The key is kept, so the cart
+ * stays in his list and his next press replays the answer.
  */
 export function useUbahDitahan(o: {
   toko: string | null;
@@ -98,10 +102,12 @@ export function useUbahDitahan(o: {
   muat: () => Promise<void>;
   setPesan: (p: string | null) => void;
   setPenuh: (b: boolean) => void;
+  /** asked when the answer lands: whether `serahkan` still reaches the Kasir that was reserved */
+  bisaSerah: () => boolean;
   serahkan: (keranjang: Record<string, unknown>, toko: string) => void;
 }) {
-  const { toko, kasir, muat, setPesan, setPenuh, serahkan } = o;
-  const { saya } = useApp();
+  const { toko, kasir, muat, setPesan, setPenuh, bisaSerah, serahkan } = o;
+  const { adapter, saya } = useApp();
   const uid = saya?.uid ?? "";
   const kirim = useKirim();
   const sedang = useRef(false);   // a press is being answered (the state below is one render late)
@@ -123,11 +129,18 @@ export function useUbahDitahan(o: {
     const nama = `${awalanBelum(uid, toko, status)}${d.id}`;
     const namaLanjut = `${awalanBelum(uid, toko, "dilanjutkan")}${d.id}`;
     const ragu = belumDijawab.has(namaLanjut);
-    const kunci = belumDijawab.get(nama)?.kunci ?? kunciBaru();
-    belumDijawab.set(nama, { kunci, d });
+    const lama = belumDijawab.get(nama);
+    const kunci = lama?.kunci ?? kunciBaru();
+    const tekanan = { kunci, d };
+    belumDijawab.set(nama, tekanan);
     try {
       const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunci, { versi: 1, nota_ditahan_id: d.id, status });
-      if (h.jenis === "jawaban") belumDijawab.delete(nama);
+      // [rev 3.56] a late answer: of an earlier sign-in, or its key was answered or pressed again meanwhile
+      if (adapter.penggunaKini() !== uid || belumDijawab.get(nama) !== tekanan) return;
+      if (h.jenis === "jawaban" && h.jawaban.ok && status === "dilanjutkan" && !bisaSerah()) return;
+      // (a refusal made on this device, a red money box, is no answer to an earlier press of this key)
+      const lokal = h.jenis === "jawaban" && !h.jawaban.ok && h.jawaban.rincian?.lokal === true;
+      if (h.jenis === "jawaban" && !(lokal && lama)) belumDijawab.delete(nama);
       if (h.jenis === "jawaban" && h.jawaban.ok) {
         beres.current.add(d.id);
         if (status === "dilanjutkan") {
@@ -169,8 +182,10 @@ export function DialogDitahan({ toko, daftar, pesan, setPesan, muat, belumSelesa
   bukaDaftar: () => void;
 }) {
   const [serah, setSerah] = useState(false);
+  const terpasang = useRef(false);   // [rev 3.56] a sign-out takes the dialog and its Kasir away: `terima` would lose the cart
+  useEffect(() => { terpasang.current = true; return () => { terpasang.current = false; }; }, []);
   const { ubah, tolak } = useUbahDitahan({
-    toko, muat, setPesan, setPenuh: () => {},
+    toko, muat, setPesan, setPenuh: () => {}, bisaSerah: () => terpasang.current,
     kasir: { belumSelesai, serah, setSerah },
     serahkan: (keranjang, t) => { terima(keranjang, t); setSerah(false); selesai(); tutup(); },
   });

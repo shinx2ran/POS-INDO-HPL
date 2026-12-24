@@ -99,8 +99,10 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
-  /** [rev 3.56] what the cashier must hand back after a Batalkan (the answer's `pengembalian`), under the green message */
+  /** [rev 3.56] what the cashier must hand back after a Batalkan (the answer's `pengembalian`), under the cancel's own message only */
   const [kembalikan, setKembalikan] = useState<string | null>(null);
+  /** [rev 3.56] a new message of the panel (or none): the money of an earlier Batalkan is never repeated under another one */
+  const kabari = (teks: string | null, ok = false, kembali: string | null = null) => { setPesan(teks); setPesanOk(ok); setKembalikan(kembali); };
   // [rev 3.56] (6.3 rules 1 and 2) one key per nota until ok; when no answer came the request is frozen with its key and approval, also after
   // the panel is closed and opened again: only "Periksa nota ini" and "Kirim ulang" are left, and the store cannot be switched meanwhile
   // [rev 3.56] a nota is cancelled once: from the ok on nothing more is sent from this panel, also while the list is read again
@@ -111,7 +113,9 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const [refKembali, setRefKembali] = useState("");
 
   useEffect(() => {
-    void baca(() => adapter.notaById(toko, notaId)).then((h) => (!h.ok ? setPesan(h.pesan) : h.nilai ? setNota(h.nilai) : setPesan("Nota tidak ditemukan")));
+    // [rev 3.56] a failed read does not replace the message of a cancel that landed while the panel was closed: it is told only once, with its money
+    const gagal = (teks: string) => setPesan((p) => p ?? teks);
+    void baca(() => adapter.notaById(toko, notaId)).then((h) => (!h.ok ? gagal(h.pesan) : h.nilai ? setNota(h.nilai) : gagal("Nota tidak ditemukan")));
   }, [adapter, baca, toko, notaId]);
 
   // [rev 3.54] the project and the tukang (the recipient, else the project's) of the nota; the commission amount is shown only after "Lihat"
@@ -156,11 +160,11 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     sedangCetak.current = true;
     setCetakDiminta(true);
     const h = await kirim("minta_cetak", toko, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat });
-    if (h.jenis === "jawaban" && h.jawaban.ok) { setPesan("Masuk daftar cetak PC kasir"); setPesanOk(true); return; }
+    if (h.jenis === "jawaban" && h.jawaban.ok) { kabari("Masuk daftar cetak PC kasir", true); return; }
     sedangCetak.current = false;
     setCetakDiminta(false);
-    if (h.jenis === "jawaban") setTolak(h.jawaban);
-    else { setPesan("Tidak ada koneksi"); setPesanOk(false); }
+    if (h.jenis === "jawaban") { setTolak(h.jawaban); setKembalikan(null); }
+    else kabari("Tidak ada koneksi");
   };
 
   /** Display-only: the surat jalan of this nota's current lines (a Koreksi replacement is the current nota). */
@@ -174,9 +178,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const selesaiBatal = (j: Jawaban<DataBatal>, tampil: TampilBatal | undefined) => {
     const uang = j.data?.pengembalian;
     setPeringatan(j.peringatan.map(teksPeringatan));
-    setPesan(`Nota ${baris.nomor} dibatalkan`);
-    setPesanOk(true);
-    setKembalikan(uang ? `Kembalikan ${rupiah(uang.jumlah)} ${tampil?.kembali.metode === "transfer" ? "lewat transfer" : "tunai dari laci"}` : null);
+    kabari(`Nota ${baris.nomor} dibatalkan`, true, uang ? `Kembalikan ${rupiah(uang.jumlah)} ${tampil?.kembali.metode === "transfer" ? "lewat transfer" : "tunai dari laci"}` : null);
     niat.selesai(NIAT_BATAL);
     muatUlang();
   };
@@ -214,7 +216,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     // "periksa": the request is frozen, the banner offers the way on; "tertunda": told when this nota is opened again
     return h;
   };
-  const bersihkanPesan = () => { setTolak(null); setPesan(null); setPesanOk(false); };
+  const bersihkanPesan = () => { setTolak(null); kabari(null); };
 
   const batalkan = async (persetujuanId: string) => {
     if (!nota || niat.tertutup(NIAT_BATAL)) return;
@@ -263,7 +265,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
             </div>
           </PesanInfo>
         ) : null}
-        {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}{pesanOk && kembalikan ? <div className="mt-1 text-base font-bold">{kembalikan}</div> : null}</PesanInfo> : null}
+        {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}{kembalikan ? <div className="mt-1 text-base font-bold">{kembalikan}</div> : null}</PesanInfo> : null}
         {peringatan.map((t) => <PesanInfo key={t} warna="kuning">{t}</PesanInfo>)}
         <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         {nota && (proyekId || penerimaId) ? (
@@ -296,7 +298,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         ) : null}
         {catatCoretax && nota ? (
           <CatatCoretax key={nota.id} toko={toko} nota={{ id: nota.id, nomor: nota.nomor, tanggal: nota.tanggal }} onTutup={() => setCatatCoretax(false)}
-            onSelesai={(_j, n) => { setCatatCoretax(false); setCoretaxUlang((x) => x + 1); setPesan(`Catatan Coretax nota ${n.nomor} disimpan`); setPesanOk(true); }} />
+            onSelesai={(_j, n) => { setCatatCoretax(false); setCoretaxUlang((x) => x + 1); kabari(`Catatan Coretax nota ${n.nomor} disimpan`, true); }} />
         ) : null}
         {nota && baris.status === "aktif" && tokoAktif && tokoAktif.peran !== "konsultan" ? (
           // [rev 3.7] Koreksi: the replacement is built on the Kasir screen from this nota (4.5 koreksi_nota)
@@ -397,15 +399,17 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
     return baca(() => adapter.riwayatNota(toko, notaId)).then((h) => (h.ok ? { baris: h.nilai } : { pesan: h.pesan }));
   };
   /** "Cari nomor ini di semua tanggal": the nota with exactly this number on any date, opened in the detail dialog. */
-  const cariSemuaTanggal = async (nomorLangsung?: string) => {
+  const cariSemuaTanggal = async (nomorLangsung?: string, ditinggal = () => false) => {
     const nomor = (nomorLangsung ?? cari).trim();
     setInfoCari(null);
     setMencari(true);
     try {
       const h = await baca(async () => (await adapter.notaByNomor(toko, nomor)) ?? (nomor !== nomor.toUpperCase() ? adapter.notaByNomor(toko, nomor.toUpperCase()) : null));
+      if (ditinggal()) return;
       if (!h.ok) return setInfoCari(h.pesan);
       if (!h.nilai) return setInfoCari("Nota tidak ditemukan");
       const r = await barisNota(h.nilai.id);
+      if (ditinggal()) return;
       if (r && "pesan" in r) return setInfoCari(r.pesan ?? null);
       if (!r?.baris) return setInfoCari("Nota tidak ditemukan");
       setLuar(r.baris);
@@ -428,7 +432,10 @@ function RiwayatToko({ toko, arsip }: { toko: string; arsip: ModeArsip | undefin
     if (!notaDiminta) return;
     setDariLink(true);
     // the parameter goes (replace, not push) once the lookup is over, so a reload or a store switch does not open the nota again
-    void cariSemuaTanggal(notaDiminta).finally(() => aturParam((p) => { const n = new URLSearchParams(p); n.delete("nota"); return n; }, { replace: true }));
+    // [rev 3.56] a lookup that ends after the page (or this link) was left does nothing: aturParam is a navigation, it would bring Riwayat back
+    let ditinggal = false;
+    void cariSemuaTanggal(notaDiminta, () => ditinggal).finally(() => { if (!ditinggal) aturParam((p) => { const n = new URLSearchParams(p); n.delete("nota"); return n; }, { replace: true }); });
+    return () => { ditinggal = true; };
     // once per number asked for
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notaDiminta, toko]);

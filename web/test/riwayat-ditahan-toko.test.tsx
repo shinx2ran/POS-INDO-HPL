@@ -3,7 +3,7 @@
 // Every name and number is invented.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
@@ -25,9 +25,12 @@ async function siap() {
   localStorage.setItem("pos:perangkat", "PC kasir");
   return a;
 }
+function Lokasi() { const l = useLocation(); return <output data-testid="lokasi">{l.pathname}{l.search}</output>; }
+const lokasi = () => screen.getByTestId("lokasi").textContent;
 const pasang = (a: AdapterPalsu, ke: string) => render(
   <MemoryRouter initialEntries={[ke]}>
     <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp>
+    <Lokasi />
   </MemoryRouter>,
 );
 async function jual(a: AdapterPalsu, toko: string, kode: string) {
@@ -134,5 +137,52 @@ describe("a switch of store with the list open", () => {
     lepas();
     await sebentar();
     expect(screen.getByRole("button", { name: "Ditahan (F8)" })).toBeTruthy();
+  });
+});
+
+describe("/riwayat?nota=<number>: the page was left while the nota is still being looked up", () => {
+  async function cariLambat() {
+    const u = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const a = await siap();
+    const n = await jual(a, CV, "HPL-0001");
+    const asli = a.notaByNomor.bind(a);
+    let lepas!: () => void;
+    const tahanan = new Promise<void>((r) => { lepas = r; });
+    const cari = vi.spyOn(a, "notaByNomor").mockImplementation(async (...x) => { const j = await asli(...x); await tahanan; return j; });
+    pasang(a, `/riwayat?nota=${n.nomor}`);
+    await screen.findByText(n.nomor);
+    await waitFor(() => expect(cari).toHaveBeenCalledTimes(1));
+    return { u, a, n, lepas };
+  }
+
+  it("the cashier went to Kasir: he stays there", async () => {
+    const { u, lepas } = await cariLambat();
+    await u.click(screen.getByRole("link", { name: "Kasir" }));
+    await waitFor(() => expect(lokasi()).toBe("/kasir"));
+    lepas();
+    await sebentar();
+    expect(lokasi()).toBe("/kasir");
+  });
+
+  it("he asked for the plain list meanwhile (the menu): the nota does not open over it, and the search by number still works", async () => {
+    const { u, a, n, lepas } = await cariLambat();
+    await u.click(screen.getByRole("link", { name: "Riwayat" }));
+    await waitFor(() => expect(lokasi()).toBe("/riwayat"));
+    lepas();
+    await sebentar();
+    expect(screen.queryByRole("dialog", { name: "Detail nota" })).toBeNull();
+    vi.spyOn(a, "riwayatHariIni").mockResolvedValue([]);
+    await u.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await screen.findByText("Belum ada nota");
+    await u.type(screen.getByPlaceholderText("Cari nomor, pembeli, kasir, jumlah, status"), n.nomor);
+    await u.click(await screen.findByRole("button", { name: "Cari nomor ini di semua tanggal" }));
+    expect(await screen.findByRole("dialog", { name: "Detail nota" })).toBeTruthy();
+  });
+
+  it("he stays: the nota opens and the parameter goes", async () => {
+    const { lepas } = await cariLambat();
+    lepas();
+    expect(await screen.findByRole("dialog", { name: "Detail nota" })).toBeTruthy();
+    await waitFor(() => expect(lokasi()).toBe("/riwayat"));
   });
 });
