@@ -28,6 +28,17 @@ Contoh: harga tukang Rp 178.000, dijual Rp 185.000, jadi selisihnya Rp 7.000.
 
 Kalau komisinya 0, artinya harga jual sama dengan harga tukang itu, atau lebih murah.
 
+### Satu dus terbagi dua baris, pembeli hanya ambil sebagian
+
+Aplikasi bisa membagi satu dus menjadi dua baris (stok dua toko). Harga per satuan di kedua baris adalah harga dus dibagi isinya.
+
+1. Sebelum menghapus, lihat tanda toko di samping nama barang. Hapus baris bertanda toko CV (tekan **✕**). Baris stok lama dibiarkan.
+2. Isi jumlah yang diambil pembeli di baris yang tinggal. Kalau jumlahnya berubah, harga kembali sendiri ke harga eceran.
+   Kalau baris CV muncul lagi, biarkan: stok lama tidak cukup untuk jumlah itu.
+3. Kalau jumlahnya tetap: tekan harganya, ketik harga eceran satuannya, tekan **Pakai harga**. Komisi mengikuti harga eceran itu.
+
+Jangan mengetik harga dus per satuan (contoh Rp 115.000 untuk dus Rp 1.150.000 isi 10). Harga itu dianggap harga ketikan, dan komisi dihitung dari harga itu, sehingga bisa menjadi 0.
+
 ### Kalau ada masalah
 
 | Yang terlihat | Artinya dan yang dilakukan |

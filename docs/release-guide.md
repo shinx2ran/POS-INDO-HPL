@@ -1,6 +1,6 @@
 # Release guide: putting the app on Google
 
-Written Mon 7 Dec 2026 for the owner. The technical description is in the spec, `docs/spec/phase1-spec.md` section 1.5 ("The pipeline as built").
+Written Mon 7 Dec 2026 for the owner. The technical description is in the spec, `docs/spec/phase1-spec.md` section 1.5 ("The pipeline as built"). Updated Thu 24 Dec 2026: Parts 1, 5, 6 and the new Part 8.
 
 A **release** copies the current version of the app from GitHub to Google: the database rules, the server functions and the cashier app's web page. GitHub's robot does it for you when you press one button. It always goes to the **practice copy first** (`indo-hpl-pos-latihan`). Production (`kasir-toko-ih`) is updated only when you ask for it in the same click, and only after the practice copy passed its checks.
 
@@ -115,6 +115,18 @@ fi
 
 *You should see:* `ANTHROPIC_API_KEY created` (or `already exists`; or `Nothing was typed`, in which case nothing was created and you paste the block again), then `pos-fungsi may read ANTHROPIC_API_KEY`. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect at the next release (deploy), because the deploy pins the secret's latest version at that moment.
 
+**Block 5. The private bucket for the opening files.** (Added 24 Dec.) The opening load (Part 6) reads your files from a private Google folder, a bucket, and writes its reports there. This block makes it, lets the release robot use it, and sets Google to delete its files after 30 days. Paste it **once in EACH of the two projects**. To switch project, do step 3 with the other project ID, then step 4, then this block. If you closed Cloud Shell since you did Part 1, do steps 3 and 4 first.
+
+```bash
+B="gs://${PROJECT_ID}-saldo-awal"
+gcloud storage buckets describe "$B" >/dev/null 2>&1 || gcloud storage buckets create "$B" --project="$PROJECT_ID" --location=asia-southeast2 --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets add-iam-policy-binding "$B" --member="serviceAccount:github-deploy@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin
+echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}' > lifecycle.json
+gcloud storage buckets update "$B" --lifecycle-file=lifecycle.json
+```
+
+*You should see:* no line starting with `ERROR`, and in the console under **Cloud Storage** a bucket named after the project ID with `-saldo-awal` at the end. If there is an `ERROR`, send me a screenshot. The release does not check this bucket: if it is missing, the workflow **Muat saldo awal** ends red with `Refused or stopped: list: refused by Cloud Storage (HTTP 404)`.
+
 5. Send me one line: `Release setup done: <PROJECT_ID>`. Then do Part 1 again for the other project.
 
 What these blocks give, and why (for the record):
@@ -127,8 +139,9 @@ What these blocks give, and why (for the record):
 | build account `<number>-compute@developer.gserviceaccount.com` | `roles/cloudbuild.builds.builder` | Google builds the functions with it; your organization's rules no longer give it this role automatically |
 | `github-deploy` | `roles/secretmanager.viewer` | The deploy checks that the three secrets exist before it deploys; this role cannot read a secret's value |
 | `github-deploy` | `roles/serviceusage.serviceUsageConsumer` | Linking the new database to the app's database service is checked against the project's own service usage; the role lets the robot call services the project has switched on, nothing more |
+| `github-deploy` | `roles/storage.objectAdmin` on the bucket `<project id>-saldo-awal` only | The opening load reads your files from it and writes its reports there |
 
-The release checks all of this in its first step ("prasyarat") and stops with a list if anything is missing.
+The release checks all of this, except the bucket of block 5, in its first step ("prasyarat") and stops with a list if anything is missing.
 
 ---
 
@@ -177,6 +190,8 @@ The workflow **Uji** runs all the tests on GitHub's machines. It touches nothing
 | You see | What to do |
 |---|---|
 | Red cross on **check the request** | Production was asked but the project ID was not typed, or the run was a Re-run. Press Run workflow again with the ID typed |
+| Red cross on **check the request** in **Siapkan produksi**, **Muat saldo awal** or **Kosongkan produksi**, step **Check the inputs (no Google access)** | The message says which: `Not confirmed` (the project ID was not typed; for Kosongkan also the word KOSONGKAN; Muat saldo awal asks for the ID only for `produksi`); a Re-run or a run not started by your account (press **Run workflow** again, never Re-run); not started from the default branch (leave "Use workflow from" as it is) |
+| Red cross in **Periksa siap jual**, step **Check this run may sign in** | It was a Re-run, not started by your account, or not from the default branch. Press **Run workflow** again |
 | Red cross on **Store hours** | It is between 06:00 and 18:00 Jakarta time. Start again after 18:00 (or before 06:00) |
 | Red cross on **One-time setup in place** | A block of Part 1 is missing for that project. The run's summary lists which. Paste that block again in Cloud Shell |
 | Red cross on **Sign in to Google** | Run **Cek kesehatan** (Actions, Cek kesehatan, Run workflow) and send me a screenshot of its tables |
@@ -190,82 +205,184 @@ The run's text never contains a password or key, so a screenshot of it is safe t
 
 ## Part 6. Loading the opening balances (stock, customers' debts, the cash float)
 
-Written Mon 7 Dec 2026. This is how the starting figures get into the app on Fri 1 Jan, for the CV and the second store together (updated 8 Dec: the second store starts selling on the same first day, Sun 3 Jan, not on 1 Feb; each store has its own count, its own files and its own float). The technical rules are in the spec, section 4.5 "Opening load" and section 11.2. **I run these commands for you** (they need access to the database); this part tells you what you hand me and what you will see.
+Written Mon 7 Dec 2026, rewritten Thu 24 Dec. This is how the starting figures get into the app on Fri 1 Jan, for the CV and the second store together (updated 8 Dec: the second store starts selling on the same first day, Sun 3 Jan, not on 1 Feb; each store has its own count, its own files and its own float). The technical rules are in the spec, section 4.5 "Opening load" and section 11.2. **You run this yourself:** you put your files in a private folder in Google (the **bucket**), then start the workflow **Muat saldo awal** on GitHub. The workflow appears under **Actions** only after the work branch has been merged into the default branch (`main`).
 
-**What you hand me**
+The repository and its logs are public, so your files are **never put on GitHub**. The log on GitHub shows only fixed sentences and counts. The full report, with item names, costs and debts, goes back into the bucket.
 
-- **Stock:** the count of Thu 31 Dec as an Excel file. One sheet per shelf or area; the sheet's name starts with `Hitung`; row 1 has the headings `Kode barang` and `Qty` (quantity in the smallest unit, for example batang or kaleng), and may have a third heading `Jam`: the time written on the paper sheet when that row was counted, as `10:15` or `10.15`. Counting the same item on two sheets is fine: the app adds them up. An item counted 0 is simply not loaded. If anything was sold in Toqoo on the count day while you were counting, fill in `Jam` on every row with stock and hand me the same two Toqoo exports as below; then the tool takes out every sale typed after that row was counted. Without the Toqoo files, `Jam` may stay empty.
-- **Stock counted with links instead** (an opening count on phones, approved by you): the count's number instead of the Excel file. If anything was sold in Toqoo on the count day after counting began, also two Toqoo exports: **Laporan Penjualan** covering every count day (if counting ran over two or more days, every one of those days) and **Laporan Stok Aktual** (the second only tells the tool each product's unit). The tool takes out every sale typed into Toqoo after that item was counted.
-- **The cost of each item:** column G, **Harga modal**, of the sheet *Satuan & Harga* in your item file (`templat-barang.xlsx`), on one row per item. Write it in rupiah, for example `300000` or `Rp 300.000`. An item that is counted but has no Harga modal stops the load: fill it in, or type `0` if it really cost nothing.
-- **Customers' old debts:** the sheet *Piutang awal* of your customer file (`templat-pelanggan.xlsx`). The list is optional; an empty sheet loads nothing.
-- **The cash float** (the money in the drawer at the start): one amount, up to Rp 100.000.000.
+Before the real day, do one look-only run on the practice copy (`latihan`) with your files, to see that the bucket works. Part 1, block 5 makes the bucket. The run may end red with `MASALAH` if the practice copy does not have your items: a `Report:` line in the log means the bucket works.
 
-**Old stock and the twin items (added Fri 11 Dec 2026; owner decisions of 11 Dec, spec decisions 303 to 306)**
+### 6.1 What you prepare
+
+- **Stock:** the count as an Excel file named `hitung.xlsx`. One sheet per shelf or area; every sheet name starts with `Hitung`; row 1 has the headings `Kode barang` and `Qty` (quantity in the smallest unit, for example batang or kaleng), and may have a third heading `Jam`: the time written on the paper sheet when that row was counted, in 24-hour form and always with a colon: `10:15`, `13:45`, `00:45` (a time typed with a dot, such as `0.45` for 00:45, is read as another time). Counting the same item on two sheets is fine: the app adds them up. An item counted 0 is simply not loaded. A count over more than one day also needs the date of each row under the heading `Tanggal` (on every row of a sheet, or leave the column out: a sheet without it was counted on the day you type in `tanggal_hitung`). If anything was sold in Toqoo on the count day while you were counting, fill in `Jam` on every row with stock and add the two Toqoo exports below; then the tool takes out every sale typed after that row was counted. Without the Toqoo files, `Jam` may stay empty.
+- **Stock counted with links instead** (an opening count on phones, approved by you): the count's id instead of the Excel file. You find it in the address bar when you open that count in the app (the part after `/opname/`). If anything was sold in Toqoo on the count day after counting began, also the two Toqoo exports.
+- **The two Toqoo exports** (both or neither): **Laporan Penjualan** as `laporan-penjualan.xlsx`, covering every count day (if counting ran over two or more days, every one of those days) and the days after, up to the last day the shop sold in Toqoo; and **Laporan Stok Aktual** as `laporan-stok-aktual.xlsx` (it only tells the tool each product's unit).
+- **The cost of each item:** column G, **Harga modal**, of the sheet *Satuan & Harga* in your item file, named `templat-barang.xlsx`, on one row per item. Write it in rupiah, for example `300000` or `Rp 300.000`. An item that is counted but has no Harga modal stops the load: fill it in, or type `0` if it really cost nothing.
+- **Customers' old debts:** the sheet *Piutang awal* of your customer file, named `templat-pelanggan.xlsx`. The list is optional; an empty sheet loads nothing.
+- **The cash float** (the money in the drawer at the start): no file and nothing to type in the workflow. The workflow takes each store's **Modal awal laci** from **Pengaturan toko** in the app (up to Rp 100.000.000). Set it for both stores before you load it.
+- **Items and customers are already in the app** (imported with **Impor dari templat** on the **Barang** and **Pelanggan** pages). The load stops on a code the database does not know.
+
+### 6.2 Before you upload
+
+1. Export each Toqoo report as **one** file with **one** sheet for the whole period. Never paste exports together, and do not sort or edit them. Keep the **ID/Kode SKU** column.
+2. Name every count sheet starting with `Hitung`. Dates go under the heading `Tanggal`.
+3. One column each for codes, quantities and times on a sheet. Put a second table below the first, or on its own `Hitung` sheet.
+4. No hidden sheet with a count on it: unhide it and rename it to `Hitung...`, or delete it. Rows hidden by a filter are read like any other row.
+5. Write afternoon times as `13:45`, not `1:45`. A time before 06:00 without a `Tanggal` stops the load; if it was counted after midnight, fill in `Tanggal` on every row of that sheet.
+6. No row twice with the same item, quantity and time: delete a copied sheet, or write an item found in two places as one row with the sum (or give the second row its own time).
+7. Count the two items of a twin pair close together in time.
+8. `Qty` is always in the item's smallest unit: 3 dus of 15 is written `45`, never `3`. The heading is just `Qty`. A column `Satuan` (or `Unit`) may be left out; if it is there, it holds the item's smallest unit. Another unit, there or in brackets behind `Qty`, stops the load.
+9. Make the two Toqoo exports only **after** the last sale and the last count: a sale made after the export is in no list.
+10. From the moment counting starts until the load is done: import no items and change no unit (**Satuan dasar**, **Isi**) in the app.
+11. Count when the shop is closed, or when the area is not being sold from.
+
+### 6.3 Put the files in the bucket
+
+The bucket is `indo-hpl-pos-latihan-saldo-awal` for practice and `kasir-toko-ih-saldo-awal` for production. Open **console.cloud.google.com**, pick the project, open **Cloud Storage**, open the bucket, make the folders and upload the files. (I have not been able to check the exact button names Google uses there; if a step is unclear, send me a screenshot.)
+
+| Folder | Files that may lie in it |
+|---|---|
+| `masuk/TOKO2/` | `hitung.xlsx`, `templat-barang.xlsx`, `laporan-penjualan.xlsx`, `laporan-stok-aktual.xlsx`, `lanjut-tanpa-stok.txt` |
+| `masuk/CV/` | `templat-pelanggan.xlsx`, `lanjut-tanpa-piutang.txt`, `muat-juga.txt` (and the stock files, only if the CV has goods of its own) |
+
+- The names must be written exactly like this. **Any other file** directly in a folder stops the run, for example `hitung (1).xlsx`, `Copy of hitung.xlsx` or `Laporan Penjualan.xlsx`. The log gives the number of such files, the report their names.
+- Move old files into a folder of their own, `masuk/TOKO2/lama/` (or `masuk/CV/lama/`). It is not read.
+- `lanjut-tanpa-stok.txt` and `lanjut-tanpa-piutang.txt` list rows you leave out on purpose: every line `<sheet>!<row>`, for example `Hitung!12`. `muat-juga.txt` lists, the same way, debts you confirm as separate ones. Upload each of these **after** the Excel file it belongs to.
+- Google **deletes files in the bucket after 30 days**, reports included. Download any report you want to keep.
+
+### 6.4 Run it: look first, then load
+
+1. Open **github.com/shinx2ran/POS-INDO-HPL**, click **Actions**, then **Muat saldo awal** in the left list.
+2. Click **Run workflow**. Leave "Use workflow from" as it is.
+3. Fill in the boxes (table below). Leave **Load for real** off.
+4. Click the green **Run workflow** and open the run.
+5. Read the lines in the run's summary, **Muat saldo awal**, then open the report (below).
+6. When the figures are right, press **Run workflow** again (never **Re-run**) and **fill in every box again** as for the look: the form goes back to `latihan`, `stok` and `CV`. Then tick **Load for real; leave off to look first**. Without that tick nothing is written to the database.
+
+| Box (input name) | The text on the screen | What to put |
+|---|---|---|
+| `lingkungan` | Which copy: latihan (practice) or produksi (the real one) | `latihan` or `produksi` |
+| `jenis` | What to load: stok (count), stok-nol (CV opens with no stock), piutang_awal (old debts), modal_awal (cash float) | what you load now |
+| `toko` | Store | `CV` or `TOKO2` |
+| `muat` | Load for real; leave off to look first | off, then on |
+| `tanggal_hitung` | stok only: the count day, YYYY-MM-DD (needed with laporan-penjualan.xlsx and laporan-stok-aktual.xlsx; without them sales after the count are NOT taken out) | for example `2026-12-31`, only when both Toqoo files are there and the count is the Excel file; else empty |
+| `opname` | stok only: the id of an approved opening count made with links (then hitung.xlsx is not used and lanjut-tanpa-stok.txt must not be there) | only for a count with links |
+| `nomor_batch` | Batch number (leave empty: the next free one) | empty (rehearsal in production: see below) |
+| `stok_tambahan` | stok only: the store already has an opening stock load and this one comes ON TOP of it | only for a late sheet |
+| `tambah_barang_sama` | stok only, with the box above: the late sheet holds items that were loaded before, found in a second place: add this quantity to them | only when more of an item was really found |
+| `konfirmasi_proyek` | Only for produksi: type the production project id to confirm | `kasir-toko-ih` for produksi |
+
+**Where the report is.** The log has a line `Report: keluar/<TOKO>/<time>-<jenis>-<coba or muat>.txt in the bucket <bucket>`. Open the bucket, folder `keluar`, then the store's folder, and open that file. `coba` is a look, `muat` is a real load. If there is no `Report:` line, no report was written. The report starts with the files used.
+
+### 6.5 The order on Fri 1 Jan
+
+Look first, then load, for each line. The CV's and the second store's loads are separate runs.
+
+| # | `jenis` | `toko` | Notes |
+|---|---|---|---|
+| 1 | `stok` | `TOKO2` | the second store's old stock, with `tanggal_hitung` and the two Toqoo reports |
+| 2 | `stok-nol` | `CV` | no file: tells the app "the CV starts with nothing" (only the CV; see below) |
+| 3 | `piutang_awal` | `CV` | the CV's old debts (the second store has none) |
+| 4 | `modal_awal` | `CV` | the amount is the CV's **Modal awal laci** |
+| 5 | `modal_awal` | `TOKO2` | the amount is the second store's **Modal awal laci** |
+
+A float load also opens the first day's drawer session: close the drawer of 1 January in **Kas harian** the same day. In `produksi`, `modal_awal` is refused before 1 January 2027, even as a look, unless the batch number starts with `GLADI` (for the rehearsal type for example `GLADI-1` in `nomor_batch`).
+
+Then run **Periksa siap jual** (Part 8).
+
+### 6.6 The lines of the log worth reading
+
+A number above 0 means: open the report. On the look-only run, every such line must be 0 or explained before you tick **Load for real**.
+
+| Line in the log | What to do |
+|---|---|
+| `Visible sheets of hitung.xlsx that were NOT read: N` | Open the report and rename the sheet |
+| `Hidden sheets of hitung.xlsx that were NOT read: N` | These are the other hidden sheets that hold something; their names are in the report |
+| `Count rows that are in the file twice (same item, quantity and time): N` | Delete the copy, or merge the rows (6.2, point 6) |
+| `Count rows whose time is a bare number below 1 (0.45 = 10:48 as read; 00:45 if it was typed with a dot): N` | The report lists the rows. A time you typed with a colon and that reads right (12:00, 10:48) is fine; a time typed with a dot: retype it with a colon and fill in `Tanggal` if it was after midnight |
+| `Count rows with a time before 06:00: N` | Right only if those rows were really counted at night; `1:45` written for 13:45 must be retyped |
+| `Items of this file that already have opening stock: N` | Your late sheet holds items loaded before; the report gives both quantities |
+| `Reminder: a late sheet is being loaded; items the first load sold out are not checked: see the report` | Take out of the late sheet also the items the **first** report lists as "Habis terjual" |
+| `Rows left out on request (...): N` | Check it is the number you meant |
+| `Sales rows taken out of the count: N` | Compare with what you expect |
+| `Sales rows NOT taken out: N` | Correct those items by hand, from the report |
+| `Sales rows of a twin item typed before its old stock was counted (not taken out): N` | Compare the count times of the two twins |
+| `Sales export ends before the last count time (1 = yes, 0 = no): N` | `1`: export again after the shop has closed, unless nothing at all was sold after the export was made |
+| `Rows not loaded in any store: N` | 2026 debts written under *Toko kedua*: see "Reading the report" |
+| `Toqoo reports (...): none read; sales after the count are NOT taken out` | Right only if nothing was sold after counting |
+
+### 6.7 What the result means
+
+A red run shows the exit code at the end of the red step.
+
+| Exit code | What the log says | What to do |
+|---|---|---|
+| 0 | `Result: OK` | Done (on a look: now load) |
+| 1 | `Refused...`, or `Result: MASALAH or refused` | Nothing was loaded. Read the line or the report, correct the files or the boxes, run again |
+| 2 | `The report could NOT be uploaded`, or `It is NOT KNOWN whether the report was uploaded` | First look for the report file it names. The lines above say whether the load was done |
+| 3 | `NOTHING was loaded: no row to load and no batch was written.` | A real run with nothing to load. Read the report |
+| 4, or any other number on a real load without a `Result:` line | `Result: NOT KNOWN`, or `It is NOT KNOWN whether the load was done` | **Do not load again, do not change the files, do not empty anything.** Run **Periksa siap jual** and report to me |
+| 5 | `The load itself was done: do not run it again.` | The load was done. Never run it again |
+| (cancelled or out of time) | The last step says what is known | If it says `it is NOT KNOWN whether the load was done`, treat it like exit code 4 |
+
+If the log says `Refused or stopped: list: refused by Cloud Storage (HTTP 404)`, the bucket does not exist: do Part 1, block 5. `HTTP 403` means the release robot may not use it: paste block 5 again.
+
+### Old stock and the twin items (added Fri 11 Dec 2026; owner decisions of 11 Dec, spec decisions 303 to 306)
 
 The goods on the shelves on 31 Dec were bought personally, without a faktur pajak. They are the second store's stock and are sold first, through the second store. The CV sells an item only once that item's old stock is gone.
 
 - **The item file has two rows for such an item.** The CV's row keeps the code (for example `HPL-001`). The old-stock row has the same code with `-P` (`HPL-001-P`), store *Toko kedua*, and in column O, **Kembaran**, the CV's code. Items only the second store sells have one row, as before.
 - **The count of 30 and 31 Dec is one count, for the second store.** Count each shelf once. Write every row with the `-P` code (or with the second store's own code for its own lines). Do not split a shelf between the stores.
-- **The CV gets no stock load.** Its stock starts at zero and comes in through purchases with a faktur pajak, entered in the app under the CV's code. Never enter a purchase under a `-P` code: old stock only goes down. [Added 13 Dec 2026, spec decision 326] The CV still needs one **empty** opening load, which tells the app "the CV starts with nothing". Without it the app refuses every CV purchase ("stok awal belum dimuat"). It is one command, with no file:
-
-```
-node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol --cloud --lingkungan produksi --muat
-```
-
-  If the CV has goods of its own (the exception below), load their count instead of this.
-- **Exception:** goods the CV itself bought with a faktur pajak and still has on 31 Dec. Tell me before the count; they are counted on their own sheet under the CV's code and loaded for the CV, and they must be told apart on the shelf.
+- **The CV gets no stock load.** Its stock starts at zero and comes in through purchases with a faktur pajak, entered in the app under the CV's code. Never enter a purchase under a `-P` code: old stock only goes down. [Added 13 Dec 2026, spec decision 326] The CV still needs one **empty** opening load, which tells the app "the CV starts with nothing". Without it the app refuses every CV purchase ("stok awal belum dimuat"). It is one run of the workflow with `jenis` `stok-nol` and `toko` `CV`, with no file. If the CV has goods of its own (the exception below), load their count instead of this.
+- **Exception:** goods the CV itself bought with a faktur pajak and still has on 31 Dec. Tell me before the count; they are counted on their own sheet under the CV's code and loaded for the CV, and they must be told apart on the shelf. The CV's report then also lists the sales of twin items from the 14 days before its count: check which shelf they came from.
 - **Harga modal goes on the `-P` row** (and on the second store's own rows): column G of *Satuan & Harga*, what you paid. The CV's rows need none.
-- **Negative stock.** Before the first sale, in *Pengaturan toko*, set the second store's **Stok minus** to **Blokir**. Then the old stock cannot be sold below zero, and the till moves to the CV's stock by itself when the old stock runs out.
+- **Negative stock.** In **Pengaturan toko**, **Stok minus** of the second store must be **Blokir** (the production setup of Part 8 already sets it; check it). Then the old stock cannot be sold below zero, and the till moves to the CV's stock by itself when the old stock runs out. The CV's **Stok minus** must be **Peringatan** while the CV opens without stock.
 - **Later counts.** Old and new sheets of one item lie on the same shelf and look the same. The app treats the old ones as sold first. The rule is agreed (owner, 11 Dec; spec decision 308): the shelf is counted once, and while old stock is left the difference is the old stock's. It is built after the first selling day; until then, do routine counts of twin items only after their old stock shows zero.
 
-Commands for the old stock (the same steps as below, store `TOKO2`; you paste them in Cloud Shell after uploading the two files there, and send me what it prints; the files are never put on GitHub):
+### Reading the report
+
+The report is written in Indonesian. When it says `MASALAH`, nothing is loaded. It gives every problem with its Excel row, such as `Hitung!12` or `Piutang awal!7`.
+
+- *Stock:* the number of items, the total quantity and the total value (quantity times cost per smallest unit). The cost per unit is Harga modal divided by the unit's contents, rounded half up: a dus of 15 at Rp 300.000 is Rp 20.000 per batang. Compare the totals with your count sheets before the first nota. With the two Toqoo reports (Excel count), it also gives the earliest and latest count time of each day: compare them with when counting really started and ended.
+- *Stock with the count day's Toqoo sales (paper count or a count with links):* one line per item: counted, minus sold after it was counted, equals loaded, with the Toqoo rows taken out (for example `Penjualan!57`). Below that, every sales row **not** taken out, with its row and the reason: a return nota, a row typed into Toqoo on a later day than its sale (unless both days are after the item's count day), a product name that matches no item or two items, an item not in this count, a unit the tool cannot tell (for example "pcs" for an item sold by meter and by roll, or a unit that holds a different number on the two twins), a sale made between two times the same item was counted (on two shelves, or on two days), because the export cannot say which shelf it came from ("antara dua jam hitung"), a sale typed in the same minute as the `Jam` on the sheet (with links: the same second as the count), because then nobody can tell whether it left before or after the count ("sama menit/detik dengan jam hitung"), or rows that are in the export twice (check them against the nota in Toqoo). Check those items against the count by hand. Three or more notas with doubled lines stop the load: export again as one file. A nota that was edited in Toqoo between two exports pasted together is not recognised, so always give one single export. A sale above the heading row stops the load: export again. A sale typed after an item was counted is taken out even when it falls on the next day of a count that took two days. If the report says `Tidak ada baris penjualan untuk <date>: apakah ekspor mencakup hari itu?`, the Laporan Penjualan has no row on that count day: if the store sold anything that day, export Laporan Penjualan again covering every count day and run again (this is a warning; the tool does not stop). If the sales would take an item below 0, nothing is loaded: check that item's count or its sales rows. A paper row with stock and no `Jam` (or a `Jam` the tool cannot read) also stops the load, with its row number; the tool never guesses a time. Only an approved opening count of the same store is accepted, and a count loads once: running it again is refused, even with `stok_tambahan`. The loaded batch carries the note "Opname" and the count's id. Without the two Toqoo files nothing is taken out, and the report says so.
+- *Debts:* the total is compared with the line **Total Sisa CV (Rp)** (or **Total Sisa Toko kedua**) in your customer file. Rows marked "Belum dicek dengan pelanggan" are loaded, and listed so you can confirm them with the customers. A 2026 debt written under *Toko kedua* is loaded in neither store and is listed. The second store has no unpaid tempo notas from 2026 (owner, 9 Dec 2026), so no opening debts are loaded for it: its opening load is stock and float only. A customer who already has debts loaded stops the run until you confirm each new row as a separate debt, in `muat-juga.txt`.
+- *Problems:* fix the Excel file, upload it again and run again. A row you want to leave out on purpose goes into `lanjut-tanpa-stok.txt` or `lanjut-tanpa-piutang.txt` (one `<sheet>!<row>` per line); it is then not loaded.
+- *Loading twice:* a file loads once: running the same count again is refused ("sudah dimuat"), so a double click cannot double the stock. Two loads started at the same moment cannot both go in either: the second stops ("DIHENTIKAN") and asks to be run again. If the store already has opening stock, the stock load stops and names the batches already there and the item codes concerned.
+- *A late sheet* (a second shelf, a late count): put only the rows that are **not loaded yet** in a new `hitung.xlsx` (move the old one to `lama/`) and tick `stok_tambahan`. Tick `tambah_barang_sama` too only when more of an item was really found in a second place. With the Toqoo reports it stops for an item already loaded that has sales to take out: count that late sheet again with the shop closed, move both Toqoo files to `lama/`, leave `tanggal_hitung` empty and run again with `stok_tambahan` and `tambah_barang_sama` ticked.
+
+### Emptying production before the first real nota (rehearsal clean-up, Wed 30 Dec)
+
+1. GitHub: **Actions**, **Kosongkan produksi**, **Run workflow**.
+2. Fill in the two boxes and leave the third off.
+3. Click the green **Run workflow**. It first shows what would be removed in the run summary (step "1. What would be removed (--coba: nothing is removed)"), then does the real run.
+
+| Box (input name) | The text on the screen | What to put |
+|---|---|---|
+| `konfirmasi_proyek` | Type the production project id to confirm | `kasir-toko-ih` |
+| `konfirmasi_kata` | Type the word KOSONGKAN to confirm (all shop data in production is removed; staff and store settings are kept; tax settings, mulai jual and the rehearsal nota header are reset) | `KOSONGKAN` |
+| `tanpa_pulih` | Leave this off. Only when a normal run was refused and the agent says so: staff and store settings are then removed too | off |
+
+- **Removed:** all shop data (sales, purchases, cash, stock, items, prices, customers, suppliers), which is the 49 data tables.
+- **Kept:** the staff (names, roles, stores, who is switched off), their PINs and sign-in accounts, and the store settings (Pengaturan toko: name, address, bank account, limits, printing). If they cannot be put back, nothing is removed at all.
+- **Reset:** the rehearsal nota header (it becomes `NAMA TOKO BELUM DIISI` until you type the real one), the tax settings (non-PKP from 1 Jan 2027; you add the PKP date in the app) and mulai jual (1 Jan 2027).
+- With `tanpa_pulih` the staff and store settings are removed too. Set production up again as the `tanpa_pulih` row in Part 8.2 says.
+
+**Afterwards:** check **Nama di nota** in **Pengaturan toko**, **Pesan di nota** and **Merek di nota** in **Pengaturan nota**, and the CV's **Stok minus**. Import items and customers again. On every till, phone and PC used before, open **Kasir** and press **Muat ulang katalog** once the items are loaded.
+
+It is possible only while no nota dated 1 Jan 2027 or later exists. Only the owner's GitHub account, on the first attempt of a run from the default branch, can start it; it never runs from a terminal. **Export the approved opening count (`HasilHitungAwal`) first: it is removed too.** (The app has no button for this: tell me before you run it.) After the first nota of 2027 this tool refuses, and the tool and the workflow file are deleted from the repository after Sun 3 Jan.
+
+### The builder can run the same loads by hand
+
+You do not need this. It needs access to the database. Every line without `--muat` is a look; add `--muat` to load. Practice copy: `--lingkungan latihan`.
 
 ```
-node tools/muat-saldo-awal.mjs stok --toko TOKO2 --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs stok --toko TOKO2 --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi --muat
-```
-
-**The tool always shows first and writes only when told.** Every command below, as written, is a **dry run**: it checks the files, prints what it would load (rows, totals in rupiah, every problem with its Excel row number such as `Hitung!12` or `Piutang awal!7`) and writes nothing. Only the same command with `--muat` added loads for real. A file loads once: running the same file again is refused ("sudah dimuat"), so a double click cannot double the stock. Two loads started at the same moment cannot both go in either: the second stops ("DIHENTIKAN") and asks to be run again. If the store already has opening stock (for example a re-saved copy of the same count file), the stock load stops and names the batches already there and the item codes concerned; add `--stok-tambahan` only when you really mean to load more stock on top (a second shelf, a late count).
-
-**Commands** (store `CV`; use `TOKO2` for the second store, run the same steps for it on the same days; practice copy: `--cloud --lingkungan latihan`, production: `--cloud --lingkungan produksi`):
-
-```
-# 1. Stock: look first, then load
-node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --cloud --lingkungan produksi --muat
-
-# 1a. Stock from the paper count, with the count day's Toqoo sales (the date the sheets were counted)
-node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --tanggal-hitung 2026-12-31 --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs stok --toko CV --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --tanggal-hitung 2026-12-31 --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi --muat
-
-# 1b. Stock from an approved count with links (the count's number from the app), with the count day's Toqoo sales
-node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <count number> --barang templat-barang.xlsx --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs stok --toko CV --dari-opname <count number> --barang templat-barang.xlsx --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi --muat
-
-# 2. Customers' debts
+node tools/muat-saldo-awal.mjs stok --toko TOKO2 --hitung hitung-31-des.xlsx --barang templat-barang.xlsx --tanggal-hitung 2026-12-31 --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko TOKO2 --dari-opname <count id> --barang templat-barang.xlsx --penjualan laporan-penjualan.xlsx --stok-toqoo laporan-stok-aktual.xlsx --cloud --lingkungan produksi
+node tools/muat-saldo-awal.mjs stok --toko CV --stok-nol --cloud --lingkungan produksi
 node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs piutang_awal --toko CV --pelanggan templat-pelanggan.xlsx --cloud --lingkungan produksi --muat
-
-# 3. The cash float (this also opens the first day's drawer session)
 node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 --cloud --lingkungan produksi
-node tools/muat-saldo-awal.mjs modal_awal --toko CV --jumlah 500000 --cloud --lingkungan produksi --muat
 ```
 
-**Reading the report**
-
-- *Stock:* the number of items, the total quantity and the total value (quantity times cost per smallest unit). The cost per unit is Harga modal divided by the unit's contents, rounded half up: a dus of 15 at Rp 300.000 is Rp 20.000 per batang. Compare the totals with your count sheets before the first nota.
-- *Stock with the count day's Toqoo sales (paper count or a count with links):* one line per item: counted, minus sold after it was counted, equals loaded, with the Toqoo rows taken out (for example `Penjualan!57`). Below that, every sales row **not** taken out, with its row and the reason: a return nota, a row typed into Toqoo on a later day, a product name that matches no item or two items, an item not in this count, a unit the tool cannot tell (for example "pcs" for an item sold by meter and by roll), a sale made between two times the same item was counted (on two shelves, or on two days), because the export cannot say which shelf it came from ("antara dua jam hitung"), or a sale typed in the same minute as the `Jam` on the sheet (with links: the same second as the count), because then nobody can tell whether it left before or after the count ("sama menit/detik dengan jam hitung"). A sale typed after an item was counted is taken out even when it falls on the next day of a count that took two days. Check those items against the count by hand. If the report says `Tidak ada baris penjualan untuk <date>: apakah ekspor mencakup hari itu?`, the Laporan Penjualan has no row on that count day: if the store sold anything that day, export Laporan Penjualan again covering every count day and run the tool again (this is a warning; the tool does not stop). If the sales would take an item below 0, nothing is loaded: check that item's count or its sales rows. A paper row with stock and no `Jam` (or a `Jam` the tool cannot read) also stops the load, with its row number; the tool never guesses a time. Only an approved opening count of the same store is accepted, and a count loads once: running it again is refused, even with `--stok-tambahan`. The loaded batch carries the note "Opname" and the count's number. Without the two Toqoo files nothing is taken out, and the report says so.
-- *Debts:* the total is compared with the line **Total Sisa CV (Rp)** (or **Total Sisa Toko kedua**) in your customer file. Rows marked "Belum dicek dengan pelanggan" are loaded, and listed so you can confirm them with the customers. A 2026 debt written under *Toko kedua* is loaded in neither store and is listed. The second store has no unpaid tempo notas from 2026 (owner, 9 Dec 2026), so no opening debts are loaded for it: its opening load is stock and float only. A customer who already has debts loaded stops the run until you confirm each new row as a separate debt.
-- *Problems:* when the report says MASALAH, nothing is loaded. Fix the Excel file and run again. A row you want to leave out on purpose goes into a small text file (one row number per line) given with `--lanjut-tanpa`; it is then not loaded.
-
-**Emptying production before the first real nota (rehearsal clean-up, Wed 30 Dec)**
-
-```
-node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba
-```
-
-`--coba` shows what would be removed (the 45 data tables; users' PINs and Google accounts stay) and removes nothing. The real run is allowed only from the manual **Kosongkan produksi** workflow (GitHub: Actions, Kosongkan produksi, Run workflow; never from a terminal), only while no nota dated 1 Jan 2027 or later exists, and only after you type the project id (`kasir-toko-ih`) and the word `KOSONGKAN` into the two boxes of that workflow; it first runs the `--coba` check and shows it in the run summary, then does the real run. Only the owner's GitHub account, on the first attempt of a run from the default branch, can start it. **Export the approved opening count (`HasilHitungAwal`) first: it is removed too.** After the first nota of 2027 this tool refuses, and the tool and the workflow file are deleted from the repository after Sun 3 Jan.
+Leave out `--tanggal-hitung`, `--penjualan` and `--stok-toqoo` when nothing was sold after counting. Without `--jumlah` the float is the store's **Modal awal laci**. The emptying check alone, which removes nothing: `node tools/kosongkan-produksi.mjs --cloud --lingkungan produksi --coba`.
 
 ---
 
@@ -301,3 +418,109 @@ Repeat the drill every three months, and after a big change to the database.
 A red cross: send me a screenshot of the run's summary. If the drill made a copy, delete it with step 3 all the same.
 
 **In a real emergency** do not use this workflow. Sell on paper (docs/darurat/kartu-kasir.md) and call for help: which moment to go back to must be decided first. Afterwards follow docs/darurat/setelah-pemulihan.md.
+
+---
+
+## Part 8. Setting up production and checking it
+
+Added Thu 24 Dec 2026.
+
+**Before you start.** The work branch must be merged into the default branch (`main`): until then **Siapkan produksi**, **Muat saldo awal**, **Periksa siap jual**, **Akun pertama (latihan)** and **Kosongkan produksi** do not appear in GitHub's **Actions** list. Release first (Part 3): the release updates the database first and the app after, so there is nothing for you to order by hand.
+
+### 8.1 Add a sign-in account (Firebase console)
+
+1. Open **console.firebase.google.com**, signed in with your owner account, and open the production project (`kasir-toko-ih`).
+2. Open **Security**, then **Authentication** (click **Get started** if it shows).
+3. Open **Users** and click **Add user**.
+4. Type the person's e-mail and a password, and save. Never send the password to me or anyone else on a chat; the person types it at the till.
+
+To shut a person out for good: the three dots next to their account, **Disable account**.
+
+### 8.2 The workflow Siapkan produksi
+
+1. On GitHub: **Actions**, **Siapkan produksi**, **Run workflow**. Leave "Use workflow from" as it is.
+2. Fill in the boxes (table below).
+3. Click the green **Run workflow**. Open the run and read its summary, **Siapkan produksi**.
+
+| Box (input name) | The text on the screen | What to put |
+|---|---|---|
+| `langkah` | What to do: pasang-gladi (set up for the rehearsal), pasang-asli (set up for real selling), tambah-anggota (add one person) | see below |
+| `nama` | Name shown in the app, not an e-mail. With pasang: the owner's (empty = Pemilik). With tambah-anggota: the new person's | a name |
+| `peran` | Only with tambah-anggota: the person's role | `kasir`, `kasir_senior`, `admin`, `konsultan` or `pemilik` |
+| `toko` | Only with tambah-anggota: the person's store | `keduanya`, `CV` or `TOKO2` |
+| `konfirmasi_proyek` | Type the production project id to confirm | `kasir-toko-ih` |
+
+**pasang-gladi** (first setup for the dress rehearsal) and **pasang-asli** (first setup for real selling from 1 Jan 2027):
+
+1. For the first setup, add **only your own** account in the console (8.1). With more than one, the run is refused and nothing changes.
+2. Run with `pasang-gladi` or `pasang-asli`.
+3. A green tick means you and the stores CV and TOKO2 are set up and you can sign in. Rehearsal: the nota header says that it is not a real nota, CV sells as PKP and TOKO2 as non-PKP. Real selling: both stores non-PKP, first selling day 1 Jan 2027; now type the real nota header in **Pengaturan toko**.
+4. After a normal **Kosongkan produksi** you do **not** need `pasang-asli`: the emptying puts the staff and the stores back. With `tanpa_pulih` it does not (see the table below). A second setup run changes nothing in the database ("Production was already set up").
+
+**tambah-anggota** (one person per run):
+
+1. Add **one** new account in the console (8.1).
+2. Run with `tambah-anggota`, the person's name, role and store.
+3. Read the summary, also on a green tick. `One member was added` means the person is in; it also says how many new accounts still wait. If it says `So nobody was added in this run. To add the next person, run this again...`, the run only repaired the sign-in right of an earlier member: run `tambah-anggota` again with the new person's name, role and store.
+4. For the next person: add (or enable) the next account and run again.
+
+| You see | What to do |
+|---|---|
+| Two staff members have the same or nearly the same name | Give names that tell them apart. Names hold Latin letters only and are compared by letters and digits only |
+| `More than one new sign-in account exists` | Disable all but one in the console, run again, then enable the next one |
+| `No new sign-in account found` | This step adds **new** accounts only (added in the console and never a member before). Add it first (8.1) |
+| `...not new: they were members before, or their right to sign in was taken away` | A right taken away on purpose is not given back by this step. If the person is **still a staff member** in the app and must be let in again: **do not delete the account**, tell me. If the person is no longer a member: delete that sign-in account in the console, add it again, run `tambah-anggota` again |
+| `The one enabled sign-in account had its right to sign in taken away, so it is not made the owner` (first setup) | Nothing was changed. In the console enable your own account and disable this one, then run again. If it **is** your own account, tell me |
+| `Stopped by an error outside the tool's own steps, most likely a lost connection to the database` | Run again with the same choices. If it stops the same way, tell me |
+| `A member with this name already exists...` (red) | A name a member already has adds nobody. It ends red when the role or store differs, or a new account is waiting. For the same person with another role or store, tell me. For another person, use another name |
+| Green, `...nobody was added in this run: for the same person nothing more is needed` | Nothing to do for that person |
+| `...store(s) have no owner who can sign in` | The setup run ends red. If it says `Enable it in the Firebase console`, enable the owner's account (three dots, **Enable account**) and run again; else tell me |
+| You emptied production with `tanpa_pulih` | The stores and the staff are gone. In the console delete every staff account and keep only your own. Run `pasang-asli`, then type the store settings again in **Pengaturan toko**. Then, for one person at a time, add the account again (8.1) and run `tambah-anggota` |
+| Practice copy only: you used **Start the practice copy again** (`atur_ulang` in **Akun pertama (latihan)**) | Every other account is now "Kasir n". For another name or role, delete the account and add it again |
+
+### 8.3 The workflow Periksa siap jual (is it ready to sell?)
+
+It only reads. It changes nothing.
+
+1. On GitHub: **Actions**, **Periksa siap jual**, **Run workflow**.
+2. In **Which database to check (read-only)** choose `latihan` or `produksi`.
+3. Click the green **Run workflow**, open the run and read the summary **Periksa siap jual**.
+
+A green tick only means the check ran. **The verdict is the last line of the summary:**
+
+| Verdict | Meaning |
+|---|---|
+| `SIAP` | Ready for real selling |
+| `SIAP UNTUK GLADI (rehearsal only: NOT ready for real selling)` | Rehearsal only |
+| `SIAP UNTUK LATIHAN (practice only: NOT ready for real selling)` | Practice copy only |
+| `BELUM SIAP (n rows)` | Something is missing or wrong |
+
+- Every line starting with `[BELUM]` says what is wrong and what to do. Do it and run the check again.
+- A line that says `Reminder` counts as OK, but read it. Two of them matter after the real opening load: `stock counts that are neither approved nor cancelled` (a test count is **cancelled** in **Stok opname**, never approved: approving it can change the stock) and `debt payments dated before the first selling day` (right only if a customer really paid: never record a test payment on a real opening debt).
+- `[BELUM]` for the second store with `Opening stock batches with rows: N, but active items with opening stock: 0`: the second store blocks selling below zero, so nothing could be sold. If the items were switched off by mistake, switch them on in **Barang**; else tell me.
+- The check cannot see whether each person can really sign in: let each cashier sign in once before the first selling day.
+- Run it again after the test nota of 1 January is cancelled.
+
+### 8.4 The two-cashier test (practice copy, only you)
+
+This saves 13 small practice notas, several at the same instant, then checks the nota numbers, the stock and the drawer. The notas stay on the practice copy.
+
+1. Sign in to the practice app as the owner, then open `https://indo-hpl-pos-latihan.web.app/uji-serentak` (there is no menu entry).
+2. Open the drawer for today in **Kas harian** if the page asks for it.
+3. Make sure nobody else is selling or recording cash on the practice copy.
+4. In **Barang untuk uji**, choose an item (**Pilih barang**).
+5. Press **Mulai uji** and wait while it shows **Uji berjalan…**.
+6. Read **Hasil uji**. The large line **HASIL:** shows one of these.
+
+| Result | Meaning |
+|---|---|
+| `LULUS` | Passed: no double nota, and numbers, stock and drawer money are right |
+| `GAGAL` | Failed: send me a screenshot |
+| `BELUM PASTI` | Not a pass, and not wrong data either: check the connection and run again |
+
+7. Read the line **Kiriman ulang**.
+   - `... kiriman ulang: simpan bersamaan gagal lalu berhasil saat dikirim ulang` with 1 or more: a save met another one in the database, was refused whole, and was saved correctly when the device sent it again. This is how the app is meant to work, and it shows that the saves really met.
+   - `0 kiriman ulang: tidak ada percobaan simpan yang gagal`: the saves did not meet this time. The result is still valid for numbers, stock and cash, but press **Mulai uji** again (up to three runs) to see at least one run with a kiriman ulang.
+8. Send me a screenshot of the whole result of every run.
+
+The page cannot see whether the saves met inside the database; I check that separately, from the request times in the database.

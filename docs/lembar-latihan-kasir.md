@@ -14,6 +14,8 @@ Nama kasir: ______________________________
 | [ ] | Buat nota **Transfer** | ________ | ________________ |
 | [ ] | Buat nota **Tempo** | ________ | ________________ |
 | [ ] | **Tahan** nota, lalu **Lanjutkan** dan proses | ________ | ________________ |
+| [ ] | Hasil simpan belum diketahui: sambungkan PC ke hotspot ponsel, matikan data seluler ponsel, langsung tekan **Proses**. Tunggu pesannya (bisa sekitar 2 menit), nyalakan data, tekan **Periksa nota ini**, lalu **Proses** | ________ | ________________ |
+| [ ] | **Layar terkunci**: diamkan PC sampai terkunci, ketik sandi, tekan **Buka** | ________ | (tidak ada) |
 | [ ] | **Koreksi nota** (ganti jumlah barang) | ________ | ________________ |
 | [ ] | **Batalkan nota** | ________ | ________________ |
 | [ ] | Terima pembayaran tempo (**Bayar tempo**) | ________ | ________________ |

@@ -40,6 +40,10 @@ Bila tombol **Tunai + Transfer** ada: isi **Tunai**, sisanya transfer. Isi **Ref
 1. Tekan **Tahan**. Isi nama pembeli, tekan **Tahan**.
 2. Ambil lagi: tekan **Ditahan (F8)**, lalu **Lanjutkan**. Keranjang di kasir harus kosong.
 3. Tidak jadi beli: buka menu **Ditahan**, tekan **Buang**.
+4. Tertulis **Belum masuk ke Kasir. Tekan Lanjutkan lagi.**: selesaikan atau kosongkan Kasir, lalu tekan **Lanjutkan** lagi.
+   Pakai kasir dan tab yang sama. Muat ulang halaman boleh, tetapi jangan tutup tab dulu.
+5. Saat **Lanjutkan** atau **Koreksi nota** tertulis **Kasir masih menunggu kepastian satu nota**:
+   tekan **Buka Kasir**, tekan **Periksa nota ini**, lalu ulangi.
 
 Nota dua toko dan nota kertas tidak bisa ditahan.
 
@@ -49,8 +53,19 @@ Nota dua toko dan nota kertas tidak bisa ditahan.
 3. Penyetuju memilih namanya di **Penyetuju**, mengisi **PIN penyetuju**, tekan **Setujui** atau **Tolak**. Untuk tempo, **Catatan penyetuju** wajib diisi.
 4. Atau penyetuju menyetujui dari ponselnya (menu **Persetujuan**: **Setujui**, lalu **Ya, setujui**). Lalu kasir tekan **Sudah disetujui dari ponsel**.
 5. Sesudah disetujui, tekan **Proses (F9)**. Persetujuan berlaku 30 menit.
+   Ditekan terlalu cepat, tertulis **Penyetuju belum memutuskan**: tunggu keputusannya, lalu tekan **Proses (F9)** lagi. Tidak perlu minta lagi.
+   Lewat 30 menit tanpa keputusan: tombol persetujuan muncul lagi. Minta persetujuan lagi.
+6. Mau membetulkan isi saat kotak persetujuan terbuka: tekan **Batal** atau **Tutup** dulu.
+7. Koreksi ditolak **Harga berubah, muat ulang** (daftar harga berubah selagi menunggu): cek **Total**,
+   tekan **Proses koreksi (F9)** dan minta persetujuan lagi.
 
 **Jangan pernah mengetik PIN orang lain.**
+
+**Untuk penyetuju**
+- Koreksi: baca **Pelanggan nota pengganti** sebelum mengetik PIN.
+- Di ponsel tertulis **Nama belum terbaca** (internet lambat): tekan **Muat ulang**, tunggu namanya, baru setujui.
+- Lewat **Putuskan dengan PIN**, **Tolak** bisa langsung ditekan. **Setujui** bisa menunggu sampai 10 detik.
+- Tempo: persetujuan tetap berlaku 30 menit walaupun utang pelanggan itu bertambah. Cek sebelum menyetujui.
 
 ## 7. Koreksi dan Batalkan
 **Koreksi** (nota salah isi):
@@ -59,12 +74,16 @@ Nota dua toko dan nota kertas tidak bisa ditahan.
 3. Isi **Alasan koreksi**. Betulkan isinya.
 4. **Pilih lagi cara bayar** (layar kembali ke **Tunai**).
 5. Tekan **Proses koreksi (F9)**, minta persetujuan. Sesudah disetujui, nota langsung tersimpan.
+   **Uang diterima** yang kosong berarti uang pas, sebesar selisih di layar saat tombol itu ditekan.
 
 **Batalkan** (nota seharusnya tidak ada):
 1. **Riwayat**, tekan notanya.
 2. Isi **Alasan batal**.
 3. Di **Uang dikembalikan lewat (bila sudah dibayar)** pilih **Tunai (laci)** atau **Transfer**.
 4. Tekan **Batalkan nota**, minta persetujuan.
+5. Tunggu **Nota ... dibatalkan** sebelum membuka nota lain.
+   Tertulis **Hasil pembatalan belum diketahui.**: tekan **Periksa nota ini**.
+   Tertulis **Belum tercatat di server**: tekan **Kirim ulang**.
 
 Koreksi tidak mengganti cara bayar bila totalnya sama. Untuk itu: batalkan, lalu buat nota baru.
 
@@ -100,7 +119,49 @@ Koreksi tidak mengganti cara bayar bila totalnya sama. Untuk itu: batalkan, lalu
 - **Nota kertas** tidak dicetak.
 
 ## 12. Aplikasi atau internet mati
-Ikuti kartu **darurat/kartu-kasir.md**.
-- **Hasil simpan belum diketahui**: tekan **Periksa nota ini**. Jangan buat nota baru.
-- Di **Bayar tempo** atau **Kas harian** muncul "Pengiriman belum pasti": tekan **Periksa**. Belum tercatat: tekan **Kirim ulang**.
-- **Tidak ada koneksi**: nota tidak bisa disimpan. Pakai buku nota kertas.
+Ikuti kartu **darurat/kartu-kasir.md**. Penjualan sudah ditulis di buku nota? Jangan tekan **Proses** atau **Kirim ulang** untuknya.
+
+**Tertulis Hasil simpan belum diketahui** (keranjang terkunci):
+1. **Jangan buat nota baru.** Ini bisa muncul walaupun tidak ada yang rusak.
+2. Tekan **Periksa nota ini**. Boleh ditekan lagi kapan saja. Layar cetak muncul: sudah tersimpan, jangan dibuat lagi.
+3. Tertulis **Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).**: tekan **Proses (F9)**.
+   **Tahan** mati sampai nota ini pasti tersimpan atau tidak.
+4. Tertulis **Yang tersimpan adalah keranjang sebelum diubah**: baca pesannya, masukkan yang belum ada sebagai nota baru.
+5. Tertulis **Yang tersimpan adalah nota sebelum diubah** (cara bayar atau pelanggan diubah sesudah **Proses**):
+   cek nota yang tercetak. Salah: batalkan nota itu dari **Riwayat**, lalu masukkan lagi. **Jangan buat nota kedua.**
+6. Tertulis **Catatan nota ini sudah dilepas di tab lain**: lihat **Riwayat** dulu. Nota sudah ada: jangan tekan **Proses**.
+
+**Sesudah listrik mati, muat ulang, atau Keluar saat menyimpan** (kotak kuning di **Kasir**):
+1. Tekan **Periksa nota ini**. Nota tidak terbuka sendiri.
+2. Tertulis **Nota ini masih dalam pengiriman**: tunggu, lalu tekan lagi. Paling lama sekitar 2 menit 10 detik bila nota belum tersimpan.
+3. Tertulis **Nota itu belum tersimpan**: tekan **Kirim ulang**. Aman, tidak akan jadi dua nota.
+4. Pembeli tidak jadi, atau mau diketik ulang: tekan **Masukkan dari awal**. Bila diminta menunggu, tunggu dulu.
+5. Tertulis **Penjualan ini sudah tersimpan lebih dulu**: tekan **Periksa nota ini**.
+6. Yang belum pasti itu **koreksi** (tertulis **nota lama tetap berlaku**): tekan **Kirim ulang**,
+   atau tekan **Tidak jadi koreksi** dan ulangi koreksinya dari **Riwayat**. **Jangan masukkan penjualannya lagi.**
+
+**Bayar tempo** tertulis **Pengiriman belum pasti**:
+1. Tekan **Periksa**.
+2. Tertulis **Belum tercatat di server**: tekan **Kirim ulang**.
+
+**Kas harian** tertulis **Pengiriman belum pasti**:
+1. Tekan **Muat ulang** dulu, lalu tekan **Periksa**.
+2. Tertulis **Belum tercatat di server**, tanpa tulisan laci sebelumnya: tekan **Kirim ulang**.
+3. Ada tulisan **Catatan ini diketik untuk laci sebelumnya**: **jangan tekan Kirim ulang**, nanti tercatat di laci sekarang.
+   Tidak perlu lagi: tekan **Buang catatan ini**, cek **Mutasi laci** sebelum mengetik ulang. Masih perlu atau ragu: tanya pemilik.
+
+**Tidak ada koneksi**: nota tidak bisa disimpan. Pakai buku nota kertas.
+
+## 13. Layar terkunci
+Muncul bila lama tidak dipakai, sesudah PC tidur, atau sesudah jam PC diubah. Ini wajar.
+Tombol atau klik pertama hanya memunculkan kunci. Klik tepat sesudahnya (kurang dari 1 detik) tidak dihitung: klik sekali lagi.
+Kadang terkunci tepat sesudah **Masuk** bila internet lambat.
+1. Ketik sandi Anda, tekan **Buka**. Salah sandi: langsung ketik yang benar.
+2. Ulangi yang tadi mau dikerjakan.
+
+Mau ganti kasir: di layar terkunci tekan **Keluar**. Kalau muncul **Masih ada nota yang hasil simpannya belum diketahui**:
+jangan tekan **Keluar saja**. Ketik sandi, tekan **Buka**, lalu **Periksa nota ini**.
+
+Selagi terkunci tidak bisa mencetak (kertas keluar kosong). Nota yang tersimpan tepat saat layar terkunci
+tercetak sendiri sesudah sandi diketik.
+Pemilik: jangan atur **Kunci layar setelah** menjadi 1 menit.

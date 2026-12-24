@@ -74,6 +74,8 @@ How to read the tables: `docs/notes/cek-kesehatan.md`.
 
 **Result, Mon 7 Dec 2026 (run #1, commit c3512eb, started by the owner):** both projects 12 PASS, 0 FAIL, 0 CANNOT-READ, 6 NOTE. The NOTE rows are things created later (stage 5) or by the owner step below.
 
+**From 24 Dec 2026** the day-by-day steps up to the first selling day are in `docs/go-live-runbook.md`.
+
 **Still to come before the first release (about Fri 18 Dec), one Cloud Shell paste per project:** the blocks are in `docs/release-guide.md` Part 1 (they also create the PIN secret `PEPPER_PIN`, never shown to anyone). How to start a release: the same guide, Parts 2 and 3.
 - create the functions account `pos-fungsi` with its 3 roles (cloudsql.client, cloudsql.instanceUser, firebasedataconnect.dataAdmin);
 - give the build account `roles/cloudbuild.builds.builder`;

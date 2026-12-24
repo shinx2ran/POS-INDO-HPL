@@ -5,11 +5,14 @@
 ## A. Nota tidak bisa disimpan
 1. Muncul "Hasil simpan belum diketahui"? Tekan **Periksa nota ini** dulu.
 2. Muncul "Tidak ada koneksi"? Sambungkan PC ke hotspot ponsel. Coba lagi.
-3. Sudah 10 menit: catat isi keranjang. Nyalakan ulang PC. Buka **Riwayat** dan cek
-   apakah nota tadi sudah ada. Kalau sudah ada, jangan dibuat lagi.
+3. Sudah 10 menit: catat isi keranjang. Nyalakan ulang PC. Ada kotak kuning di **Kasir**?
+   Tekan **Periksa nota ini**. Buka **Riwayat** dan cek apakah nota tadi sudah ada. Kalau sudah ada, jangan dibuat lagi.
 4. Masih gagal, atau listrik mati: **tulis di buku nota** dan telepon pemilik.
-5. **Sudah ditulis di buku: tekan Kosongkan.** Tombolnya mati? Nyalakan ulang PC.
-   Jangan tekan Proses lagi untuk penjualan itu, walau internet sudah kembali.
+5. **Sudah ditulis di buku: jangan tekan Proses atau Kirim ulang** untuk penjualan itu, walau internet sudah kembali.
+   Tekan **Kosongkan** bila bisa. Tombolnya mati: biarkan, tunggu internet.
+6. Internet kembali dan kotak masih ada: tekan **Periksa nota ini**. Ternyata tersimpan (layar cetak muncul):
+   jangan masukkan lagi nota dari buku, tulis "SUDAH DI APLIKASI" di buku dan beri tahu pemilik.
+   Belum tersimpan: tekan **Kosongkan** atau **Masukkan dari awal** (untuk koreksi: **Tidak jadi koreksi**). Kotak muncul lagi: ulangi langkah ini.
 
 ## B. Menulis nota kertas
 - **Barang CV: buku CV. Barang toko pribadi: buku toko pribadi. Jangan dicampur.**
@@ -39,6 +42,9 @@
 6. Total harus sama dengan kertas. Kalau beda, tanya pemilik dulu.
 7. Tekan **Proses nota kertas (F9)**, isi **Alasan**, **Minta persetujuan**.
 8. Penyetuju ketik PIN lalu **Setujui**. Tunggu "Nota kertas ... tersimpan".
+   Stok kurang di toko yang memakai **Blokir**: hanya **Pemilik** yang boleh menyetujui. Tekan **Proses** lagi untuk memintanya.
+   Selama stoknya masih kurang, nota seperti ini tidak bisa dikoreksi. Sesudah dibatalkan, nomor kertasnya tidak bisa
+   dipakai lagi: beri tahu pemilik.
 9. Tulis "SUDAH DIMASUKKAN" di kertas. Aplikasi tidak mencetak nota ini.
 10. **Pemeriksa: pemilik.** Di **Riwayat**, atur tanggal, cari "kertas", cocokkan dengan buku.
 
