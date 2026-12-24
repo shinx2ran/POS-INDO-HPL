@@ -5,12 +5,16 @@
 #   pasang-asli     first setup for real selling from 1 Jan 2027. After Kosongkan produksi this is NOT needed: that job
 #                   puts the staff and the stores back with the real settings
 #   tambah-anggota  the ONE new account the owner just added in the Firebase console becomes a member with the chosen
-#                   name, role and store. For the next person: add or enable the next account, then run this again
+#                   name, role and store. For the next person: add or enable the next account, then run this again.
+#                   A name that a member already has adds nobody (two people need names that tell them apart), so
+#                   running it again with the same choices after a failed run is always safe
 #
 # Started only by hand: Actions -> Siapkan produksi -> Run workflow. It never runs on push. Guarded exactly like the
 # production release in rilis.yml: started by the owner's account, first attempt (no Re-run), default branch, the
 # production project id typed in. Same sign-in as the release (workload identity, no key, no secret) and the same
-# concurrency group, so it never runs at the same time as a release or an emptying. A second pasang changes nothing.
+# concurrency group, so it never runs at the same time as a release or an emptying. A second pasang changes nothing in
+# the database: it only sets the right to sign in for members for whom it was never set (a run that was cut off), and
+# gives it back to one owner of a store whose every owner is shut out. A right taken away on purpose otherwise stays away.
 # This repository and its logs are public. The job takes no e-mail address and prints none. The name typed in the box is
 # never written with the expression syntax in this file, because GitHub prints such values in the log: the last step
 # reads it from the event file, masks it and hands it to the tool in the environment of that one command.

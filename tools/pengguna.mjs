@@ -6,11 +6,15 @@
 //   node tools/pengguna.mjs buat --email <e> --nama <n>                 create an account with the claim; prints its uid
 //   node tools/pengguna.mjs klaim --uid <uid> [--cabut]                  set the claim of an account, or take it away
 //                                                                       ([rev 3.56] --cabut stores pos_anggota: false, a mark
-//                                                                       the setup tools respect: they never give it back)
+//                                                                       the setup tools respect: see below)
 //   node tools/pengguna.mjs daftar                                       list accounts: uid, email, claim, disabled
 //   options: --proyek <project id> (default GCLOUD_PROJECT); with FIREBASE_AUTH_EMULATOR_HOST set the
 //            Admin SDK talks to the Auth emulator (tools/emu.mjs jalankan -- node tools/pengguna.mjs ...)
 //
+// [rev 3.56] A right taken away with --cabut comes back in three ways only, each somebody's explicit choice: this command;
+// adding that very account as a member again, one person at a time (pasang-awal.mjs --tambah-anggota); and the setup run
+// when otherwise NO owner of a store could sign in (it says so). No repair of missing rights and no bulk step (--tambah-kasir,
+// --atur-ulang) gives it back.
 // [Builder decision] The tool touches only Authentication. The database user row and the memberships are
 // written by actions: simpan_pengguna (jalur S or T) with the uid printed here, then ubah_keanggotaan.
 // A user without a pengguna row or a membership gets PENGGUNA_TIDAK_DIKENAL / BUKAN_ANGGOTA from every
@@ -58,14 +62,34 @@ export async function aturKlaim(auth, uid, ada = true) {
   if (!ada) await auth.revokeRefreshTokens(uid);
 }
 
+/**
+ * [rev 3.56] Sets the claim only where it was NEVER set (the key is not there), keeping any other custom claim. The account is
+ * read again just before: a removal made a moment ago (klaim --cabut by somebody else), or an account disabled meanwhile, is
+ * not undone by a repair that read its list earlier.
+ * @returns {Promise<boolean>} whether the claim was set
+ */
+export async function aturKlaimBilaBelum(auth, uid) {
+  const u = await auth.getUser(uid);
+  const klaim = u.customClaims ?? {};
+  if (u.disabled === true || Object.hasOwn(klaim, KLAIM)) return false;
+  await auth.setCustomUserClaims(uid, { ...klaim, [KLAIM]: true });
+  return true;
+}
+
+/**
+ * Every sign-in account. The claim is one of three things: `pos_anggota` (exactly true: the account may sign in), `belum`
+ * (the key is not there: never set, so a setup run that was cut off may set it), or anything else (`dicabut` for the false
+ * that klaim --cabut stores; a value no tool here writes counts the same: it lets nobody in and no repair touches it).
+ */
 export async function daftarPengguna(auth) {
   const hasil = [];
   let halaman;
   do {
     const r = await auth.listUsers(1000, halaman);
     for (const u of r.users) {
+      const klaim = u.customClaims ?? {};
       hasil.push({ uid: u.uid, email: u.email ?? null, nama: u.displayName ?? null,
-        [KLAIM]: u.customClaims?.[KLAIM] === true, dicabut: u.customClaims?.[KLAIM] === false, nonaktif: u.disabled });
+        [KLAIM]: klaim[KLAIM] === true, dicabut: klaim[KLAIM] === false, belum: !Object.hasOwn(klaim, KLAIM), nonaktif: u.disabled });
     }
     halaman = r.pageToken;
   } while (halaman);
@@ -92,7 +116,7 @@ async function utama() {
       return 0;
     case "klaim":
       await aturKlaim(auth, arg.uid, !arg.cabut);
-      console.log(`${arg.uid}: ${KLAIM} ${arg.cabut ? "taken away (it stays away until it is set again with this command)" : "set"}`);
+      console.log(`${arg.uid}: ${KLAIM} ${arg.cabut ? "taken away (no repair by the setup tools gives it back; this command without --cabut does)" : "set"}`);
       return 0;
     case "daftar":
       console.log(JSON.stringify(await daftarPengguna(auth), null, 2));

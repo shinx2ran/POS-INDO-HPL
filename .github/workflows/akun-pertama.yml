@@ -12,10 +12,15 @@
 # removed (sales, items, customers, cash); sign-in accounts and PINs stay; the same owner gets fresh stores and the
 # sample data, and cashiers are made again if there were any. Without the tick nothing is ever removed.
 # Members added one by one (anggota_nama) do not keep their name, role or store through atur_ulang: every other
-# account comes back as "Kasir n" of both stores. Add them again afterwards if that matters.
+# account comes back as "Kasir n" of both stores. Add them again afterwards if that matters. An account whose right to
+# sign in was taken away on purpose does NOT come back (the run says how many were left out), and tambah_kasir leaves
+# such an account out too: only the one-member step (anggota_nama) adds it again.
 # One new member: fill in anggota_nama (and the role and store). After the normal step, the ONE new account the owner
 # added in the Firebase console gets that name, role and store. Leave tambah_kasir off then: it would take the account
 # first. The name is read from the event file and masked, because the values of env are printed in the public log.
+# A name that a member already has adds nobody: the run ends well and says so when that member can sign in (so running
+# this again with the same choices after a failed run is always safe), and is refused when they cannot. Two people
+# need names that tell them apart.
 # A second owner is not offered here: starting the practice copy again needs a single owner.
 name: Akun pertama (latihan)
 run-name: "Akun pertama latihan (${{ github.ref_name }})"

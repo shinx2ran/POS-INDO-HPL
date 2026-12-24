@@ -4,7 +4,8 @@ import { after, before, describe, it } from "node:test";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { muatContoh } from "../lib/contoh-latihan.mjs";
 import { kosongkan } from "../lib/kosongkan.mjs";
-import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, aturUlang, pasang, pilihAkun } from "../pasang-awal.mjs";
+import { PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN, TOKO_LATIHAN, aturUlang, pasang, pilihAkun, utama } from "../pasang-awal.mjs";
+import { aturKlaim } from "../pengguna.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, siapkanServer } from "./bantu.mjs";
 
 /** The three Auth calls the tool makes, over an in-memory list; `gagalKlaim` (a test of the uid) makes setting a claim fail. */
@@ -132,7 +133,8 @@ describe("pasang with --tambah-kasir", () => {
     // run 1: k9 is saved as a cashier, then setting the claim fails
     const rusak = authPalsu(dasar, { gagalKlaim: (uid) => uid === "k9" });
     await assert.rejects(pasang({ auth: rusak, klien: k, nama: "Pemilik Uji", kasir: true }),
-      (e) => /^1 cashier\(s\) were saved, but the right to sign in could not be set for 1\. Run this again/.test(e.message) && !/k9|refused/.test(e.message));
+      (e) => /^1 cashier\(s\) were saved, but the right to sign in could not be set for 1\. Run this again/.test(e.message) && !/k9|refused/.test(e.message)
+        && e.hasil.kasirBaru === 1 && e.hasil.kasirGagal === 1);
     assert.equal(dasar[2].klaim, undefined);
     assert.equal((await k.query("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE pengguna_uid = 'k9' AND aktif")).rows[0].n, 2, "the member was saved");
     // run 2: nobody is new any more, and the missing right is set
@@ -275,6 +277,171 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
     const p = await pasang({ auth, klien: k, nama: h.nama, muatContoh, kasir: h.kasirAda, uidTetap: h.uid });
     assert.equal(p.kasirBaru, null);
     assert.deepEqual(await isi(), { pengguna: 1, toko: 2, anggota: 2, barang: 24, lapisan: 12, pin: 1 });
+  });
+});
+
+// ---- [rev 3.56] the second re-check of the setup tools (kA2-3 .. kA2-9), on the practice command line
+describe("the practice command line when a right to sign in cannot be set", () => {
+  before(siapkanServer);
+  const orang = (n, lain = {}) => ({ uid: `uid-uji-${n}`, email: `${n}@contoh.test`, ...lain });
+  const gagalUntuk = (...nama) => ({ gagalKlaim: (uid) => nama.some((n) => uid === `uid-uji-${n}`) });
+
+  /** A fresh practice-kind database; `satu` runs the command line, `alur` runs it as .github/workflows/akun-pertama.yml does. */
+  async function denganLatihan(nama, kerja) {
+    const l = await dbBaru(`pasang_ka2_${nama}`);
+    const kl = await bukaKlien(l.url);
+    const satu = async (auth, args, env = {}) => {
+      const baris = [];
+      let galat = null;
+      try {
+        await utama(["--lingkungan", "lokal", "--url", l.url, "--peran-db", PEMILIK_UJI, ...args], { env, auth, cetak: (b) => baris.push(b) });
+      } catch (e) {
+        galat = e.message;
+      }
+      return { keluar: baris.join("\n"), galat };
+    };
+    const alur = async (auth, peran, namaAnggota) => {
+      const s1 = await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"]);
+      if (s1.galat) return { s1, s2: null };
+      return { s1, s2: await satu(auth, ["--tambah-anggota", "--peran", peran, "--toko", "keduanya"], { POS_NAMA: namaAnggota }) };
+    };
+    try {
+      await kl.query(`SET ROLE ${PEMILIK_UJI}`);
+      await terapkanSql(kl, { lingkungan: "lokal", cetak: () => {} });
+      const ql = async (sql) => (await kl.query(sql)).rows;
+      const anggota = () => ql("SELECT p.uid, p.nama, t.kode, k.peran FROM keanggotaan_toko k JOIN pengguna p ON p.uid = k.pengguna_uid JOIN toko t ON t.id = k.toko_id WHERE k.aktif AND p.aktif ORDER BY 1, 3");
+      await kerja({ satu, alur, ql, kl, anggota });
+    } finally {
+      await kl.end();
+      await l.hapus();
+    }
+  }
+
+  it("[kA2-3] the workflow run again with the same choices adds nobody and ends well, with or without the next person's account", async () => {
+    await denganLatihan("l1", async ({ satu, alur, anggota }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      // run 1: the member is saved, the right is not set
+      const rusak = authPalsu([...auth.akun, orang("dua")], gagalUntuk("dua"));
+      const r1 = await alur(rusak, "admin", "Admin Uji Dua");
+      assert.match(r1.s2.galat, /member was saved, but the right to sign in could not be set/);
+      const sesudah1 = await anggota();
+      // run 2, no next account: step 1 sets the right, step 2 finds the name and ends well
+      const r2 = await alur(authPalsu(rusak.akun), "admin", "Admin Uji Dua");
+      assert.equal(r2.s1.galat, null);
+      assert.match(r2.s1.keluar, /right to sign in set for 1 member\(s\) who lacked it/);
+      assert.equal(r2.s2.galat, null);
+      assert.match(r2.s2.keluar, /A member with this name already exists and can sign in/);
+      assert.deepEqual(rusak.akun[1].klaim, { pos_anggota: true });
+      // run 3, the next person's account is there: still nobody is added under that name
+      const baik = authPalsu([...rusak.akun, orang("tiga")]);
+      const r3 = await alur(baik, "admin", "Admin Uji Dua");
+      assert.equal(r3.s2.galat, null);
+      assert.match(r3.s2.keluar, /nobody was added in this run/i);
+      assert.deepEqual(await anggota(), sesudah1);
+      assert.equal(baik.akun[2].klaim, undefined);
+      assert.doesNotMatch(`${r2.s2.keluar} ${r3.s2.keluar}`, /uid-uji|@|Admin Uji/);
+    });
+  });
+
+  it("[kA2-4] the OWNER's right cannot be set, at the first setup and at the rerun: fixed words, no cause, and they say that the database is set up", async () => {
+    await denganLatihan("l3", async ({ satu, ql }) => {
+      const auth = authPalsu([orang("satu")], { gagalKlaim: () => true });
+      const h = await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"]);
+      assert.match(h.galat, /owner and the stores are saved, but the owner's right to sign in could not be set\. Run this again/);
+      assert.equal((await ql("SELECT count(*)::int AS n FROM pengguna"))[0].n, 1);
+      const h2 = await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"]);
+      assert.match(h2.galat, /owner and the stores are saved, but the owner's right to sign in could not be set\. Run this again/);
+      assert.doesNotMatch(`${h.galat} ${h2.galat}`, /uid-uji|refused for|@/);
+      // the run after that, with Firebase answering, finishes the setup
+      const h3 = await satu(authPalsu(auth.akun), ["--nama", "Pemilik Uji", "--tanpa-contoh"]);
+      assert.equal(h3.galat, null);
+      assert.deepEqual(auth.akun[0].klaim, { pos_anggota: true });
+    });
+  });
+
+  it("[kA2-5] no bulk step makes an account a cashier again after its right was taken away: not --atur-ulang, not --tambah-kasir; the one-person step does", async () => {
+    await denganLatihan("l4", async ({ satu, kl, ql, anggota }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"), orang("tiga"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      // "dua" leaves: the right is taken away and the member is switched off
+      await aturKlaim(auth, "uid-uji-dua", false);
+      const cv = (await ql("SELECT id FROM toko WHERE kode = 'CV'"))[0].id;
+      const r = (await kl.query("SELECT jalankan_aksi_pipa('simpan_pengguna', 'uid-uji-satu', $1::uuid, gen_random_uuid(), $2::jsonb) AS j", [cv, JSON.stringify({ versi: 1, uid: "uid-uji-dua", aktif: false })])).rows[0].j;
+      assert.equal(r.ok, true);
+      const h = await satu(auth, ["--atur-ulang", "--ketik-kata", "KOSONGKAN", "--tanpa-contoh"]);
+      assert.equal(h.galat, null);
+      assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false }, "the right did not come back");
+      assert.deepEqual((await anggota()).map((a) => a.uid), ["uid-uji-satu", "uid-uji-satu", "uid-uji-tiga", "uid-uji-tiga"]);
+      assert.match(h.keluar, /cashier accounts added: 1/);
+      assert.match(h.keluar, /left out: 1 account\(s\) whose right to sign in was taken away/);
+      // an explicit --tambah-kasir leaves that account out too
+      const h2 = await satu(auth, ["--tambah-kasir", "--tanpa-contoh"]);
+      assert.equal(h2.galat, null);
+      assert.match(h2.keluar, /cashier accounts added: 0/);
+      assert.match(h2.keluar, /left out: 1 account/);
+      assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false });
+      // the one-person step is the owner's explicit choice of that account
+      auth.akun[2].nonaktif = false;
+      const h3 = await satu(auth, ["--tambah-anggota", "--peran", "kasir", "--toko", "CV"], { POS_NAMA: "Orang Uji Dua" });
+      assert.equal(h3.galat, null);
+      assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    });
+  });
+
+  it("[kA2-7, kA2-9] one member whose right cannot be set does not stop the rest of the setup; everything done is told, and the run ends with the counts", async () => {
+    await denganLatihan("l5", async ({ satu, ql }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      // "dua" lost the right and it cannot be set; "tiga" is new
+      auth.akun[1].klaim = undefined;
+      auth.akun.push(orang("tiga"));
+      const h = await satu(authPalsu(auth.akun, gagalUntuk("dua")), ["--tambah-kasir", "--salinan-satu"]);
+      assert.match(h.galat, /right to sign in was set for 0 member\(s\) but could not be set for 1\./);
+      assert.doesNotMatch(h.galat, /uid-uji|refused for|@/);
+      assert.doesNotMatch(h.keluar, /uid-uji|refused for/); // (the first line names this test's own local database address)
+      assert.equal((await ql("SELECT count(*)::int AS n FROM barang"))[0].n, 24, "the sample items were loaded");
+      assert.deepEqual((await ql("SELECT salinan_cetak AS n FROM toko ORDER BY kode")).map((x) => x.n), [1, 1]);
+      assert.deepEqual(auth.akun[2].klaim, { pos_anggota: true }, "the new cashier was added and may sign in");
+      assert.match(h.keluar, /sample data loaded/);
+      assert.match(h.keluar, /cashier accounts added: 1/);
+    });
+    await denganLatihan("l6", async ({ satu }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      // "dua" lost the right and gets it back; the new cashier "tiga" is saved but that right cannot be set
+      auth.akun[1].klaim = undefined;
+      auth.akun.push(orang("tiga"));
+      const h = await satu(authPalsu(auth.akun, gagalUntuk("tiga")), ["--tambah-kasir", "--tanpa-contoh"]);
+      assert.match(h.galat, /^1 cashier\(s\) were saved, but the right to sign in could not be set for 1\. Run this again/);
+      assert.match(h.keluar, /right to sign in set for 1 member\(s\) who lacked it/);
+      assert.match(h.keluar, /cashier accounts added: 1/);
+      assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: true }, undefined]);
+      // both at once: a member's right and a new cashier's right fail in the same run
+      auth.akun[1].klaim = undefined;
+      auth.akun.push(orang("empat"));
+      const h2 = await satu(authPalsu(auth.akun, gagalUntuk("dua", "tiga", "empat")), ["--tambah-kasir", "--tanpa-contoh"]);
+      assert.match(h2.galat, /could not be set for 2\..*1 cashier\(s\) were saved, but the right to sign in could not be set for 1\./s);
+      assert.doesNotMatch(h2.galat, /uid-uji|refused for|@/);
+    });
+  });
+
+  it("[kA2-2] the practice owner whose right was taken away gets it back at the setup run (there is no other owner), and the run says so", async () => {
+    await denganLatihan("l7", async ({ satu }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      await aturKlaim(auth, "uid-uji-satu", false);
+      const h = await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"]);
+      assert.equal(h.galat, null);
+      assert.deepEqual(auth.akun[0].klaim, { pos_anggota: true });
+      assert.match(h.keluar, /owner's right to sign in had been taken away and was given back/);
+    });
   });
 });
 
