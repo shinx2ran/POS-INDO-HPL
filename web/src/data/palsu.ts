@@ -1536,7 +1536,8 @@ export class AdapterPalsu implements Adapter {
         const ac = m.minta_cetak ? this.antre(c, "ringkasan_kas", { sesiKasId: s.id }, m) : null;
         return {
           data: {
-            sesi_kas: { id: s.id, uang_seharusnya: s.uangSeharusnya, uang_dihitung: s.uangDihitung, selisih: s.selisih },
+            // [rev 3.56] (k7C-1) the float too, as the database's answer (the whole session row) carries it: the slip prints it
+            sesi_kas: { id: s.id, modal_awal: s.modalAwal, uang_seharusnya: s.uangSeharusnya, uang_dihitung: s.uangDihitung, selisih: s.selisih },
             ringkasan: {
               per_jenis: perJenis, jumlah_nota: notaHari.length, total_penjualan: notaHari.reduce((a, n) => a + n.total, 0),
               nota_hari_lalu_diakhiri: hariLaluDiakhiri.reduce((a, n) => a + n.total, 0),

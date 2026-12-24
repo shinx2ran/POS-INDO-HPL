@@ -167,6 +167,8 @@ export function KertasRingkasan({ judul, r }: { judul: string; r: Record<string,
           <tr><td>Nota hari lalu yang diganti/dibatalkan hari ini</td><td className="text-right whitespace-nowrap align-bottom">{f(-hariLalu)}</td></tr>
           <tr><td>Penjualan bersih hari ini</td><td className="text-right whitespace-nowrap">{f((ring.total_penjualan ?? 0) - hariLalu)}</td></tr>
         </> : null}
+        {/* [rev 3.56] (k7C-1) the float the drawer was opened with: with it the drawer rows below add up to "Uang seharusnya". Absent in an older stored answer: no row */}
+        {typeof sesi.modal_awal === "number" ? <tr><td>Modal awal</td><td className="text-right whitespace-nowrap">{f(sesi.modal_awal)}</td></tr> : null}
         {/* [rev 3.49] (decision 340) a transfer with the office cash is named by its direction ("Pindah ke kas kantor" / "Pindah dari kas kantor") */}
         {Object.entries(ring.per_jenis ?? {}).map(([k, v]) => <tr key={k}><td>{k === "pindah" ? labelPindahLaci(v) : k.replaceAll("_", " ")}</td><td className="text-right whitespace-nowrap">{f(v)}</td></tr>)}
         <tr className="font-bold"><td>Uang seharusnya</td><td className="text-right whitespace-nowrap">{f(sesi.uang_seharusnya)}</td></tr>

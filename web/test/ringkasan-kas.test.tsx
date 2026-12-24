@@ -73,9 +73,27 @@ describe("the closing slip", () => {
     // 10:05 UTC is 17:05 WIB
     expect(k.textContent!.startsWith("TOKO UJITutup kas 2026-12-07Ditutup 07 Des 2026 17:05")).toBe(true);
     expect(angkaBaris(k)).toEqual({
-      "Jumlah nota": "9", "Total penjualan": "2.350.000", penjualan: "1.250.000", biaya: "-50.000", "bayar supplier": "-25.000",
+      "Jumlah nota": "9", "Total penjualan": "2.350.000", "Modal awal": "300.000", penjualan: "1.250.000", biaya: "-50.000", "bayar supplier": "-25.000",
       "Uang seharusnya": "1.475.000", "Uang dihitung": "1.470.000", Selisih: "-5.000",
     });
+  });
+
+  // [rev 3.56] (k7C-1) the float is on the paper, so the drawer rows add up to "Uang seharusnya": 300.000 + 1.250.000 - 50.000 - 25.000 = 1.475.000
+  it("prints the float before the drawer rows, and the rows from it down to the last movement add up to Uang seharusnya", () => {
+    const k = cetak(JAWABAN);
+    const baris = [...k.querySelectorAll("tr")].map((t) => [t.cells[0]!.textContent!, t.cells[1]!.textContent!] as const);
+    const dari = baris.findIndex(([l]) => l === "Modal awal");
+    const sampai = baris.findIndex(([l]) => l === "Uang seharusnya");
+    expect(dari).toBeGreaterThan(-1);
+    expect(sampai).toBeGreaterThan(dari);
+    const angka = (t: string) => Number(t.replaceAll(".", ""));
+    expect(baris.slice(dari, sampai).reduce((a, [, v]) => a + angka(v), 0)).toBe(angka(baris[sampai]![1]));
+  });
+  it("prints no float row when the answer carries none (an answer stored before the float was sent with it)", () => {
+    const { modal_awal: _tanpa, ...sesi } = JAWABAN.sesi_kas as Record<string, unknown>;
+    const k = cetak({ ...JAWABAN, sesi_kas: sesi } as unknown as DataTutupSesiKas);
+    expect(Object.keys(angkaBaris(k))).not.toContain("Modal awal");
+    expect(angkaBaris(k)["Uang seharusnya"]).toBe("1.475.000");
   });
 
   it("lists what needs the owner's eye, in order, each row with its number, amount and note; no staff id on the paper", () => {

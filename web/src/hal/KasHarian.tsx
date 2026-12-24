@@ -6,7 +6,8 @@
 // the database asked for), ended at ok. When the outcome is unknown the entry is FROZEN with its key: the form cannot be
 // edited or closed; only "Kirim ulang" (the same request) or "Periksa" (what the database stored) is possible.
 // [rev 3.56] Once Periksa found nothing recorded, "Buang catatan ini" may drop it. A frozen entry typed for another drawer than the one open now
-// says so: its payload names no drawer (but for the count), so it would be booked in the drawer of now.
+// says so: its payload names no drawer (but for the count), so it would be booked in the drawer of now. (k7C-2) "Bila belum tercatat": a first
+// try that did land stands in the earlier drawer, and Kirim ulang then only repeats the database's stored answer.
 // The entry survives leaving the screen (useNiat `simpan`, as Penyesuaian does): it comes back frozen with the same key and
 // its form (which form, the amount, the note, the kind, the reference: kept in the intent's display copy `Tampil`), and the
 // top bar locks the store again. An ok that landed while the screen was closed is shown once when it is opened (decision 281).
@@ -480,7 +481,7 @@ function KasHarianToko({ toko }: { toko: string }) {
               : <div>Pengiriman belum pasti: tidak ada koneksi atau jawaban tidak sampai. Isian dikunci. Kirim ulang permintaan yang sama, atau periksa apakah {SEBUTAN[beku]} sudah tercatat.</div>}
             {!niat.sibuk && bekuLaciLain
               ? <div>{sesiLayar === null ? "Catatan ini diketik untuk laci sebelumnya, dan sekarang tidak ada laci yang terbuka."
-                : "Catatan ini diketik untuk laci sebelumnya. Kirim ulang akan mencatatnya di laci yang sekarang."}</div>
+                : "Catatan ini diketik untuk laci sebelumnya. Bila belum tercatat, Kirim ulang akan mencatatnya di laci yang sekarang."}</div>
               : null}
             <div className="mt-2 flex flex-wrap gap-2">
               <Tombol disabled={niat.sibuk || !bolehUlang} onClick={() => void ulangKirim()}>Kirim ulang</Tombol>

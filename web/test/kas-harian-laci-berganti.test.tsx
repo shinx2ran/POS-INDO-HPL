@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); pengaturanKirim.opsi = {}; localStorage.clear(); sessionStorage.clear(); });
 
-const LAIN = "Catatan ini diketik untuk laci sebelumnya. Kirim ulang akan mencatatnya di laci yang sekarang.";
+const LAIN = "Catatan ini diketik untuk laci sebelumnya. Bila belum tercatat, Kirim ulang akan mencatatnya di laci yang sekarang.";
 const TANPA = "Catatan ini diketik untuk laci sebelumnya, dan sekarang tidak ada laci yang terbuka.";
 const BELUM = "Belum tercatat di server. Aman dikirim ulang (permintaan yang sama).";
 const BUANG = "Buang catatan ini";
