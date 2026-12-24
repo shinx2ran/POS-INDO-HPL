@@ -18,14 +18,15 @@ import {
   PERIODE_EMPAT_BULAN, PILIHAN_STATUS_CEK, rentangBulan, rentangEmpatBulan, TAB_CEK,
 } from "../data/cek-faktur.ts";
 import type { BarisCekFaktur, JenisCekFaktur, StatusCekFaktur } from "../data/jenis-laporan.ts";
+import { jawabanLokal } from "../data/kirim.ts";
 import type { FakturForm } from "../data/pembelian.ts";
 import { rupiahBesar, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
-import { BannerBelumPasti, DaftarPeringatan, IsianFaktur, periksaNiat } from "../komponen/beli.tsx";
+import { BannerBelumPasti, DaftarPeringatan, IsianFaktur, judulDppKosong, periksaNiat, tolakDppKosong } from "../komponen/beli.tsx";
 import { bolehPajak } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
-import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { adaUangSalah, fokusUangSalah, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 type M = Record<string, unknown>;
@@ -52,7 +53,9 @@ const NAMA_CEK: readonly NamaCek[] = ["cek", "faktur", "faktur-batal"];
 const AKSI_CEK: Record<NamaCek, Aksi> = { cek: "cek_faktur_masukan", faktur: "catat_faktur_masukan", "faktur-batal": "catat_faktur_masukan" };
 const SEBUTAN_CEK: Record<NamaCek, string> = { cek: "pemeriksaan faktur", faktur: "faktur masukan", "faktur-batal": "pembatalan faktur" };
 /** The display copy kept with an intent: the banner's label, the row it was for, and the form as it was sent. */
-interface TampilCek { label: string; jenis: JenisCekFaktur; dokumenId: string; catatan?: string; faktur?: FakturForm | null; alasanFaktur?: string }
+/** [rev 3.56] The faktur form of this screen: the DPP box starts empty (null) and has to be typed; a typed 0 is 0. */
+type IsiFakturCek = Pick<FakturForm, "nomor" | "tanggal" | "ppn" | "npwp"> & { dpp: number | null };
+interface TampilCek { label: string; jenis: JenisCekFaktur; dokumenId: string; catatan?: string; faktur?: IsiFakturCek | null; alasanFaktur?: string }
 
 function teksHasil(nama: NamaCek, jawaban: Jawaban): string {
   if (nama === "faktur") return "Faktur masukan dicatat";
@@ -107,7 +110,7 @@ function CekFakturToko() {
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   /** the Catatan hint is on for this row although the read saw no difference: "Tandai beda" was pressed, or the database asked for it */
   const [mintaCatatan, setMintaCatatan] = useState(false);
-  const [faktur, setFaktur] = useState<FakturForm | null>(pulih?.faktur ?? null);
+  const [faktur, setFaktur] = useState<IsiFakturCek | null>(pulih?.faktur ?? null);
   const [alasanFaktur, setAlasanFaktur] = useState(pulih?.alasanFaktur ?? "");
   /** The request whose outcome is unknown, if any: while there is one the screen is locked and nothing else may be sent. */
   const beku = NAMA_CEK.find((n) => niat.tidakPasti(n)) ?? null;
@@ -191,6 +194,18 @@ function CekFakturToko() {
     const salinan: TampilCek = { label, jenis: r.jenis, dokumenId: r.dokumenId, catatan, faktur, alasanFaktur };
     urus(nama, await niat.tulis(nama, AKSI_CEK[nama], muatan, salinan));
   };
+  /** [rev 3.56] An empty DPP box sends nothing (it was recorded as a DPP of Rp 0); a typed 0 goes to the database. As on Pembelian. */
+  const simpanFaktur = (r: BarisCekFaktur, f: IsiFakturCek) => {
+    if (niat.tertutup("faktur")) return;
+    if (f.dpp === null) {
+      setHasil(null);
+      setPesan(null);
+      if (!adaUangSalah()) return setTolak(tolakDppKosong("catat_faktur_masukan"));
+      fokusUangSalah();
+      return setTolak(jawabanLokal("catat_faktur_masukan", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+    }
+    void jalankan("faktur", r, muatanFakturDiterima(r, { ...f, dpp: f.dpp }), `Faktur masukan ${f.nomor.trim()}`);
+  };
   const ulangKirim = async () => {
     if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
@@ -227,7 +242,7 @@ function CekFakturToko() {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {banner}
-      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
+      <PesanTolak jawaban={tolak} judul={judulDppKosong(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <fieldset disabled={kunciForm} className="flex flex-col gap-3">
         <div role="tablist" aria-label="Jenis dokumen" className="flex gap-2">
           {TAB_CEK.map((t) => (
@@ -265,7 +280,7 @@ function CekFakturToko() {
           <RincianCek r={terpilih} label={label} tulis={tulis} catatan={catatan} setCatatan={setCatatan}
             petunjuk={!catatan.trim() && (terpilih.adaSelisih === true || mintaCatatan)} tandai={(h) => tandai(terpilih, h)}
             faktur={faktur} setFaktur={setFaktur} alasanFaktur={alasanFaktur} setAlasanFaktur={setAlasanFaktur}
-            simpanFaktur={() => faktur && void jalankan("faktur", terpilih, muatanFakturDiterima(terpilih, faktur), `Faktur masukan ${faktur.nomor.trim()}`)}
+            simpanFaktur={() => { if (faktur) simpanFaktur(terpilih, faktur); }}
             batalFaktur={() => void jalankan("faktur-batal", terpilih, muatanFakturBatal(terpilih, alasanFaktur), "Pembatalan faktur masukan")} usang={usang} />
         ) : null}
       </fieldset>
@@ -337,7 +352,7 @@ function TabelCek({ daftar, label, pilih, buka }: { daftar: BarisCekFaktur[]; la
 /** One row opened: "Invoice" beside "Faktur pajak", the "Selisih", the newest check, and what the owner or the admin may do. */
 function RincianCek(p: {
   r: BarisCekFaktur; label: string; tulis: boolean; catatan: string; setCatatan: (s: string) => void; petunjuk: boolean; tandai: (h: "cocok" | "beda") => void;
-  faktur: FakturForm | null; setFaktur: (f: FakturForm | null) => void; alasanFaktur: string; setAlasanFaktur: (s: string) => void;
+  faktur: IsiFakturCek | null; setFaktur: (f: IsiFakturCek | null) => void; alasanFaktur: string; setAlasanFaktur: (s: string) => void;
   simpanFaktur: () => void; batalFaktur: () => void; usang: boolean;
 }) {
   const { r } = p;
@@ -410,14 +425,14 @@ function RincianCek(p: {
 
       {p.tulis && !r.fakturMasukanId ? (p.faktur ? (
         <div className="flex flex-col gap-2 rounded border p-2">
-          <IsianFaktur nilai={p.faktur} ubah={p.setFaktur} />
+          <IsianFaktur dppBolehKosong nilai={p.faktur} ubah={p.setFaktur} />
           <div className="flex gap-2">
             <Tombol onClick={p.simpanFaktur}>Simpan faktur</Tombol>
             <Tombol varian="kedua" onClick={() => p.setFaktur(null)}>Batal</Tombol>
           </div>
         </div>
       ) : (
-        <div><Tombol varian="kedua" disabled={p.usang} onClick={() => p.setFaktur({ nomor: "", tanggal: hari, dpp: 0, ppn: Number(r.ppnInvoice), npwp: "" })}>Catat faktur diterima</Tombol></div>
+        <div><Tombol varian="kedua" disabled={p.usang} onClick={() => p.setFaktur({ nomor: "", tanggal: hari, dpp: null, ppn: Number(r.ppnInvoice), npwp: "" })}>Catat faktur diterima</Tombol></div>
       )) : null}
 
       {p.tulis && r.fakturMasukanId ? (

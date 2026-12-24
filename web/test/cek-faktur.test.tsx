@@ -420,6 +420,93 @@ describe("recording, cancelling and replacing a faktur from this screen", () => 
   });
 });
 
+// [rev 3.56] "Catat faktur diterima" on this screen started its DPP box at 0, so a faktur saved without the box being touched was recorded
+// with a DPP of Rp 0 (the purchase screens already refuse the empty box). Here too an empty box now sends nothing, and a typed 0 is sent.
+describe("[rev 3.56] Catat faktur diterima on this screen: the DPP has to be typed", () => {
+  /** INV-CF-1 opened, Catat faktur diterima pressed, the number and the date filled in: only the DPP is left. */
+  async function sampaiDpp(u: U) {
+    const { a, d } = await siap("admin@contoh.test", penuh);
+    await bukaHalaman(a);
+    const r = await bukaBaris(u, "INV-CF-1");
+    await u.click(within(r).getByRole("button", { name: "Catat faktur diterima" }));
+    await u.type(within(r).getByLabelText("Nomor faktur"), "0400002612000051");
+    fireEvent.change(within(r).getByLabelText("Tanggal faktur"), { target: { value: "2026-12-05" } });
+    const dpp = () => within(r).getByLabelText("DPP faktur") as HTMLInputElement;
+    const simpan = () => u.click(within(r).getByRole("button", { name: "Simpan faktur" }));
+    const awal = log(a, "catat_faktur_masukan").length;
+    /** the DPP of every faktur sent from here on */
+    const dikirim = () => log(a, "catat_faktur_masukan").slice(awal).map((x) => x.muatan.dpp);
+    return { a, d, dpp, simpan, dikirim };
+  }
+
+  it("the DPP never touched: nothing is sent, 'Isi DPP faktur.' is said and the box gets the focus; once typed, the faktur is saved with it", async () => {
+    const u = userEvent.setup();
+    const { a, d, dpp, simpan, dikirim } = await sampaiDpp(u);
+    expect(dpp().value).toBe("");
+    await simpan();
+    await screen.findByText(/^(Isi DPP faktur\.|Faktur masukan dicatat)$/);
+    expect(dikirim()).toEqual([]);
+    expect(screen.getByText("Isi DPP faktur.")).toBeTruthy();
+    expect(document.activeElement).toBe(dpp());
+    const inv = await barisFake(a, d.b1);
+    await u.type(dpp(), String(inv.dppInvoice));
+    await simpan();
+    expect(await screen.findByText("Faktur masukan dicatat")).toBeTruthy();
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    expect(dikirim()).toEqual([Number(inv.dppInvoice)]);
+    await waitFor(() => expect(statusDi("INV-CF-1")).toBe("Belum dicek"));
+  });
+
+  it("a typed 0 stays visible and is sent as 0, for the database to judge", async () => {
+    const u = userEvent.setup();
+    const { dpp, simpan, dikirim } = await sampaiDpp(u);
+    await u.type(dpp(), "0");
+    await u.tab();
+    expect(dpp().value).toBe("0");
+    await simpan();
+    await waitFor(() => expect(dikirim()).toEqual([0]));
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+  });
+
+  it("the box emptied again after an amount was typed: nothing is sent either", async () => {
+    const u = userEvent.setup();
+    const { dpp, simpan, dikirim } = await sampaiDpp(u);
+    await u.type(dpp(), "400000");
+    await u.clear(dpp());
+    await simpan();
+    await screen.findByText(/^(Isi DPP faktur\.|Faktur masukan dicatat)$/);
+    expect(dikirim()).toEqual([]);
+    expect(screen.getByText("Isi DPP faktur.")).toBeTruthy();
+  });
+
+  it("an unreadable DPP keeps its own message and stays in the box; nothing is sent", async () => {
+    const u = userEvent.setup();
+    const { dpp, simpan, dikirim } = await sampaiDpp(u);
+    await u.click(dpp());
+    await u.paste("400rb");
+    await u.tab();
+    await simpan();
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    expect([dpp().value, dpp().getAttribute("aria-invalid"), dikirim()]).toEqual(["400rb", "true", []]);
+    expect(document.activeElement).toBe(dpp());
+  });
+
+  it("the message goes when the row is closed, and a form opened again starts with an empty DPP", async () => {
+    const u = userEvent.setup();
+    const { simpan, dikirim } = await sampaiDpp(u);
+    await simpan();
+    expect(await screen.findByText("Isi DPP faktur.")).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Buka INV-CF-1" }));           // closes the row
+    expect(screen.queryByText("Isi DPP faktur.")).toBeNull();
+    const r = await bukaBaris(u, "INV-CF-1");
+    await u.click(within(r).getByRole("button", { name: "Catat faktur diterima" }));
+    expect((within(r).getByLabelText("DPP faktur") as HTMLInputElement).value).toBe("");
+    expect((within(r).getByLabelText("Nomor faktur") as HTMLInputElement).value).toBe("");
+    expect(dikirim()).toEqual([]);
+  });
+});
+
 describe("one key per check (cek_faktur_masukan): unknown outcome", () => {
   async function cekBeku(sampai: boolean) {
     const u = userEvent.setup();
