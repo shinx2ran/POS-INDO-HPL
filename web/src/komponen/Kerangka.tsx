@@ -10,8 +10,9 @@ import { useApp } from "../konteks.tsx";
 import { Kasir, pesanKasirPenuh, type SebabKasir } from "../hal/Kasir.tsx";
 import { adaNiatTerbuka, useAdaNiatTerbuka } from "./niat.ts";
 import { BannerVersi } from "./BannerVersi.tsx";
-import { adaRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
+import { adaRagu, dengarRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { teksVersi } from "../data/versi.ts";
+import { KasirDipesan } from "./DaftarDitahan.tsx";
 import { KunciLayar } from "./KunciLayar.tsx";
 import { useGerak } from "./useGerak.ts";
 import { jebakTab } from "./useJebakFokus.ts";
@@ -195,11 +196,12 @@ export const KUNCI_KASIR_CEPAT = "F7";
  * and the reservation `serah`: a page that takes something out of the database for Kasir (Ditahan's Lanjutkan uses the held cart up)
  * reserves Kasir for the length of the request, so nothing can be put into Kasir meanwhile (the panel and its keys are off, Kasir's place
  * is inert). It is released by the page when the request failed, and by Kerangka once the arrival has been applied and cleared.
+ * [rev 3.56] `terisi`: whether Kasir holds work now, for an answer that lands after the page was drawn last (or was left).
  */
-interface KasirUntukHalaman { sebab: SebabKasir | null; belumSelesai: boolean; buka: () => void; serah: boolean; setSerah: (b: boolean) => void }
+interface KasirUntukHalaman { sebab: SebabKasir | null; belumSelesai: boolean; terisi: () => boolean; buka: () => void; serah: boolean; setSerah: (b: boolean) => void }
 /** Outside Kerangka (a page rendered alone) Kasir is never unfinished. */
 export function useKasirUntukHalaman(): KasirUntukHalaman {
-  return useOutletContext<KasirUntukHalaman | null | undefined>() ?? { sebab: null, belumSelesai: false, buka: () => {}, serah: false, setSerah: () => {} };
+  return useOutletContext<KasirUntukHalaman | null | undefined>() ?? { sebab: null, belumSelesai: false, terisi: () => false, buka: () => {}, serah: false, setSerah: () => {} };
 }
 /**
  * For a page that refuses something while Kasir holds work: `penuh` is set by the page when it refuses and goes by itself when Kasir
@@ -288,7 +290,13 @@ export function Kerangka() {
   const [jumlahBaris, setJumlahBaris] = useState(0);
   /** [rev 3.46] (decision 327) the stores of the cart's lines, as Kasir reports them (display only) */
   const [tokoKeranjang, setTokoKeranjang] = useState<string[]>([]);
-  const [kasirSebab, setKasirSebab] = useState<SebabKasir | null>(null);
+  // [rev 3.56] Undefined until Kasir was mounted and has reported. Until then a sale in doubt of this user counts as its work: Kasir will open
+  // blocked by it, and would refuse a held cart that the database has used up by then.
+  const [laporanKasir, setLaporanKasir] = useState<SebabKasir | null>();
+  const ragu = useSyncExternalStore(dengarRagu, () => adaRagu(saya?.uid));
+  const kasirSebab = laporanKasir === undefined ? (ragu ? "menunggu" : null) : laporanKasir;
+  const kasirSebabRef = useRef(kasirSebab);
+  kasirSebabRef.current = kasirSebab;
   const [serah, setSerah] = useState(false);   // Kasir is reserved for a request of a page (see KasirUntukHalaman)
   const serahRef = useRef(serah);
   serahRef.current = serah;
@@ -300,7 +308,7 @@ export function Kerangka() {
   const bukaCepat = useCallback(() => { if (serahRef.current) return; setBukaHp(false); setCepatBuka(true); }, []);
   const tutupCepat = useCallback(() => { balikFokus.current = true; setCepatBuka(false); }, []);
   const untukHalaman = useMemo<KasirUntukHalaman>(
-    () => ({ sebab: kasirSebab, belumSelesai: kasirSebab !== null, buka: bukaCepat, serah, setSerah }), [kasirSebab, bukaCepat, serah]);
+    () => ({ sebab: kasirSebab, belumSelesai: kasirSebab !== null, terisi: () => kasirSebabRef.current !== null, buka: bukaCepat, serah, setSerah }), [kasirSebab, bukaCepat, serah]);
   // the reservation ends when the held cart that was reserved for has reached Kasir and Kasir has taken it (the state is cleared again)
   const serahDatang = useRef(false);
   useEffect(() => {
@@ -509,7 +517,7 @@ export function Kerangka() {
                 <Tombol varian="kedua" className="ml-auto" onClick={tutupCepat}>Tutup</Tombol>
               </div>
             ) : null}
-            <div className="kasir-tempat-isi"><Kasir key={saya?.uid ?? ""} aktif={(halKasir || cepat) && !serah} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} onSebab={setKasirSebab} onToko={setTokoKeranjang} /></div>
+            <div className="kasir-tempat-isi"><KasirDipesan value={serah}><Kasir key={saya?.uid ?? ""} aktif={(halKasir || cepat) && !serah} kembaliKe={halKasir ? undefined : jalur + lokasi.search} onBaris={setJumlahBaris} onSebab={setLaporanKasir} onToko={setTokoKeranjang} /></KasirDipesan></div>
           </div>
         ) : null}
       </div>
