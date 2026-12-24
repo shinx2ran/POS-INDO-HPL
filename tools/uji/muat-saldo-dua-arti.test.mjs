@@ -597,6 +597,28 @@ describe("[rev 3.56] one item on two lines of a nota at two prices is no pasted 
     });
   }
 
+  // (n3L-1) Toqoo's own column order has Harga Jual before QTY and the other amounts behind it: a copy pasted up to QTY keeps
+  // its price and lacks the rest. The columns it has are equal, the others say nothing
+  const J3 = [...JUDUL, "Harga Jual", "Gross Price", "Total Diskon/SKU"];
+  it("[rev 3.56] (n3L-1) a pasted copy that lost only some of its amounts: three notas stop the load; two are listed and not taken out", async () => {
+    const baris = (n) => ["I-2", "I-3", "I-4"].slice(0, n).map((inv, i) => [...jl(H1, `15:${30 + 10 * i}`, inv, "Plafon Sap Uji", 1), 10000, 10000, 0]);
+    const tempel3 = (n) => buku([{ nama: "Sheet1", baris: [J3, [...LAIN, 5000, 5000, 0], ...baris(n), ...baris(n).map((r) => r.slice(0, 7))] }]);
+    const tiga = await wadah(H(), tempel3(3));
+    berhenti(tiga);
+    assert.match(tiga.laporan, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
+    const dua = await wadah(H(), tempel3(2));
+    assert.deepEqual([dua.kode, dua.buku], [0, { batch: 1, "SAP-A": 10, "SAP-B": 7 }], dua.laporan);
+    assert.ok(dua.publik.includes("\nSales rows taken out of the count: 0\nSales rows NOT taken out: 4. Read the report.\n"), dua.publik);
+  });
+
+  // (n3L-2) three notas of one piece at 10,000 and one at 8,000 after the count: 10 - 6 = 4, whatever the discount column holds
+  it("[rev 3.56] (n3L-2) a discount column written as text does not hide two prices that are read: 10 - 6 = 4", async () => {
+    const dua = (inv, jam) => [10000, 8000].map((harga) => [...jl(H1, jam, inv, "Plafon Sap Uji", 1), harga, harga, "Rp 0,-"]);
+    const h = await wadah(H(), buku([{ nama: "Sheet1", baris: [J3, [...LAIN, 5000, 5000, "Rp 0,-"], ...dua("I-2", "15:30"), ...dua("I-3", "15:40"), ...dua("I-4", "15:50")] }]));
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 4, "SAP-B": 7 }], h.laporan);
+    assert.ok(h.publik.includes("\nSales rows taken out of the count: 6\nSales rows NOT taken out: 0\n"), h.publik);
+  });
+
   it("[rev 3.56] (n1L-1) the export once, with those same columns: its three sales are taken out once, 10 - 3 = 7", async () => {
     const h = await wadah(H(), buku([{ nama: "Sheet1", baris: [JP, [...LAIN, 5000, 5000, null], ...asli(3)] }]));
     assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 7, "SAP-B": 7 }], h.laporan);

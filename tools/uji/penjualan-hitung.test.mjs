@@ -228,7 +228,7 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
     // an export without these columns: the cells read decide alone, as before
     assert.deepEqual(baca(["Harga"], [10000], [8000]), [1, 2]);
   });
-  it("[rev 3.56] (n2L-1) money tells two lines apart only when each of them has it and it can be read; else they are one line twice", () => {
+  it("[rev 3.56] (n2L-1, n3L-1) a money column tells two lines apart only when each of them has a filled cell in it that can be read", () => {
     const f = (judul, ...ekor) => buku([{ nama: "Sheet1", baris: [[...JUDUL_JUAL, ...judul], ...ekor.map((x) => [`${H} 16:00:00`, serial(H), "I-1", "UJI-A", 1, null, ...x])] }]);
     const baca = (judul, ...ekor) => { const p = bacaPenjualan(f(judul, ...ekor)); return [p.notaBerulang.size, p.barisBerulang.size]; };
     // a copy whose amount is written in a form that is not read: no evidence of another price
@@ -249,11 +249,29 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
     const g = buku([{ nama: "Sheet1", baris: [[...JUDUL_JUAL, "Harga Jual"], ...[["I-1", "UJI-A", 1, 10000], ["I-1", "UJI-A", 1, 8000], ["I-1", "UJI-A", 2, null], ["I-1", "UJI-B", 1, "?"], ["I-2", "UJI-A", 1, null]]
       .map(([inv, nama, qty, harga]) => [`${H} 16:00:00`, serial(H), inv, nama, qty, null, harga])] }]);
     assert.deepEqual([bacaPenjualan(g).notaBerulang.size, bacaPenjualan(g).barisBerulang.size], [0, 0]);
-    // a line with one money cell filled has money: the empty ones are 0, and "-" is a filled 0
+    // each column on its own: one that is filled and read in both lines still tells them apart, and "-" is a filled 0
     assert.deepEqual(baca(["Harga Jual", "Total Diskon/SKU"], [10000, null], [8000, null]), [0, 0]);
     assert.deepEqual(baca(["Harga Jual", "Total Diskon/SKU"], [null, 0], [null, 500]), [0, 0]);
     assert.deepEqual(baca(["Total Diskon/SKU"], ["-"], [500]), [0, 0]);
     assert.deepEqual(baca(["Total Diskon/SKU"], ["-"], [0]), [1, 2]);
+    assert.deepEqual(baca(["Harga Jual"], [10000], ["Rp"]), [1, 2]); // a currency sign without a number is no amount
+    // (n3L-1) a copy that lost only some of its amounts (cut after QTY, which stands behind Harga Jual in Toqoo's order; or
+    // one column not pasted): the columns it still has are equal, the others say nothing
+    const TIGA = ["Harga Jual", "Gross Price", "Total Diskon/SKU"];
+    assert.deepEqual(baca(TIGA, [10000, 10000, 0], [10000, null, null]), [1, 2]);
+    assert.deepEqual(baca(TIGA, [10000, 10000, 0], [10000, null, 0]), [1, 2]);
+    assert.deepEqual(baca(TIGA, [10000, 10000, 0], [null, 10000, 0]), [1, 2]);
+    assert.deepEqual(baca(TIGA, [10000, 9500, 500], [10000, 9500, null]), [1, 2]);
+    assert.deepEqual(baca(TIGA, [10000, 9500, 500], [10000, 9500, "Rp 500,-"]), [1, 2]);
+    // so an empty discount beside a filled one is no evidence either: the same price and gross amount are one line twice
+    assert.deepEqual(baca(TIGA, [10000, 10000, null], [10000, 10000, 500]), [1, 2]);
+    // (n3L-2) and a column that is not read does not hide two prices that are: one item at 10,000 and at 8,000
+    assert.deepEqual(baca(TIGA, [10000, 10000, "Rp 0,-"], [8000, 8000, "Rp 0,-"]), [0, 0]);
+    assert.deepEqual(baca(TIGA, [10000, "#VALUE!", 0], [8000, 8000, 0]), [0, 0]);
+    assert.deepEqual(baca(TIGA, [10000, null, null], [8000, 8000, 0]), [0, 0]);
+    // three lines: the copy without amounts takes the column from all three, the price that is read still parts them
+    assert.deepEqual(baca(TIGA, [10000, 10000, 0], [8000, 8000, 0], [10000, null, null]), [0, 2]);
+    assert.deepEqual(baca(TIGA, [10000, 10000, 0], [8000, 8000, 0], [null, null, null]), [1, 3]);
   });
   it("two such notas do not stop the load, three do, with the advice to export again as one file", () => {
     const dobel = (inv) => [["16:00", inv, "UJI-A", 1], ["16:00", inv, "UJI-A", 1]];

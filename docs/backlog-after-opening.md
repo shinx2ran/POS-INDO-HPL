@@ -1,10 +1,10 @@
 # Known open points at the code freeze (24 Dec 2026)
 
-For builders. These are the findings of the last independent checks (re-check 5b of 23 Dec, narrow check 6 and its re-check of 24 Dec) that were **not** fixed before the first selling day, on purpose: each is rare, loud, or has a way out that the owner's and cashiers' guides describe. They are the work list for after the opening. Severity as the reviewer gave it: S1 wrong money or stock without a warning, S2 a blocker or a loss with a hard way out, S3 a loud stop or a wrong sentence with a simple way out, S4 cosmetic. File paths are relative to the repository root, and line numbers are those of the commit that was checked (5b: 47c2a6b; narrow check 6: d3d4ead; its re-check: 93f2393). Every item, code and name in the scenarios is invented test data. The reviewers' throwaway tests were not kept: each scenario says enough to write the test again.
+For builders. These are the findings of the last independent checks (re-check 5b of 23 Dec, narrow check 6 and its re-check of 24 Dec) that were **not** fixed before the first selling day, on purpose: each is rare, loud, or has a way out that the owner's and cashiers' guides describe. They are the work list for after the opening. Severity as the reviewer gave it: S1 wrong money or stock without a warning, S2 a blocker or a loss with a hard way out, S3 a loud stop or a wrong sentence with a simple way out, S4 cosmetic. File paths are relative to the repository root, and line numbers are those of the commit that was checked (5b: 47c2a6b; narrow check 6: d3d4ead; its re-check: 93f2393; the re-check of the reworked sales-export rule: c169f82). Every item, code and name in the scenarios is invented test data. The reviewers' throwaway tests were not kept: each scenario says enough to write the test again.
 
 **Why they were left.** Eight independent checks each found new points (57, 41, 47, 11, 24, 25, 67, then 15 on a diff alone; a ninth, on the security SQL alone, found none), and 12 of the last 15 were caused by the repairs of the round before. More repair rounds before the opening would have traded known, rare problems for unknown ones. The rule used: fix only what is serious and cheap and local; prefer a stop or a visible count over cleverness; everything else is written here and, where a person can work around it, in a guide.
 
-Fixed before the freeze and therefore not listed: k7K-1 to -3, k7D-4, k7L-1, -2, -4 to -7, -9, k7M-2, -5, k7O-1, -2, k7C-1, -2, k7S-1 to -4, k7A-1, -2, -5, -7, -8, -9, n1L-1, n1A-1, n2L-1.
+Fixed before the freeze and therefore not listed: k7K-1 to -3, k7D-4, k7L-1, -2, -4 to -7, -9, k7M-2, -5, k7O-1, -2, k7C-1, -2, k7S-1 to -4, k7A-1, -2, -5, -7, -8, -9, n1L-1, n1A-1, n2L-1, n3L-1, n3L-2.
 
 
 ## Till: a sale whose outcome is unknown
@@ -508,12 +508,22 @@ Fixed before the freeze and therefore not listed: k7K-1 to -3, k7D-4, k7L-1, -2,
 
 ### n2L-2 (S1): A pasted copy whose money cells hold another value (10.000 turned into 10, or left blank) is taken out twice, and nothing in the report says so
 
-- **Status:** Half closed in c169f82: a copy pasted without its money columns is a copy again. Open, and said in the release guide (6.6, reading the report): a copy whose amounts came out as other readable numbers (10.000 turned into 10) is taken for another price. The reviewer's smallest step is the next one to build: count and list rows that are the same in everything read but differ in money.
+- **Status:** Half closed: a copy pasted without some or all of its money cells is a copy again (c169f82, then the per-column rule that followed re-check 8, findings n3L-1 and n3L-2). Open, and said in the release guide (6.6, reading the report): a copy whose amounts came out as other readable numbers (10.000 turned into 10) is taken for another price. The reviewer's smallest step is the next one to build: count and list rows that are the same in everything read but differ in money.
 - **Where:** tools/lib/penjualan-hitung.mjs:106-109 and :162-163
 - **Scenario:** Same three notas and hand example as n2L-1. (a) The text "10.000" is pasted into an Excel with English number settings, which would store the number 10, so the copy holds 10 beside 10000. (b) The copy was pasted without its money columns, so its cells are blank and count as 0. Likelihood is low to moderate for (a) if a PC uses English number settings (I fed the number 10 directly and did not run Excel), and low for (b).
 - **Expected:** A stop, or the rows listed as NOT taken out, as at 8e1d86c^. At the least, a line saying that the same nota, time, item and quantity appears twice with other money.
 - **Actual:** Exit 0, Result: OK. SAP-A is loaded as 10 - 6 = 4 instead of 7. The report says "Baris penjualan yang tidak dikurangi dan perlu diperiksa: tidak ada".
 - **Fix idea (untested):** Smallest step without new stops: count and list lines that match in everything read but differ in money, as a warning in the report and a number in the public log. The owner can then tell two prices from a paste. A stronger signal, not tried: a nota whose rows stand in two separate blocks of the file points to a paste, while one item at two prices stands inside one block.
+
+### n3L-3 (S3): An honest nota with one item on two lines, the same in everything read, is taken for one line twice when the only amount that differs stands beside an empty cell
+
+- **Status:** Known limit of the rule as built, not found by a reviewer: it follows from "a money column counts only when every such line has a filled cell in it that is read", and the reader's own test asserts it. Chosen on purpose: the other reading (an empty cell is the amount 0) lets a copy that was pasted without some of its amount columns be taken out twice without a word (n3L-1).
+- **Where:** tools/lib/penjualan-hitung.mjs, bacaPenjualan (the map `diam` and the line key built from it)
+- **Scenario:** One nota sells the same item twice with the same quantity, dates and time. Harga Jual and Gross Price are equal on both lines; one line has Total Diskon/SKU 500 and the other an empty discount cell. Whether Toqoo writes an empty cell or 0 for "no discount" is not known: no real Laporan Penjualan has been seen yet.
+- **Expected:** Two sales lines.
+- **Actual:** The two rows are listed as "ada 2 kali di Laporan Penjualan, sama persis" and are not taken out (the item is loaded higher, and the report says so); three such notas from the first count day on stop the load, and the advice to export again does not help.
+- **Way out:** type 0 into the empty amount cells of those rows and load again.
+- **Fix idea:** once a real export has been seen, decide per column whether empty means 0 there; or the block signal of n2L-2 (rows of a nota standing in two separate blocks of the file point to a paste).
 
 ## Re-check of the narrow check's own fixes: readiness check
 
