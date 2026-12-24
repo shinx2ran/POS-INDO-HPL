@@ -163,3 +163,67 @@ describe("lock screen: localStorage refuses every write", () => {
     expect(screen.queryByRole("dialog", { name: "Layar terkunci" })).not.toBeNull();
   });
 });
+
+// [rev 3.56] re-check 4 (k4K-2, k4K-3)
+describe("lock screen: findings of the second independent check", () => {
+  it("a click beside the card, then the whole password typed at once: no character is lost and the lock opens", async () => {
+    const { u, a } = await terkunciRagu();
+    await u.click(await dlg());                    // the blue area beside the card
+    await u.keyboard("sandi123{Enter}");
+    await tanpaKunci();
+    expect(a.penggunaKini()).toBe(U);
+  });
+  it("the focus on the page body (no click): the first character typed is not lost either", async () => {
+    const { u } = await terkunciRagu();
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    await u.keyboard("sandi123");
+    expect((screen.getByLabelText("Sandi") as HTMLInputElement).value).toBe("sandi123");
+  });
+  it("a key that is no character, pressed outside the card, still does nothing but move the focus", async () => {
+    const { u, a } = await terkunciRagu();
+    for (const k of ["{F9}", "{Enter}", " ", "{Escape}", "{Control>}s{/Control}", "{Alt>}x{/Alt}"]) {
+      act(() => (document.activeElement as HTMLElement).blur());
+      await u.keyboard(k);
+      expect(document.activeElement).toBe(screen.getByLabelText("Sandi"));
+    }
+    expect((screen.getByLabelText("Sandi") as HTMLInputElement).value).toBe("");
+    expect(a.log.filter((x) => x.aksi !== "buka_sesi_kas")).toEqual([]);
+    expect(a.penggunaKini()).toBe(U);
+  });
+  it("the record goes and a new one comes while the same lock is up: the question does not open by itself", async () => {
+    const { u, k, r } = await terkunciRagu();
+    await u.click(within(k).getByRole("button", { name: "Keluar" }));
+    expect(k.textContent).toContain(PESAN_KELUAR_RAGU);
+    act(() => hapusRagu(U, r.kunci));
+    expect(k.textContent).not.toContain(PESAN_KELUAR_RAGU);
+    const b = ragu();
+    act(() => { catatRagu(U, b); window.dispatchEvent(new StorageEvent("storage", { key: `pos:ragu:${U}:${b.kunci}`, newValue: "x" })); });
+    expect(k.textContent).not.toContain(PESAN_KELUAR_RAGU);
+    expect(within(k).getAllByRole("button").map((x) => x.textContent)).toEqual(["Buka", "Keluar"]);
+  });
+  it("'Coba lagi' page: asked, signed out elsewhere, the same user signs in and the read still fails: the plain Keluar", async () => {
+    const u = userEvent.setup(); const a = await masuk(); catatRagu(U, ragu());
+    vi.spyOn(a, "siapaSaya").mockRejectedValue(new Error("putus"));
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Keluar" }));
+    expect(document.body.textContent).toContain(PESAN_KELUAR_RAGU);
+    await act(async () => { await a.keluar(); });
+    await screen.findByRole("form", { name: "Masuk" });
+    await act(async () => { await a.masuk("kasir@contoh.test", "sandi123"); });
+    await screen.findByRole("button", { name: "Coba lagi" });
+    expect(document.body.textContent).not.toContain(PESAN_KELUAR_RAGU);
+  });
+  it("'Coba lagi' page: the record goes and a new one comes: the question does not open by itself", async () => {
+    const u = userEvent.setup(); const a = await masuk(); const r = ragu(); catatRagu(U, r);
+    vi.spyOn(a, "siapaSaya").mockRejectedValue(new Error("putus"));
+    pasang(a);
+    await u.click(await screen.findByRole("button", { name: "Keluar" }));
+    expect(document.body.textContent).toContain(PESAN_KELUAR_RAGU);
+    act(() => hapusRagu(U, r.kunci));
+    expect(document.body.textContent).not.toContain(PESAN_KELUAR_RAGU);
+    const b = ragu();
+    act(() => { catatRagu(U, b); window.dispatchEvent(new StorageEvent("storage", { key: `pos:ragu:${U}:${b.kunci}`, newValue: "x" })); });
+    expect(document.body.textContent).not.toContain(PESAN_KELUAR_RAGU);
+  });
+});

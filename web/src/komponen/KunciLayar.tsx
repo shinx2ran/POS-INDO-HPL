@@ -14,7 +14,9 @@
 // (the button that had it is gone), and a key pressed while the focus is outside the card puts it there too.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GalatMasuk } from "../data/adapter.ts";
-import { aktifTersimpan, KUNCI_LAYAR, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan } from "../data/kunciLayar.ts";
+import {
+  aktifTersimpan, catatTerkunciDiTab, KUNCI_LAYAR, mulaiTerkunci, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan,
+} from "../data/kunciLayar.ts";
 import { adaRagu, dengarRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { useApp } from "../konteks.tsx";
 import { PesanInfo, Tombol } from "./umum.tsx";
@@ -28,11 +30,8 @@ export function KunciLayar() {
   const { adapter, saya, tokoAktif } = useApp();
   const menit = Math.min(60, Math.max(1, tokoAktif?.toko.kunciLayarMenit ?? 5));
   const uid = saya?.uid ?? null;
-  const [terkunci, setTerkunci] = useState(() => {
-    if (!uid || pakaiBaruMasuk(uid, Date.now())) return false;
-    const aktif = aktifTersimpan(uid);
-    return terkunciTersimpan(uid) || (aktif !== null && Date.now() - aktif >= menit * 60_000);
-  });
+  // [rev 3.56] locked as well when nothing can be known about this user's idle time (a storage that takes no write, or cannot be read)
+  const [terkunci, setTerkunci] = useState(() => !!uid && !pakaiBaruMasuk(uid, Date.now()) && mulaiTerkunci(uid, Date.now(), menit * 60_000));
   const [sandi, setSandi] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
@@ -70,13 +69,16 @@ export function KunciLayar() {
   // Another tab locked or opened the screen: this one follows.
   useEffect(() => {
     if (!uid) return;
+    // [rev 3.56] ... and so does this tab's own note of the lock (data/kunciLayar.ts), so a reload shows what the tab showed
     const ikut = (e: StorageEvent) => {
-      if (e.key === KUNCI_LAYAR) setTerkunci(e.newValue === uid);
+      if (e.key !== KUNCI_LAYAR) return;
+      setTerkunci(e.newValue === uid);
+      catatTerkunciDiTab(uid, e.newValue === uid);
     };
     window.addEventListener("storage", ikut);
     // A lock written by another tab after this one read the storage (first render) but before the listener above
     // was attached has no event left to hear: read it once more. Only ever towards locked.
-    if (terkunciTersimpan(uid)) setTerkunci(true);
+    if (terkunciTersimpan(uid)) { setTerkunci(true); catatTerkunciDiTab(uid, true); }
     return () => window.removeEventListener("storage", ikut);
   }, [uid]);
 
@@ -87,8 +89,11 @@ export function KunciLayar() {
     const tahan = (e: KeyboardEvent) => {
       e.stopPropagation();
       if (e.target instanceof Node && form.current?.contains(e.target)) return;
-      e.preventDefault();
-      // [rev 3.56] the focus is outside the card (on the page body): this key does nothing, the next ones go to the password box
+      // [rev 3.56] the focus is outside the card (on the page body, or on something of the page that took it): the keys go to the
+      // password box from here on. A key that types a character is let through, so the box, which has the focus by then, gets it:
+      // a cashier who starts typing the password at once loses no first letter (re-check 4, k4K-2). Every other key does nothing.
+      const huruf = e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
+      if (!huruf) e.preventDefault();
       kotakSandi.current?.focus();
     };
     window.addEventListener("keydown", tahan, { capture: true });
@@ -100,6 +105,8 @@ export function KunciLayar() {
   // ... and it shows only while a sale is in doubt: drawn again when a record goes, here or in another tab
   useEffect(() => (terkunci ? dengarRagu(() => tik((x) => x + 1)) : undefined), [terkunci]);
   const tanya = tanyaKeluar && adaRagu(uid);
+  // ... and once it went because nothing is in doubt any more, it is over: a later record does not bring it back by itself (k4K-3)
+  useEffect(() => { if (tanyaKeluar && !tanya) setTanyaKeluar(false); }, [tanyaKeluar, tanya]);
   // [rev 3.56] The question opened or closed: the button that was pressed is gone, so the focus would be on the page body, where the
   // lock takes every key. It goes to the password box (the message says to type the password; Tab from there reaches the buttons).
   const tanyaLalu = useRef(tanya);
@@ -136,7 +143,9 @@ export function KunciLayar() {
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={TEKS_TERKUNCI} className="jangan-cetak fixed inset-0 z-50 flex items-center justify-center bg-blue-950/95 p-4">
+    <div role="dialog" aria-modal="true" aria-label={TEKS_TERKUNCI} className="jangan-cetak fixed inset-0 z-50 flex items-center justify-center bg-blue-950/95 p-4"
+      // [rev 3.56] a press beside the box and the buttons does not take the focus away from them (k4K-2)
+      onMouseDown={(e) => { if (!(e.target instanceof Element && e.target.closest("input, button"))) e.preventDefault(); }}>
       <form ref={form} onSubmit={buka} className="flex w-full max-w-sm flex-col gap-3 rounded bg-white p-6 shadow">
         <h1 className="text-center text-xl font-bold text-blue-900">{TEKS_TERKUNCI}</h1>
         <p className="text-center text-sm text-slate-600">{saya?.nama} · {tokoAktif?.toko.nama}</p>

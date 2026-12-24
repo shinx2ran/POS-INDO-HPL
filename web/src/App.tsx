@@ -62,6 +62,12 @@ function Gerbang({ children }: { children: ReactNode }) {
   const [, tik] = useState(0);
   useEffect(() => { if (saya) setTanyaKeluar(null); }, [saya]);
   useEffect(() => dengarRagu(() => tik((x) => x + 1)), []);
+  // [rev 3.56] ... nor the sign-in it was asked in (signed out elsewhere, the same user back: plain again), and once it went because
+  // nothing is in doubt any more it is over: a later record does not bring it back by itself (re-check 4, k4K-3)
+  const uidMasuk = auth?.uid ?? null;
+  useEffect(() => { setTanyaKeluar(null); }, [uidMasuk]);
+  const raguTanya = tanyaKeluar !== null && adaRagu(tanyaKeluar);
+  useEffect(() => { if (tanyaKeluar !== null && !raguTanya) setTanyaKeluar(null); }, [tanyaKeluar, raguTanya]);
   if (auth === undefined) return <p className="p-6 text-center text-slate-500">Memuat…</p>;
   if (auth === null) return <Masuk />;
   if (!saya) {
