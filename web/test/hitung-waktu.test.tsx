@@ -656,15 +656,24 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     const a = adapter();
     geser = -60 * MENIT;
     ke(0);
-    vi.stubGlobal("performance", undefined);
+    // Gone for the app's own code only. jsdom's timers read the same global: with it taken away altogether, one of them that fires during this
+    // test throws outside every test, and the whole run then ends in an error although each test passed.
+    const asli = Object.getOwnPropertyDescriptor(globalThis, "performance");
+    const nyata = globalThis.performance;
+    let dibaca = 0;
+    Object.defineProperty(globalThis, "performance", { configurable: true,
+      get: () => (new Error().stack?.includes("/web/src/") ? (dibaca++, undefined) : nyata) });
     try {
+      expect(typeof performance).toBe("object");   // (this file is not the app)
       halaman(a);
       await jumlah(HPL);
       ke(40);
       await u.type(await jumlah(HPL), "10");
       expect(simpanan().isian.map((x) => [x.teks, x.selisih_jam_ms])).toEqual([["10", 60 * MENIT]]);
+      expect(dibaca).toBeGreaterThan(0);   // the app did ask for it, and was given none
     } finally {
-      vi.unstubAllGlobals();
+      if (asli) Object.defineProperty(globalThis, "performance", asli);
+      else delete (globalThis as { performance?: unknown }).performance;
     }
   });
 });
