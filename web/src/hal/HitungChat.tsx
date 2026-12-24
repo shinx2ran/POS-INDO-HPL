@@ -8,6 +8,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 
 import type { Adapter } from "../data/adapter.ts";
 import {
   type BarangTautanHitung, type KandidatChat, type LaporChat, PESAN_CHAT_MAKS, type PesanChat, satuanAwal, type Simpanan, type UsulanChat,
+  type WaktuKetik,
 } from "../data/hitung.ts";
 import { bacaQty } from "@pos/kontrak";
 import {
@@ -28,7 +29,10 @@ interface Butir {
   laporId: string;
   usulanId: string | null;
   entri: EntriChat;
+  /** [rev 3.56] when the message was written: the count time of the entry, however late a card or question is tapped */
+  saat: WaktuKetik;
 }
+const waktuPesan = (p: WaktuKetik): WaktuKetik => ({ pada: p.pada, ...(p.selisih_jam_ms === undefined ? {} : { selisih_jam_ms: p.selisih_jam_ms }) });
 /** Decision 279: an entry for an item that already has a quantity in this rack on this link. */
 export interface Ganda {
   butir: Butir;
@@ -58,7 +62,11 @@ interface Masukan {
   simpananRef: MutableRefObject<Simpanan>;
   ubahSimpanan: (f: (s: Simpanan) => Simpanan) => void;
   /** puts one quantity text in the typed list for (area, item), in the given unit (the list's own writer) */
-  isiEntri: (area: string, b: BarangTautanHitung, teks: string, satuanId: string) => void;
+  isiEntri: (area: string, b: BarangTautanHitung, teks: string, satuanId: string, saat: WaktuKetik) => void;
+  /** [rev 3.56] adds a quantity to the entry that is there: `jumlah` is the sum shown, both quantities keep their times */
+  tambahEntri: (area: string, b: BarangTautanHitung, jumlah: string, tambahan: string, saat: WaktuKetik) => void;
+  /** the time of a message written now, with the phone's clock offset in force */
+  waktuTulis: () => WaktuKetik;
   hidup: MutableRefObject<boolean>;
 }
 
@@ -66,7 +74,7 @@ const kunciIsian = (area: string, barangId: string) => `${area}\u0000${barangId}
 const ID = () => kunciBaru().slice(0, 8);
 
 export function useObrolan(d: Masukan) {
-  const { adapter, kode, perangkat, area, daftar, barang, simpanan, simpananRef, ubahSimpanan, isiEntri, hidup } = d;
+  const { adapter, kode, perangkat, area, daftar, barang, simpanan, simpananRef, ubahSimpanan, isiEntri, tambahEntri, waktuTulis, hidup } = d;
   const [teks, setTeks] = useState("");
   const [ganda, setGanda] = useState<Ganda | null>(null);
   const gandaRef = useRef<Ganda | null>(null);
@@ -112,7 +120,7 @@ export function useObrolan(d: Masukan) {
       if (!brg) continue;
       const ada = simpananRef.current.isian.find((x) => kunciIsian(x.area, x.barang_id) === kunciIsian(e.area, e.barang_id) && x.teks.trim() !== "");
       if (!ada) {
-        isiEntri(e.area, brg, qtyTampil(e.qty), e.satuan_jual_id);
+        isiEntri(e.area, brg, qtyTampil(e.qty), e.satuan_jual_id, b.saat);
         tandai(b, "masuk");
         continue;
       }
@@ -140,7 +148,7 @@ export function useObrolan(d: Masukan) {
     dilanjutkan.current = true;
     const antrian: Butir[] = [];
     for (const p of simpananRef.current.obrolan ?? []) {
-      for (const l of p.laporan) if (l.j === "baca" && l.ket === "menunggu") antrian.push({ pesanId: p.id, laporId: l.id, usulanId: null, entri: l.entri });
+      for (const l of p.laporan) if (l.j === "baca" && l.ket === "menunggu") antrian.push({ pesanId: p.id, laporId: l.id, usulanId: null, entri: l.entri, saat: waktuPesan(p) });
     }
     if (antrian.length > 0) jalankan(antrian);
   }, [barang, simpananRef, jalankan]);
@@ -151,8 +159,17 @@ export function useObrolan(d: Masukan) {
     aturGanda(null);
     const b = g.butir;
     const brg = barang.get(b.entri.barang_id);
-    if (brg && pilihan === "tambah" && g.jumlah !== null) isiEntri(g.area, brg, qtyTampil(g.jumlah), g.satuanId);
-    if (brg && pilihan === "ganti") isiEntri(g.area, brg, qtyTampil(b.entri.qty), b.entri.satuan_jual_id);
+    if (brg && pilihan === "tambah" && g.jumlah !== null) {
+      // [rev 3.56] the entry was changed (in the list, or in another tab) after the question was asked: its sum no longer
+      // holds, so the question comes again with the quantity that is there now
+      const ada = simpananRef.current.isian.find((x) => kunciIsian(x.area, x.barang_id) === kunciIsian(g.area, b.entri.barang_id));
+      if (ada?.teks.trim() !== g.lama || ada.satuan_jual_id !== g.satuanId) {
+        jalankan([b, ...g.sisa]);
+        return;
+      }
+      tambahEntri(g.area, brg, qtyTampil(g.jumlah), qtyTampil(b.entri.qty), b.saat);
+    }
+    if (brg && pilihan === "ganti") isiEntri(g.area, brg, qtyTampil(b.entri.qty), b.entri.satuan_jual_id, b.saat);
     tandai(b, pilihan === "tambah" && g.jumlah === null ? "batal" : pilihan);
     jalankan(g.sisa);
   };
@@ -201,7 +218,7 @@ export function useObrolan(d: Masukan) {
 
   /** One piece of text read from a rack in effect: what the chat answers under it, the entries to put in the list, and
    *  the lines for the assistant. A rack that fits several areas stops the reading there (rak_tanya holds the rest). */
-  const susun = (pesanId: string, bagian: string, rakAwal: string | null) => {
+  const susun = (pesanId: string, bagian: string, rakAwal: string | null, saat: WaktuKetik) => {
     const h = bacaPesan(bagian, area, daftar, rakAwal);
     const laporan: LaporChat[] = [];
     const antrian: Butir[] = [];
@@ -217,7 +234,7 @@ export function useObrolan(d: Masukan) {
         // decision 279 is not entered yet (`tandai` clears it when it is)
         laporan.push({ j: "baca", id, teks: bacaanEntri(brg.kode, brg.nama, e.area, e.qty, s?.satuan ?? ""), entri: { barang_id: e.barang_id, kode: e.kode, area: e.area, qty: e.qty,
           satuan_jual_id: e.satuan_jual_id }, ket: "menunggu" });
-        antrian.push({ pesanId, laporId: id, usulanId: null, entri: e });
+        antrian.push({ pesanId, laporId: id, usulanId: null, entri: e, saat });
       }
       for (const q of b.tanya) laporan.push({ j: "kode", id: ID(), kodeKetik: q.kodeKetik, area: q.area, qty: q.qty, kandidat: q.kandidat });
       if (b.belum) {
@@ -236,8 +253,9 @@ export function useObrolan(d: Masukan) {
     if (t === "" || tertahan()) return;
     const awal = simpananRef.current.obrolan?.at(-1)?.rakAkhir ?? null;
     const pesanId = ID();
-    const r = susun(pesanId, t, awal);
-    const pesan: PesanChat = { id: pesanId, teks: t, pada: new Date().toISOString(), laporan: r.laporan, rakAkhir: r.rakAkhir };
+    const saat = waktuTulis();
+    const r = susun(pesanId, t, awal, saat);
+    const pesan: PesanChat = { id: pesanId, teks: t, ...saat, laporan: r.laporan, rakAkhir: r.rakAkhir };
     ubahSimpanan((s) => ({ ...s, obrolan: [...(s.obrolan ?? []), pesan].slice(-PESAN_CHAT_MAKS) }));
     setTeks("");
     jalankan(r.antrian);
@@ -249,7 +267,7 @@ export function useObrolan(d: Masukan) {
     const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
     const l = p?.laporan.find((x) => x.id === laporId);
     if (!p || !l || l.j !== "rak_tanya" || !l.kandidat.includes(pilihan) || gandaRef.current) return;
-    const r = l.sisa ? susun(pesanId, l.sisa, pilihan) : { laporan: [], antrian: [], keAsisten: [], rakAkhir: pilihan };
+    const r = l.sisa ? susun(pesanId, l.sisa, pilihan, waktuPesan(p)) : { laporan: [], antrian: [], keAsisten: [], rakAkhir: pilihan };
     ubahSimpanan((s) => ({ ...s, obrolan: (s.obrolan ?? []).map((x) => (x.id !== pesanId ? x : {
       ...x, rakAkhir: r.rakAkhir,
       laporan: x.laporan.flatMap((y) => (y.id === laporId ? [{ j: "rak", id: laporId, area: pilihan } as LaporChat, ...r.laporan] : [y])),
@@ -262,7 +280,7 @@ export function useObrolan(d: Masukan) {
   const pilihKode = (pesanId: string, laporId: string, barangId: string) => {
     const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
     const l = p?.laporan.find((x) => x.id === laporId);
-    if (!l || l.j !== "kode" || gandaRef.current) return;
+    if (!p || !l || l.j !== "kode" || gandaRef.current) return;
     // [rev 3.13 review] the reading "whole text = this item's code, no quantity": nothing goes in the list
     if (l.kandidat.find((k) => k.barang_id === barangId && tanpaJumlah(k))) {
       const k = l.kandidat.find((x) => x.barang_id === barangId)!;
@@ -275,17 +293,19 @@ export function useObrolan(d: Masukan) {
     const brg = barang.get(barangId)!;
     const s = brg.satuan.find((x) => x.satuan_jual_id === r.entri.satuan_jual_id);
     ubahLapor(pesanId, laporId, () => ({ j: "baca", id: laporId, teks: bacaanEntri(brg.kode, brg.nama, r.entri.area, r.entri.qty, s?.satuan ?? ""), entri: r.entri, ket: "menunggu" }));
-    jalankan([{ pesanId, laporId, usulanId: null, entri: r.entri }]);
+    jalankan([{ pesanId, laporId, usulanId: null, entri: r.entri, saat: waktuPesan(p) }]);
   };
 
   /** "Pakai" on a card of the assistant (decision 278); `areaPilihan` when the card names no rack and none was in effect. */
   const pakaiUsulan = (pesanId: string, laporId: string, usulanId: string, areaPilihan?: string) => {
-    const l = simpananRef.current.obrolan?.find((x) => x.id === pesanId)?.laporan.find((x) => x.id === laporId);
-    if (!l || l.j !== "belum" || gandaRef.current) return;
+    const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
+    const l = p?.laporan.find((x) => x.id === laporId);
+    if (!p || !l || l.j !== "belum" || gandaRef.current) return;
     const u = l.usulan.find((x) => x.id === usulanId);
     const a = areaPilihan ?? u?.area ?? l.rak;
     if (!u || u.status === "dipakai" || !a) return;
-    jalankan([{ pesanId, laporId, usulanId, entri: { barang_id: u.barang_id, kode: u.kode, area: a, qty: u.qty, satuan_jual_id: u.satuan_jual_id } }]);
+    jalankan([{ pesanId, laporId, usulanId, entri: { barang_id: u.barang_id, kode: u.kode, area: a, qty: u.qty, satuan_jual_id: u.satuan_jual_id },
+      saat: waktuPesan(p) }]);
   };
   const lewatiUsulan = (pesanId: string, laporId: string, usulanId: string) =>
     ubahLapor(pesanId, laporId, (l) => (l.j === "belum" ? { ...l, usulan: l.usulan.map((u) => (u.id === usulanId ? { ...u, status: "dilewati" } : u)) } : l));
@@ -293,10 +313,11 @@ export function useObrolan(d: Masukan) {
   /** A candidate of the assistant's question: the quantity is the one number of the line (the assistant gives none
    *  with a question); without one, or without a rack, the box is filled with the code for the counter to finish. */
   const pilihKandidat = (pesanId: string, laporId: string, barangId: string) => {
-    const l = simpananRef.current.obrolan?.find((x) => x.id === pesanId)?.laporan.find((x) => x.id === laporId);
+    const p = simpananRef.current.obrolan?.find((x) => x.id === pesanId);
+    const l = p?.laporan.find((x) => x.id === laporId);
     const brg = barang.get(barangId);
     const s = brg ? satuanAwal(brg) : undefined;
-    if (!l || l.j !== "belum" || !brg || !s || gandaRef.current) return;
+    if (!p || !l || l.j !== "belum" || !brg || !s || gandaRef.current) return;
     const angka = angkaTunggal(l.teks);
     const q = angka ? bacaQty(angka, brg.pecahan_boleh, s.isi) : null;
     if (!l.rak || !q || q.jenis !== "ok") {
@@ -306,7 +327,8 @@ export function useObrolan(d: Masukan) {
     const usulanId = ID();
     const u: UsulanChat = { id: usulanId, barang_id: brg.barang_id, kode: brg.kode, nama: brg.nama, area: l.rak, qty: q.qty, satuan_jual_id: s.satuan_jual_id, satuan: s.satuan, status: "baru" };
     ubahLapor(pesanId, laporId, (x) => (x.j === "belum" && x.tanya ? { ...x, usulan: [...x.usulan, u], tanya: { ...x.tanya, selesai: true } } : x));
-    jalankan([{ pesanId, laporId, usulanId, entri: { barang_id: u.barang_id, kode: u.kode, area: l.rak, qty: u.qty, satuan_jual_id: u.satuan_jual_id } }]);
+    jalankan([{ pesanId, laporId, usulanId, entri: { barang_id: u.barang_id, kode: u.kode, area: l.rak, qty: u.qty, satuan_jual_id: u.satuan_jual_id },
+      saat: waktuPesan(p) }]);
   };
 
   return { teks, setTeks, obrolan, rak, ganda, menunggu, adaMenunggu, jawabGanda, kirimPesan, pilihRak, pilihKode, pakaiUsulan, lewatiUsulan, pilihKandidat };

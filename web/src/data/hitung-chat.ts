@@ -30,7 +30,7 @@
 // rack is known is unread ("rak_belum"); a quantity the reader refuses is "qty_salah" with the reader's text, and
 // is NOT sent to the assistant (it must never invent a number).
 import { bacaQty, PESAN_KODE } from "@pos/kontrak";
-import { type BarangTautanHitung, satuanAwal } from "./hitung.ts";
+import { type BarangTautanHitung, type BarisKirimHitung, satuanAwal } from "./hitung.ts";
 
 /** One entry the device read: the quantity is the text the list takes ("5", "12.5"), in the item's first unit. */
 export interface EntriChat {
@@ -325,6 +325,19 @@ export function tambahQty(a: string, b: string): string | null {
   const bulat = n / 1000n;
   const sisa = (n % 1000n).toString().padStart(3, "0").replace(/0+$/, "");
   return sisa === "" ? bulat.toString() : `${bulat}.${sisa}`;
+}
+
+/** [rev 3.56] The rows of a send as the counter knows them: the parts of a "Tambah" (rows of one item, unit and area) are
+ *  one line with their sum. Only for showing; the send keeps the parts. */
+export function gabungBagian(baris: readonly BarisKirimHitung[]): BarisKirimHitung[] {
+  const hasil: BarisKirimHitung[] = [];
+  for (const r of baris) {
+    const i = hasil.findIndex((x) => x.barang_id === r.barang_id && x.satuan_jual_id === r.satuan_jual_id && x.area === r.area);
+    const qty = i < 0 ? null : tambahQty(hasil[i]!.qty, r.qty);
+    if (qty === null) hasil.push(r);
+    else hasil[i] = { ...hasil[i]!, qty };
+  }
+  return hasil;
 }
 
 /** A quantity text for the counter: a comma for the decimal mark ("12.5" -> "12,5"). */

@@ -13,11 +13,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import {
-  BATAS_BARIS_KIRIM, bacaQty, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, gabungDaftar, hapusKunci, hapusSimpanan,
-  type InfoTautanHitung, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan, type KirimTertunda, kunciSimpanan,
-  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, simpanKode, type Simpanan,
-  simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurSelisihJam,
+  adaTanpaSelisih, BATAS_BARIS_KIRIM, bacaIsian, bacaSimpanan, type BarangTautanHitung, type BarisKirimHitung, daftarTautanLain, denganTambahan, gabungDaftar,
+  hapusKunci, hapusSimpanan, type InfoTautanHitung, isianBerselisih, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan,
+  type KirimTertunda, kunciSimpanan,
+  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, selisihKirim, simpanKode,
+  type Simpanan, simpananBerselisih, simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurSelisihJam, waktuKetik, type WaktuKetik,
 } from "../data/hitung.ts";
+import { gabungBagian } from "../data/hitung-chat.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { denganBatas, kunciBaru } from "../data/kirim.ts";
 import { PanelChat, PertanyaanGanda, useObrolan } from "./HitungChat.tsx";
@@ -62,7 +64,7 @@ type StatusKirim =
 interface Terkirim {
   jumlahBaris: number;
   waktuDisesuaikan: boolean;
-  /** the rows of the send that was answered ok: what the server holds */
+  /** the rows of the send that was answered ok: what the server holds (gabungBagian) */
   baris: BarisKirimHitung[];
 }
 
@@ -156,6 +158,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
           const meta: MetaTautan = { toko_nama: info.toko_nama, judul: info.judul, area: info.area, stok_opname_id: info.stok_opname_id,
             ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }) };
           metaRef.current = meta;
+          // [rev 3.56] what was typed before any measurement takes this first one, written at once: a later one is not for it
+          if (selisih_jam_ms !== undefined && adaTanpaSelisih(simpananRef.current)) ubahSimpanan((s) => simpananBerselisih(s, selisih_jam_ms));
           setBuka({ s: "ok", info, barang: daftar });
           setAreaAktif((a) => a ?? info.area[0] ?? null);
           // a send whose outcome is unknown keeps its list as it is (decision 260); otherwise an entry whose item or
@@ -181,8 +185,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const barang = useMemo(() => new Map(buka.s === "ok" ? buka.barang.map((b) => [b.barang_id, b]) : []), [buka]);
   const isianPeta = useMemo(() => new Map(simpanan.isian.map((x) => [kunciIsian(x.area, x.barang_id), x])), [simpanan.isian]);
 
-  /** A change of the list drops the made-ready send: the next send is another list and gets its own key. */
-  const ubahIsian = useCallback((area: string, b: BarangTautanHitung, teks: string, satuanId?: string) => {
+  /** A change of the list drops the made-ready send: the next send is another list and gets its own key.
+   *  [rev 3.56] `saat` is when the chat message of the entry was written; an entry typed in the list is timed now. */
+  const ubahIsian = useCallback((area: string, b: BarangTautanHitung, teks: string, satuanId?: string, saat?: WaktuKetik) => {
     ubahSimpanan((s) => {
       const k = kunciIsian(area, b.barang_id);
       const lama = s.isian.find((x) => kunciIsian(x.area, x.barang_id) === k);
@@ -190,9 +195,18 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       const rest = s.isian.filter((x) => kunciIsian(x.area, x.barang_id) !== k);
       // an empty box is dropped, unless its unit was changed: the choice is kept for when the count is typed
       const bawaan = satuan === (satuanAwal(b)?.satuan_jual_id ?? "");
-      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest, { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, pada: new Date().toISOString(), nama: b.nama }];
+      const isian: IsianHitung[] = teks.trim() === "" && bawaan ? rest : [...rest,
+        { area, barang_id: b.barang_id, satuan_jual_id: satuan, teks, ...(saat ?? waktuKetik(metaRef.current?.selisih_jam_ms)), nama: b.nama }];
       return { ...s, isian, kirim: null };
     });
+    setKirim({ s: "diam" });
+    setCatatanTab(false);
+  }, [ubahSimpanan]);
+
+  /** [rev 3.56] "Tambah": the entry shows the sum and keeps both quantities, each with its own time. */
+  const tambahIsian = useCallback((area: string, b: BarangTautanHitung, jumlah: string, tambahan: string, saat: WaktuKetik) => {
+    const k = kunciIsian(area, b.barang_id);
+    ubahSimpanan((s) => ({ ...s, isian: s.isian.map((x) => (kunciIsian(x.area, x.barang_id) === k ? denganTambahan(x, jumlah, { teks: tambahan, ...saat }) : x)), kirim: null }));
     setKirim({ s: "diam" });
     setCatatanTab(false);
   }, [ubahSimpanan]);
@@ -200,7 +214,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   // [rev 3.13] the chat fills the SAME typed list, keyed by item AND area, through the list's own writer
   const obrolan = useObrolan({
     adapter, kode: kode ?? "", perangkat, area: buka.s === "ok" ? buka.info.area : [], daftar: buka.s === "ok" ? buka.barang : [], barang, simpanan,
-    simpananRef, ubahSimpanan, isiEntri: ubahIsian, hidup,
+    simpananRef, ubahSimpanan, isiEntri: ubahIsian, tambahEntri: tambahIsian, waktuTulis: () => waktuKetik(metaRef.current?.selisih_jam_ms), hidup,
   });
 
   const selesaiKirim = useCallback((j: Jawaban, t: KirimTertunda, ulangi: (lama: KirimTertunda) => void) => {
@@ -209,8 +223,10 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
       // the only place the kept list is cleared: a confirmed send (an ok, or the replay of one)
       if (kode) hapusSimpanan(kode);
       taruh(simpananKosong());
+      // [rev 3.56] the parts of a "Tambah" are one line for the counter, in the count of rows too
+      const tampil = gabungBagian(t.baris);
       setTerkirim({
-        jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length), baris: t.baris,
+        jumlahBaris: Number((j.data as { jumlah_baris?: number } | null)?.jumlah_baris ?? t.baris.length) - (t.baris.length - tampil.length), baris: tampil,
         waktuDisesuaikan: j.peringatan.some((p) => p.kode === "WAKTU_PONSEL_DISESUAIKAN"),
       });
       setKirim({ s: "diam" });
@@ -280,11 +296,12 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     // uncertain (tak_pasti) from the first try until a definite answer (decision 260)
     let t = simpanan.kirim;
     if (!t) {
-      const baris = susunBaris(simpanan.isian, barang);
+      // [rev 3.56] the offset measured at the open is frozen with the body: never measured again on a resend. Each row's time
+      // is made to fit it here, so a row typed under another offset still gets its own true time
+      const selisih_jam_ms = selisihKirim(simpanan.isian, metaRef.current?.selisih_jam_ms);
+      const baris = susunBaris(simpanan.isian, barang, selisih_jam_ms);
       // [rev 3.12] over the function's cap: refused here, before a key is made (the summary says so)
       if (!baris || baris.length > BATAS_BARIS_KIRIM) return;
-      // [rev 3.56] the offset measured at the open is frozen with the body: never measured again on a resend
-      const selisih_jam_ms = metaRef.current?.selisih_jam_ms;
       t = { kunci: kunciBaru(), waktu_kirim_ponsel: new Date().toISOString(), ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }), baris,
         tak_pasti: true };
       ubahSimpanan((s) => ({ ...s, kirim: t }));
@@ -300,7 +317,8 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const pakaiTawaran = (t: Tawaran, area: string[], peta: Map<string, BarangTautanHitung>) => {
     if (!kode) return;
     const g = gabungDaftar(simpanan.isian, t.simpanan.isian, area, peta);
-    ubahSimpanan((s) => ({ ...s, isian: gabungDaftar(s.isian, t.simpanan.isian, area, peta).isian, kirim: null }));
+    // [rev 3.56] a row whose own list never measured an offset takes the one measured here
+    ubahSimpanan((s) => ({ ...s, isian: isianBerselisih(gabungDaftar(s.isian, t.simpanan.isian, area, peta).isian, metaRef.current?.selisih_jam_ms), kirim: null }));
     if (g.sisaLama.length === 0) hapusKunci(t.kunci);
     else tulisKunci(t.kunci, { ...t.simpanan, isian: g.sisaLama });
     if (g.hilang.length > 0) setCatatan(pesanHilang(g.hilang, peta));
@@ -353,7 +371,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         {kirimUlang ? (
           <>
             <p className="text-sm text-slate-700">Pengiriman terakhir mungkin sudah sampai. Kirim ulang untuk memastikan; hitungan tidak akan tercatat dua kali.</p>
-            <DaftarBaris baris={simpanan.kirim!.baris} barang={barang} />
+            <DaftarBaris baris={gabungBagian(simpanan.kirim!.baris)} barang={barang} />
             <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} />
             {kirim.s === "diam" || kirim.s === "periksa" || kirim.s === "sibuk" ? <Besar onClick={() => void kirimTertunda(simpanan.kirim!)}>Kirim ulang</Besar> : null}
           </>
@@ -366,7 +384,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const area = areaAktif ?? info.area[0] ?? "";
   const salahSemua = terisi.filter((x) => {
     const b = barang.get(x.barang_id);
-    return !b || bacaQty(x.teks, b.pecahan_boleh, b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1).jenis === "salah";
+    return !b || bacaIsian(x, b).jenis === "salah";
   });
 
   // [rev 3.12] (decision 260) A send whose outcome is unknown locks the list: only "Kirim ulang" (the same key) is left
@@ -378,7 +396,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <Kotak warna="kuning">{PESAN_KUNCI}</Kotak>
         <section aria-label="Baris yang dikirim" className="rounded border border-slate-300 bg-white p-3">
           <h2 className="font-semibold">Baris yang dikirim</h2>
-          <DaftarBaris baris={simpanan.kirim.baris} barang={barang} />
+          <DaftarBaris baris={gabungBagian(simpanan.kirim.baris)} barang={barang} />
         </section>
         <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} />
         <Besar onClick={kirimSekarang} disabled={mengirim}>{mengirim ? "Mengirim…" : "Kirim ulang"}</Besar>
@@ -405,7 +423,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
                   {daftar.map((x) => {
                     const b = barang.get(x.barang_id);
                     const s = b?.satuan.find((u) => u.satuan_jual_id === x.satuan_jual_id);
-                    const q = b ? bacaQty(x.teks, b.pecahan_boleh, s?.isi ?? 1) : null;
+                    const q = b ? bacaIsian(x, b) : null;
                     return (
                       <li key={x.barang_id} className="flex items-baseline justify-between gap-2 py-1.5">
                         <span className="min-w-0 break-words">{b?.nama ?? x.barang_id}</span>
@@ -425,7 +443,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         <StatusKirimTampil status={kirim} tertunda={simpanan.kirim} barang={barang} onPerbaiki={() => { setKirim({ s: "diam" }); setLayar("isi"); }} />
         <div className="flex flex-col gap-2">
           <Besar onClick={kirimSekarang} disabled={sibukKirim || !baris || kebanyakan || salahSemua.length > 0}>
-            {sibukKirim ? "Mengirim…" : `Kirim hitungan (${baris?.length ?? 0} baris)`}
+            {sibukKirim ? "Mengirim…" : `Kirim hitungan (${gabungBagian(baris ?? []).length} baris)`}
           </Besar>
           <Besar varian="kedua" onClick={() => { setKirim({ s: "diam" }); setLayar("isi"); }} disabled={sibukKirim}>Kembali</Besar>
         </div>
@@ -519,7 +537,7 @@ const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
 }) {
   const satuanId = isian?.satuan_jual_id ?? satuanAwal(b)?.satuan_jual_id ?? "";
   const satuan = b.satuan.find((s) => s.satuan_jual_id === satuanId);
-  const hasil = isian ? bacaQty(isian.teks, b.pecahan_boleh, satuan?.isi ?? 1) : null;
+  const hasil = isian ? bacaIsian(isian, b) : null;
   const dasar = b.satuan.find((s) => s.isi === 1)?.satuan;
   const idInput = `jml-${area}-${b.barang_id}`;
   return (

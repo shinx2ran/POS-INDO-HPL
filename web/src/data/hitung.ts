@@ -128,6 +128,28 @@ export function ukurSelisihJam(waktuServer: string | undefined, dikirim: number,
   return Math.abs(selisih) <= SELISIH_JAM_MAKS_MS ? selisih : undefined;
 }
 
+/** [rev 3.56] When something was typed: the phone's clock at that moment and the offset in force then (server minus phone;
+ *  absent = none was measured yet). The two stay together: a later measurement never re-dates what was typed before it. */
+export interface WaktuKetik {
+  pada: string;
+  selisih_jam_ms?: number;
+}
+export const waktuKetik = (selisih: number | undefined): WaktuKetik =>
+  ({ pada: new Date().toISOString(), ...(selisih === undefined ? {} : { selisih_jam_ms: selisih }) });
+/** `w` with the given offset when it has none of its own. */
+const lengkapi = <T extends WaktuKetik>(w: T, selisih: number | undefined): T =>
+  (w.selisih_jam_ms !== undefined || selisih === undefined ? w : { ...w, selisih_jam_ms: selisih });
+
+/** The offset as kirim_hitung applies it: at most 2 minutes counts as none. */
+const selisihBerlaku = (s: number): number => (Math.abs(s) <= UKUR_JAM_MAKS_MS ? 0 : s);
+/** The time to send for `w` in a body that carries the offset `dikirim`, so that kirim_hitung (row time + offset) gets the
+ *  time by w's own offset. Without either offset the time goes as typed. */
+const waktuKirim = (w: WaktuKetik, dikirim: number | undefined): string => {
+  if (w.selisih_jam_ms === undefined || dikirim === undefined) return w.pada;
+  const geser = selisihBerlaku(w.selisih_jam_ms) - selisihBerlaku(dikirim);
+  return geser === 0 ? w.pada : new Date(Date.parse(w.pada) + geser).toISOString();
+};
+
 // ---- the kept list (per link) ----
 
 /** A short fingerprint of the code (cyrb53), so the code itself is not a storage key. Not a secret-keeping
@@ -148,16 +170,30 @@ export function sidikKode(kode: string): string {
 export const AWALAN_DAFTAR = "pos:hitung:daftar:";
 export const kunciSimpanan = (kode: string): string => `${AWALAN_DAFTAR}${sidikKode(kode)}`;
 
-/** One typed count: the item, its area, the unit and the text as typed; `pada` is when it was last typed. */
-export interface IsianHitung {
+/** One typed count: the item, its area, the unit and the text as typed; `pada` is when it was last typed (an entry of the
+ *  chat: when its message was written). */
+export interface IsianHitung extends WaktuKetik {
   area: string;
   barang_id: string;
   satuan_jual_id: string;
   teks: string;
-  pada: string;
   /** the item's name when typed, so a later page can name an entry whose item left the list */
   nama?: string;
+  /** [rev 3.56] after "Tambah": the quantities `teks` is the sum of, each with its own time. Each is a row of the send, so
+   *  the review can tell that something was sold between them ("Ada penjualan di antara waktu hitung"). */
+  bagian?: BagianHitung[];
 }
+export interface BagianHitung extends WaktuKetik {
+  teks: string;
+}
+
+/** The entry after "Tambah": one line with the sum, the parts kept. */
+export const denganTambahan = (x: IsianHitung, jumlah: string, tambahan: BagianHitung): IsianHitung => {
+  const { bagian, selisih_jam_ms, ...dasar } = x;
+  const pertama: BagianHitung = { teks: x.teks, pada: x.pada, ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }) };
+  const { teks: _teks, ...saat } = tambahan;
+  return { ...dasar, ...saat, teks: jumlah, bagian: [...(bagian ?? [pertama]), tambahan] };
+};
 
 /** A send made ready: the key and the exact body stay together until an ok answer, so a resend replays (4.2). */
 export interface KirimTertunda {
@@ -219,10 +255,9 @@ export type LaporChat =
   /** a line the device cannot read: "belum terbaca", then the assistant's proposals or question, or a hint */
   | { j: "belum"; id: string; teks: string; rak: string | null; pesan: string | null; kirimAsisten: boolean; menunggu: boolean;
       petunjuk: boolean; alasan: string | null; usulan: UsulanChat[]; tanya: { teks: string; kandidat: KandidatChat[]; selesai: boolean } | null };
-export interface PesanChat {
+export interface PesanChat extends WaktuKetik {
   id: string;
   teks: string;
-  pada: string;
   laporan: LaporChat[];
   /** the rack in effect after this message (the next message starts from it) */
   rakAkhir: string | null;
@@ -241,6 +276,17 @@ export interface Simpanan {
 
 export const simpananKosong = (): Simpanan => ({ versi: 1, isian: [], kirim: null });
 
+/** [rev 3.56] The typed rows, their parts and the chat messages that have no clock offset of their own get this one. */
+export const isianBerselisih = (isian: IsianHitung[], selisih: number | undefined): IsianHitung[] =>
+  isian.map((x) => {
+    const y = lengkapi(x, selisih);
+    return y.bagian?.some((b) => b.selisih_jam_ms === undefined) ? { ...y, bagian: y.bagian.map((b) => lengkapi(b, selisih)) } : y;
+  });
+export const simpananBerselisih = (s: Simpanan, selisih: number | undefined): Simpanan =>
+  ({ ...s, isian: isianBerselisih(s.isian, selisih), ...(s.obrolan ? { obrolan: s.obrolan.map((p) => lengkapi(p, selisih)) } : {}) });
+export const adaTanpaSelisih = (s: Simpanan): boolean =>
+  s.isian.some((x) => x.selisih_jam_ms === undefined || x.bagian?.some((b) => b.selisih_jam_ms === undefined)) || (s.obrolan ?? []).some((p) => p.selisih_jam_ms === undefined);
+
 export function bacaSimpanan(kode: string): Simpanan {
   try {
     const t = localStorage.getItem(kunciSimpanan(kode));
@@ -251,7 +297,9 @@ export function bacaSimpanan(kode: string): Simpanan {
     const obrolan = Array.isArray(s.obrolan)
       ? s.obrolan.map((p) => ({ ...p, laporan: p.laporan.map((l) => (l.j === "belum" && l.menunggu ? { ...l, menunggu: false, petunjuk: true } : l)) }))
       : null;
-    return { versi: 1, isian: s.isian, kirim: s.kirim ?? null, ...(s.tautan ? { tautan: s.tautan } : {}), ...(obrolan ? { obrolan } : {}) };
+    // [rev 3.56] what was kept before each row had its own offset uses the list's kept one
+    return simpananBerselisih({ versi: 1, isian: s.isian, kirim: s.kirim ?? null, ...(s.tautan ? { tautan: s.tautan } : {}), ...(obrolan ? { obrolan } : {}) },
+      s.tautan?.selisih_jam_ms);
   } catch {
     return simpananKosong();
   }
@@ -272,21 +320,39 @@ export function hapusSimpanan(kode: string): void {
 // ---- the quantity entry rule (2.1 rule 7, on the phone) ----
 // The reader itself lives in @pos/kontrak (qty-hitung.ts) so the count assistant function applies the same rules.
 export { bacaQty, type HasilQty } from "@pos/kontrak";
-import { bacaQty } from "@pos/kontrak";
+import { bacaQty, type HasilQty } from "@pos/kontrak";
 
 /** The unit the page starts with: the base unit (isi 1) when the item has one, else the first. */
 export const satuanAwal = (b: BarangTautanHitung): SatuanTautan | undefined => b.satuan.find((s) => s.isi === 1) ?? b.satuan[0];
 
-/** The rows of kirim_hitung from the typed list; null when an entry is not valid yet or the list is empty. */
-export function susunBaris(isian: IsianHitung[], barang: Map<string, BarangTautanHitung>): BarisKirimHitung[] | null {
+/** An entry read by the page's reader; an entry of several parts ("Tambah") is good only when each part is. */
+export function bacaIsian(x: IsianHitung, b: BarangTautanHitung): HasilQty {
+  const isi = b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1;
+  const salah = x.bagian?.map((p) => bacaQty(p.teks, b.pecahan_boleh, isi)).find((q) => q.jenis === "salah");
+  return salah ?? bacaQty(x.teks, b.pecahan_boleh, isi);
+}
+
+/** [rev 3.56] The one offset of a send: the newest measured. When the clock is now too far off to measure (over 24 hours),
+ *  any row's own offset will do as long as every row has one; else none is sent and the database marks the rows. */
+export function selisihKirim(isian: IsianHitung[], terukur: number | undefined): number | undefined {
+  if (terukur !== undefined) return terukur;
+  const waktu = isian.filter((x) => x.teks.trim() !== "").flatMap((x): WaktuKetik[] => x.bagian ?? [x]);
+  return waktu.every((w) => w.selisih_jam_ms !== undefined) ? waktu.at(-1)?.selisih_jam_ms : undefined;
+}
+
+/** The rows of kirim_hitung from the typed list; null when an entry is not valid yet or the list is empty.
+ *  [rev 3.56] `selisih` is the offset the send carries: a row typed under another offset gets its time corrected for it. */
+export function susunBaris(isian: IsianHitung[], barang: Map<string, BarangTautanHitung>, selisih?: number): BarisKirimHitung[] | null {
   const baris: BarisKirimHitung[] = [];
   for (const x of isian) {
     const b = barang.get(x.barang_id);
     if (!b) return null;
+    if (bacaIsian(x, b).jenis === "salah") return null;
     const isi = b.satuan.find((s) => s.satuan_jual_id === x.satuan_jual_id)?.isi ?? 1;
-    const q = bacaQty(x.teks, b.pecahan_boleh, isi);
-    if (q.jenis === "salah") return null;
-    if (q.jenis === "ok") baris.push({ barang_id: x.barang_id, satuan_jual_id: x.satuan_jual_id, qty: q.qty, area: x.area, diketik_pada: x.pada });
+    for (const p of x.bagian ?? [x]) {
+      const q = bacaQty(p.teks, b.pecahan_boleh, isi);
+      if (q.jenis === "ok") baris.push({ barang_id: x.barang_id, satuan_jual_id: x.satuan_jual_id, qty: q.qty, area: x.area, diketik_pada: waktuKirim(p, selisih) });
+    }
   }
   return baris.length > 0 ? baris : null;
 }
@@ -362,7 +428,8 @@ export function daftarTautanLain(kode: string, meta: MetaTautan): { kunci: strin
       if (!s || s.versi !== 1 || !Array.isArray(s.isian) || s.kirim?.tak_pasti) continue;
       if (!meta.stok_opname_id || s.tautan?.stok_opname_id !== meta.stok_opname_id) continue;
       if (!s.isian.some((x) => x.teks.trim() !== "" && meta.area.includes(x.area))) continue;
-      hasil.push({ kunci, simpanan: { versi: 1, isian: s.isian, kirim: s.kirim ?? null, tautan: s.tautan } });
+      // [rev 3.56] its rows keep that list's own clock offsets, never this link's
+      hasil.push({ kunci, simpanan: { versi: 1, isian: isianBerselisih(s.isian, s.tautan?.selisih_jam_ms), kirim: s.kirim ?? null, tautan: s.tautan } });
     }
   } catch { /* storage refused: no offer */ }
   return hasil;
