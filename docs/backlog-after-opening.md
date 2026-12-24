@@ -566,3 +566,30 @@ One line each; the full findings were not kept. Where a guide line or a test nam
 - **PC count time, same source:** a slow PC clock that is put right between an edit and the press, with the page loaded again in between, leaves the row unmarked although its count time is too early by the correction (`barisDenganWaktu` in `web/src/data/hitung-pc.ts`: the steady clock lives in memory only). The other wrong-clock cases are marked "Waktu hitung tidak pasti".
 - **Tests known to fail now and then under load:** `web/test/menu-grup.test.tsx` (keyboard toggle), `web/test/kas-transaksi.test.tsx` (search by nota number), `web/test/kunci-tidur.test.tsx` (k6K-8), and the browser smoke test's file-chooser step when other heavy work runs beside it. Each passes alone.
 
+
+
+## Review of the hunt itself (25 Dec 2026): where it was thin, and how to check after the opening
+
+Made by four read-only mappers and one critic, then checked against the records of the first hunt. No code was read for new bugs.
+
+**Verdict.** The hunt by agents is finished for the opening: the whole-app checks never ran dry (57, 41, 47, 24, 25, 67 findings), the narrow checks on a diff did (15, 3, 2, 1), and most of the last findings were made by the repairs before them. What is left before 3 Jan can only be found with the real sales file, printer, PC, server and cashiers: `docs/go-live-runbook.md`.
+
+**How often each area was looked at.** Till, approvals, lock screen, counts, item import: the first hunt plus four to six later checks. Cash drawer and purchases: the first hunt plus three. Opening load and go-live tools: seven or more, and still the most open points (21), three of them silent (k7L-3, n2L-2, k7M-1). Looked at once only, by one hunter and one checker of the first hunt, with small findings: reports and tax views (random test over 5 selling days, 9 seeds), expenses, payroll and owner finance (random ledger test, 400 steps), printing (48 random notas against the books; never on the shop's printer), item search (changed on 23 Dec, not re-checked). The money arithmetic in `packages/hitung` did not change during the hunt (24,000 random notas, purchases and commissions against the SQL and a third model: 0 differences).
+
+**Named by the first hunt's critic and never hunted afterwards.** In this order after the opening, as checks that at first change nothing:
+
+1. The day the CV becomes PKP (before that date): work that crosses the change, such as a Koreksi or Batalkan after it of a nota from before it, a tempo payment, a purchase whose faktur is dated after it. Purchases and Coretax have tests of the date; the sale side has one midnight test.
+2. The real data path: every screen test uses the fake backend, and a wrong field name shows as 0 or an empty list, not as an error. Compare field by field by script, or hunt on the emulators alone.
+3. Lists that stop at a fixed number: Daftar cetak and Ditahan show the 50 oldest, a customer's open bills 200, approvals 100. With oldest first, the newest rows are the ones that go missing.
+4. What stays on a PC or phone after production is emptied and loaded again, and after a restore.
+5. Releasing a repair while the shop sells: the order of the schema step, the rule step and the app, and tills still on the old build.
+6. The owner changing settings, roles or twins while the tills sell; customers, tukang and projects made at the till in the middle of a sale.
+7. Reports and finance once more, before the first month-end close.
+
+**Rules for the next hunt.**
+
+- Decide the stopping rule before it starts, and count new faults apart from faults made by repairs.
+- Repair in small batches, each checked on its own before the next starts.
+- Get the real file, printer and device before building a tool for them.
+- Run every suite on GitHub at every push and watch the number of tests: 87 of 752 tool tests were silently left out until 24 Dec, and the PostgreSQL 18 run came only that day.
+- Keep a table of area by check that also records "looked, found nothing". Without it, 0 findings reads as clean.

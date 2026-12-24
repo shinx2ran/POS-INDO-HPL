@@ -11,7 +11,7 @@ The details are in other guides: **release guide** means `docs/release-guide.md`
 | Day | What happens | Who |
 |---|---|---|
 | Thu 24 to Sat 26 Dec | Send files, answer questions, practice, counter supplies, Cloud Shell setup | You, cashiers |
-| Sat 26 Dec | Merge, then the first production release in the evening | You, builder |
+| Fri 25 or Sat 26 Dec, from 18:00 | The first production release (the merge was done on 25 Dec) | You |
 | Sun 27 Dec | Health check, restore drill, set up production for the rehearsal | You |
 | Mon 28 Dec, before opening | Shelf test and rehearsal loads | You, two counters |
 | Mon 28 to Wed 30 Dec | Rehearsal on production, three counted days | Everyone |
@@ -21,22 +21,25 @@ The details are in other guides: **release guide** means `docs/release-guide.md`
 | Sat 2 Jan | Spare day | You, only if needed |
 | Sun 3 Jan | First selling day | Everyone |
 
-The plan assumes the shop is open 28 to 31 Dec and closed on 1 and 2 Jan.
+The shop is open until Thu 31 Dec, closed on 1 and 2 Jan, and opens again on Sun 3 Jan (the owner's answer of 25 Dec; the plan already assumed this). So the count of 31 Dec is made while the shop sells: the time on every row matters (step 71).
 
 ## A. Thu 24 to Sat 26 Dec: nothing here needs a release
 
 1. In Toqoo, export **Laporan Penjualan** from Mon 30 Nov 2026 to today, as **one** file with **one** sheet. Keep every column. Never paste two exports together.
 2. Upload that file into the chat. It stays private. The builder uses it to replay two past weeks (check 4) and to try the opening load on the real shape.
-3. Answer the questions in **Still to decide** at the end, at least which days the shop is open and whether prices change on 1 January.
+3. Answer the questions in **Still to decide** at the end, at least whether prices change on 1 January.
 4. Give each cashier one copy of `docs/lembar-latihan-kasir.md`. They practice on the **practice** app, `https://indo-hpl-pos-latihan.web.app`, which shows **LATIHAN - BUKAN NOTA ASLI**.
 5. Collect the signed sheets (check 6).
 6. Put at the counter: the numbered paper nota books, a printed price list, the cash float, a phone that can be a hotspot, and printed copies of `docs/darurat/kartu-kasir.md` and `docs/darurat/kalau-salah-catat.md` (check 7).
+    - Once, at the real till (the counter PC with its printer), on the **practice** app: print one short nota, one nota of about 30 lines and the drawer closing slip. Leave the PC until the screen locks, then unlock it. Type one nota on a phone and print it at the PC from **Daftar cetak**. Send the builder a photo of each print. The app has never met your printer and your PC: better now than on 28 Dec.
 7. In Cloud Shell, do release guide Part 1, all blocks (1 to 5, with 3b and 4b), once for `indo-hpl-pos-latihan` and once for `kasir-toko-ih`. Running a block again is safe. Block 5 makes the private bucket for the opening files. You should see no line starting with `ERROR`.
 
-## B. Sat 26 Dec: merge and first production release
+## B. Fri 25 or Sat 26 Dec, from 18:00 WIB: the first production release
 
-8. Wait for the builder to say "ready to merge".
-9. Reply **merge**. The builder puts the work on the repository's default branch (the one GitHub shows when you open the repository). The merge itself starts nothing: no release, and no tests either (they run as the first step of every release and stop it when one fails).
+The earlier evening is the better one: these release steps have never run on production, and a day gained is a day to repair.
+
+8. Done on 25 Dec: the work is on the repository's default branch (the one GitHub shows when you open the repository).
+9. Nothing to do. The merge started nothing: no release, and no tests either (they run as the first step of every release and stop it when one fails).
 10. On GitHub, open **Actions**. You should now see **Siapkan produksi**, **Kosongkan produksi**, **Muat saldo awal** and **Periksa siap jual**.
 11. From 18:00 WIB (or before 06:00), make the first production release: release guide Part 3, with **Where to** on `latihan-lalu-produksi`. The first one can take up to an hour. From this release Google charges for the production database (about Rp 250,000 a month).
 12. Send the builder the result: a green tick, or a screenshot of the red step. A red **One-time setup in place** means a block of release guide Part 1 is missing: the summary names it.
@@ -72,7 +75,9 @@ The plan assumes the shop is open 28 to 31 Dec and closed on 1 and 2 Jan.
 
 The shelf test decides whether the count of 31 Dec uses paper or phone links.
 
-31. **First, ask the builder about the second store.** Its **Stok minus** is **Blokir**, so during the rehearsal the app refuses a second-store sale of an item with no stock (**Stok tidak cukup**). Only the counted shelf will have stock. Do not change the setting without that answer.
+31. **The second store's stock rule in the rehearsal (the builder's answer, 25 Dec).** Its **Stok minus** is **Blokir**, so the app refuses a second-store sale of an item with no stock (**Stok tidak cukup**), and only the counted shelf will have stock. Leave it on **Blokir** until step 43 is done. Then open **Pengaturan toko** of the second store, set **Stok minus** to **Peringatan**, press **Simpan**, then **Ya, simpan**: for the three rehearsal days every sale can then be typed in. Step 65 sets it back.
+    - From then until step 65, **Periksa siap jual** shows this row as `[BELUM]`. That is expected.
+    - A pair of twin items (**Kembaran**) whose old stock is not loaded is sold as the CV's item during the rehearsal. From 3 Jan, with the real count loaded, the old stock is sold first.
 32. Fill **Harga modal** (column G of sheet *Satuan & Harga*) for the shelf's items in your item file.
 33. Choose the second store in the app. Open **BARANG & STOK**, **Stok opname**, press **Mulai opname**. In **Jenis** pick **Hitung awal (stok awal toko, sebelum ada stok)**, fill **Judul** and **Area**, press **Mulai**.
 34. Count one shelf of about 50 items with links on two phones, then close and approve it (`docs/panduan-hitung-stok.md`, sections 3, 4, 6 and 7).
@@ -94,13 +99,16 @@ The shop still sells with Toqoo. Every sale is **also** typed into the productio
 45. On 28 Dec the float load already opened the drawer. On 29 and 30 Dec open it in **KEUANGAN**, **Kas harian**, **Buka laci**.
 46. Type every sale of the day into the app too.
 47. At closing, close the drawer of each store and print the slip (`docs/panduan-kasir-harian.md`, section 10).
-48. Compare app and Toqoo, per store: number of notas, sales per payment method, and the money expected in the drawer. They must agree to the rupiah (check 4).
+48. Compare the app with Toqoo: sales per payment method and the money expected in the drawer. Add the app's two stores together first: in the rehearsal the app puts most sales on the CV, because the old stock is not loaded, and Toqoo does not know the two stores. The money must agree to the rupiah (check 4). The number of notas may be higher in the app: one sale with goods of both stores is two notas there.
 49. Send the builder both sets of totals each evening. A difference is looked into the same evening.
 50. During these three days, do each of these at least once:
     - a nota from the PC and one from a phone, and print from both;
     - a **Koreksi nota** with approval, and a **Batalkan nota**;
     - a tempo nota and its payment;
     - a paper nota typed in afterwards;
+    - a purchase (**PEMBELIAN**, **Pembelian baru**);
+    - one sale with goods of both stores in the same cart;
+    - a sale put on hold with **Tahan** and taken up again with **Lanjutkan**;
     - closing the day.
 51. Sign a printed sample of each: Eceran nota, Faktur pajak nota, replacement nota, a 30-line nota, surat jalan, kwitansi and the drawer closing slip (check 5).
 52. Any of these days, about 10 minutes, on the **practice** app: sign in as owner and open `https://indo-hpl-pos-latihan.web.app/uji-serentak`. Open today's drawer if asked. Nobody else may sell on the practice copy meanwhile.
@@ -122,10 +130,11 @@ The shop still sells with Toqoo. Every sale is **also** typed into the productio
     - Kept: staff, PINs, sign-in accounts, store settings.
     - Reset: the nota header (becomes **NAMA TOKO BELUM DIISI**), tax settings (non-PKP from 1 Jan 2027), first selling date (1 Jan 2027).
 64. In **Pengaturan toko**, type the real **Nama di nota** for each store (two different names). Press **Simpan**, then **Ya, simpan**.
-65. Check **Stok minus**: second store **Blokir**, CV **Peringatan**.
+65. Set **Stok minus** of the second store back to **Blokir** (it was **Peringatan** for the rehearsal, step 31). The CV stays on **Peringatan**. Press **Simpan**, then **Ya, simpan**.
 66. In **Pengaturan nota**, check **Pesan di nota** and **Merek di nota** in both stores: no rehearsal text.
 67. If the CV's PKP date is known, open **Pengaturan pajak** of the CV. Under **Tambah pengaturan pajak** fill that date and **PKP**, press **Tambah**, then **Ya, tambahkan**. If the date is not known, add it later.
 68. Import the **final** files again, as in steps 27 to 29 (suppliers, items with the January prices, customers).
+    - Then compare your 30 best-selling items in **Barang** with the printed price list: every price and the **Isi** of each larger unit. No check in the app can know that a typed price is wrong.
 69. On every till, phone and PC used in the rehearsal, open **Kasir** and press **Muat ulang katalog**.
 70. Run **Periksa siap jual**, `produksi`. Read every `[BELUM]` line. Only the opening stock and cash float rows should remain. Fix any other.
 
@@ -160,6 +169,7 @@ Details, boxes and messages: release guide Part 6. Run one load at a time. Never
 | 5 | `modal_awal` | `TOKO2` | nothing |
 
 80. Compare three totals with your count sheets and lists: number of items and total quantity, stock value, old debts (release guide Part 6, "Reading the report"). If they do not agree, stop here and tell the builder.
+    - The totals cannot show **which** item is wrong. So, before the test nota, count about 25 items again at the shelf: 10 valuable ones, 10 that were sold on 31 Dec, and 5 whose shelf is empty. Compare each with **Laporan**, **Stok**, **Stok sekarang** of the second store. If one differs and you cannot explain it, stop here and tell the builder.
 81. Only when they agree: in the app save **one test nota**, and print it.
 82. Correct it with **Koreksi nota**.
 83. Cancel the replacement nota with **Batalkan nota**. From the test nota on, emptying production is refused for good.
@@ -180,6 +190,7 @@ After the load, nothing is "just a test" any more: a stock count started to try 
 90. Stay reachable for approvals. Keep the chat with the builder open.
 91. If the app or the internet stops: paper notas (`docs/darurat/kartu-kasir.md`), typed in afterwards.
 92. At closing, close both drawers, print the slips and send the builder the day's totals.
+    - Every evening of the first week: look through **Riwayat** for two notas with the same total a few minutes apart (a sale saved twice), and compare **Laporan**, **Penjualan**, **Harian** with both drawer slips.
 
 ## The nine go-live checks
 
@@ -217,7 +228,7 @@ The default applies when you say nothing.
 
 | Question | Default |
 |---|---|
-| Which days is the shop open 24 Dec to 3 Jan; do prices change on 1 January | Open 28 to 31 Dec, closed 1 and 2 Jan |
+| Do prices change on 1 January | No change. If they do: the January prices go into the final item file of step 68, and the price list at the counter is printed again |
 | Second store in the rehearsal: sales of items without stock are refused (step 31) | No change. Ask the builder before 28 Dec |
 | The CV's PKP start date | "Not yet": the CV starts non-PKP, the date is added later |
 | Tax consultant's answers | The defaults in `docs/pertanyaan-konsultan-pajak.md`, with your written acceptance by 30 Dec |
