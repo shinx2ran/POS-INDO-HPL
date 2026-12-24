@@ -190,11 +190,12 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
   // I-1: A 2 and B 1, pasted twice; I-2: A 3 once; I-3: A 1 twice and B 1 once, so not every line is repeated.
   const rows = [["16:00", "I-1", "UJI-A", 2], ["16:00", "I-1", "UJI-B", 1], ["16:10", "I-2", "UJI-A", 3], ["16:00", "I-1", "UJI-A", 2], ["16:00", "I-1", "UJI-B", 1],
     ["16:20", "I-3", "UJI-A", 1], ["16:20", "I-3", "UJI-A", 1], ["16:20", "I-3", "UJI-B", 1]];
-  it("its 4 rows are listed with the number of times; the other notas are taken out: A 3 + 1 + 1 = 5, B 1", () => {
+  it("its 4 rows are listed with the number of times, and so are the 2 equal rows of I-3; the other rows are taken out: A 3, B 1", () => {
     const f = jual(...rows);
     const r = jalanBerkas(f);
-    assert.deepEqual(keluar(r), { "UJI-A": 5, "UJI-B": 1 }, "the pasted nota was taken out twice");
-    assert.deepEqual(r.didaftar.map((d) => d.baris), [2, 3, 5, 6]);
+    assert.deepEqual(keluar(r), { "UJI-A": 3, "UJI-B": 1 }, "the pasted rows were taken out twice");
+    assert.deepEqual(r.didaftar.map((d) => d.baris), [2, 3, 5, 6, 7, 8]);
+    assert.equal(r.didaftar[4].sebab, "baris ini ada 2 kali di Laporan Penjualan, sama persis: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo");
     assert.equal(r.didaftar[0].sebab, "semua baris nota ini ada 2 kali di Laporan Penjualan: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo");
     assert.deepEqual([...bacaPenjualan(f).notaBerulang], [["I-1", 2]]);
     assert.deepEqual(r.masalah, []);
@@ -251,8 +252,43 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
     assert.deepEqual([...new Set(r.didaftar.map((d) => d.sebab.split(" (")[0]))], ["antara dua jam hitung"]);
     assert.deepEqual([r.didaftar.length, r.dikurangi.size], [6, 0]);
   });
-  it("lines without a No Invoice are no nota: they are not compared with each other", () => {
-    assert.deepEqual(keluar(jalanBerkas(jual(["16:00", null, "UJI-A", 1], ["16:00", null, "UJI-A", 1]))), { "UJI-A": 2 });
+  // [rev 3.56] 3 sold once, the row pasted twice: 3 is right, 6 was taken out
+  it("two equal rows without a No Invoice are listed too; another second, QTY or name is another row", () => {
+    const f = buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, garis(["16:00", null, "UJI-A", 3]), garis(["16:00", null, "UJI-A", 3]),
+      [`${H} 16:00:01`, serial(H), null, "UJI-A", 3, null], garis(["16:00", null, "UJI-A", 4]), garis(["16:00", null, "UJI-B", 3])] }]);
+    const r = jalanBerkas(f);
+    assert.deepEqual(keluar(r), { "UJI-A": 7, "UJI-B": 3 });
+    assert.deepEqual(r.didaftar.map((d) => [d.baris, d.sebab.slice(0, 20)]), [[2, "baris ini ada 2 kali"], [3, "baris ini ada 2 kali"]]);
+    assert.deepEqual([bacaPenjualan(f).baris.length, bacaPenjualan(f).notaBerulang.size], [5, 0]); // the rows themselves stay as they are (replay tool)
+  });
+  it("an equal row counts to the three notas like a whole nota; without a No Invoice each time of typing is a nota", () => {
+    const satu = (jam, inv) => [[jam, inv, "UJI-A", 1], [jam, inv, "UJI-A", 1], [jam, inv, "UJI-B", 1]];
+    const PESAN = (n) => `ada ${n} nota yang semua atau sebagian barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. Ekspor lagi Laporan Penjualan untuk seluruh periodenya dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu`;
+    assert.deepEqual(jalanBerkas(jual(...satu("16:00", "P"), ...satu("16:10", "Q"), ...satu("16:10", "Q").slice(0, 2))).masalah, []); // two notas
+    assert.deepEqual(jalanBerkas(jual(...satu("16:00", "P"), ...satu("16:10", "Q"), ...satu("16:20", "R"))).masalah.map((m) => m.pesan), [PESAN(3)]);
+    assert.deepEqual(jalanBerkas(jual(...satu("16:00", null), ...satu("16:10", null), ...satu("16:20", "R"))).masalah.map((m) => m.pesan), [PESAN(3)]);
+    assert.deepEqual(jalanBerkas(jual(...satu("16:00", null), ["16:00", null, "UJI-B", 1])).masalah, []); // one nota without a number
+  });
+  it("equal rows from before the first count day are neither listed nor counted", () => {
+    const f = dobelPada(...["L-1", "L-2", "L-3"].map((inv) => [inv, "2026-12-29", "10:00"]));
+    const rows = ["L-1", "L-2", "L-3"].map((inv) => ["2026-12-29 10:00:00", serial("2026-12-29"), inv, "UJI-B", 5, null]);
+    const g = buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, ...rows, ...rows.flatMap((x) => Array.from({ length: 2 }, () => [...x.slice(0, 3), "UJI-A", 1, null]))] }]);
+    for (const x of [f, g]) assert.deepEqual([jalanBerkas(x).masalah, jalanBerkas(x).didaftar], [[], []]);
+  });
+});
+
+describe("[rev 3.56] a sales row above the heading row", () => {
+  const DI_ATAS = "baris penjualan ini ada di atas baris judul, jadi tidak dibaca (mungkin lembarnya diurutkan bersama judulnya, atau baris baru ditempel di atasnya). Ekspor lagi Laporan Penjualan untuk seluruh periodenya dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu";
+  it("a date and a Nama SKU or a QTY there: each such row is a problem with its number", () => {
+    const f = buku([{ nama: "Sheet1", baris: [garis(["16:00", "I-1", "UJI-A", 3]), [null, serial(H), null, null, 2, null], [`${H} 16:00:00`, null, null, "UJI-B", null, null], JUDUL_JUAL, garis(["16:30", "I-2", "UJI-A", 1])] }]);
+    const b = bacaPenjualan(f);
+    assert.deepEqual(b.masalah.map((m) => [m.lembar, m.baris, m.skip, m.pesan]), [1, 2, 3].map((n) => ["Penjualan", n, false, DI_ATAS]));
+    assert.deepEqual(b.baris.map((x) => x.baris), [5]);
+    assert.equal(jalanBerkas(f).masalah.length, 3);
+  });
+  it("a title, a period and a total above the headings are none", () => {
+    const f = buku([{ nama: "Sheet1", baris: [["Laporan Penjualan"], ["Periode", serial(H), "s/d", null], [`${H} 07:00:00`, "dicetak", "oleh", null, null], [null, null, "Total", "UJI-A", 12], JUDUL_JUAL, garis(["16:30", "I-2", "UJI-A", 1])] }]);
+    assert.deepEqual(bacaPenjualan(f).masalah, []);
   });
 });
 

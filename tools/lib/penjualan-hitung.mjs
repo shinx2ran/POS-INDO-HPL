@@ -19,7 +19,7 @@ export const PETA_SATUAN = { kpg: "keping", btg: "batang", ktk: "kotak", perktk:
 
 /** [rev 3.56] What Toqoo's Kode Retur/Inv holds for "no return" (normalised): the same list as KATA_KOSONG in tools/lib/putar-ulang.mjs. */
 const RETUR_KOSONG = new Set(["", "-", "0", "n", "no", "false", "tidak", "tidak ada"]);
-/** [rev 3.56] This many notas from the first count day on whose every line is in the file more than once are a pasted file: the load stops. */
+/** [rev 3.56] This many notas from the first count day on with rows that are in the file more than once are a pasted file: the load stops. */
 const NOTA_BERULANG_MAKS = 3;
 /** [rev 3.56] The advice for a report that is not one whole export on one sheet. */
 const eksporLagi = (jenisLaporan) => `Ekspor lagi ${jenisLaporan} ${jenisLaporan === "Laporan Penjualan" ? "untuk seluruh periodenya " : ""}dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu`;
@@ -102,7 +102,9 @@ const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
  * the run (a problem), since its day or time decides whether it is taken out.
  * [rev 3.56] The replay tool uses `baris` and `masalah` too, so what was added stands beside them: `tanpaNama`, the rows with a
  * QTY and a No Invoice or a date but no Nama SKU (`trx` or `input` null when it cannot be read), and `notaBerulang`, the
- * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so).
+ * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so), and
+ * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell read of it, a blank No Invoice too)
+ * -> how many times. A row above the headings with a date and a Nama SKU or a QTY is a sale that is not read: a problem.
  * @param {string} berkas
  */
 export function bacaPenjualan(berkas) {
@@ -113,6 +115,14 @@ export function bacaPenjualan(berkas) {
   const tanpaNama = [];
   /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell read of it -> how many times */
   const garisNota = new Map();
+  /** @type {Map<string, number[]>} a No Invoice (or none) and such a line -> its Excel rows */
+  const garisSama = new Map();
+  for (let i = 0; i < j.i; i++) {
+    const r = rows[i] ?? [];
+    if (![r[k.trx], r[k.input]].some((sel) => waktuToqoo(sel, buku.date1904).ok) || (kosong(r[k.nama]) && kosong(r[k.qty]))) continue;
+    masalah.push({ kode: "baris_di_atas_judul", lembar: LABEL_PENJUALAN, baris: i + 1, skip: false,
+      pesan: `baris penjualan ini ada di atas baris judul, jadi tidak dibaca (mungkin lembarnya diurutkan bersama judulnya, atau baris baru ditempel di atasnya). ${eksporLagi("Laporan Penjualan")}` });
+  }
   for (let i = j.i + 1; i < rows.length; i++) {
     const r = rows[i] ?? [];
     const tanpa = kosong(r[k.nama]);
@@ -122,8 +132,10 @@ export function bacaPenjualan(berkas) {
     const trx = waktuToqoo(r[k.trx], buku.date1904);
     const input = waktuToqoo(r[k.input], buku.date1904);
     const invoice = teks(r[k.inv]);
+    const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur])]);
+    const kunciGaris = JSON.stringify([invoice, garis]);
+    garisSama.set(kunciGaris, [...(garisSama.get(kunciGaris) ?? []), i + 1]);
     if (invoice) {
-      const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur])]);
       const per = garisNota.get(invoice) ?? new Map();
       garisNota.set(invoice, per.set(garis, (per.get(garis) ?? 0) + 1));
     }
@@ -146,7 +158,8 @@ export function bacaPenjualan(berkas) {
   for (const b of baris) if (b.retur && b.invoice) notaRetur.set(b.invoice, b.retur);
   for (const b of baris) if (!b.retur && b.invoice && notaRetur.has(b.invoice)) b.retur = notaRetur.get(b.invoice);
   const notaBerulang = new Map([...garisNota].map(([inv, per]) => /** @type {const} */ ([inv, [...per.values()].reduce(bagiBersama)])).filter(([, kali]) => kali >= 2));
-  return { baris, masalah, tanpaNama, notaBerulang };
+  const barisBerulang = new Map([...garisSama.values()].filter((x) => x.length > 1).flatMap((x) => x.map((n) => /** @type {const} */ ([n, x.length]))));
+  return { baris, masalah, tanpaNama, notaBerulang, barisBerulang };
 }
 
 /**
@@ -202,8 +215,12 @@ const HARI_SUSULAN = 14;
  * an opening layer may have been sold out in the earlier load: with `tambahan` its count-day sales typed before this count are listed too.
  * [rev 3.56] A nota in `notaBerulang` counts as one only when a row of it has a date on or after the first count day (or one that
  * cannot be read): what is in Toqoo twice from the weeks before has nothing to do with the stock that is loaded.
- * [rev 3.56] Listed, never taken out: every row of such a nota (NOTA_BERULANG_MAKS of them stop the load), a row of
- * `tanpaNama`, and a name that Laporan Stok Aktual gives an ID/Kode SKU that is not the item's own or its twin's (`kodeToqoo`).
+ * [rev 3.56] In the load of a counted item whose twin is old stock, the pair's sales of the HARI_SUSULAN days before the first
+ * count day are listed too: the old stock may have been counted in between, and its load then took them out.
+ * [rev 3.56] Listed, never taken out: every row of such a nota, a row that is in the file twice though its nota is not
+ * (`barisBerulang`, from the first count day on; rows without a No Invoice are one nota per Tgl Input; NOTA_BERULANG_MAKS notas
+ * of the two kinds together stop the load), a row of `tanpaNama`, and a name that Laporan Stok Aktual gives an ID/Kode SKU that
+ * is not the item's own or its twin's (`kodeToqoo`).
  * @param {{
  *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string,
  *     presisi?: "detik" | "menit" } }>,  // counted items by barang id
@@ -254,11 +271,15 @@ export function hitungPenjualan(o) {
   const tanpaNama = o.penjualan.tanpaNama ?? [];
   // [rev 3.56] both dates of the row fall before the first count day; without a count time every row does
   const sebelumHariPertama = (b) => pertama === null || [b.trx?.hari, b.input?.hari].every((d) => d !== undefined && d < pertama);
-  const notaHitung = new Set([...o.penjualan.baris, ...tanpaNama].filter((b) => !sebelumHariPertama(b)).map((b) => b.invoice));
+  const barisHitung = [...o.penjualan.baris, ...tanpaNama].filter((b) => !sebelumHariPertama(b));
+  const notaHitung = new Set(barisHitung.map((b) => b.invoice));
   const berulang = new Map([...(o.penjualan.notaBerulang ?? [])].filter(([inv]) => notaHitung.has(inv)));
-  if (berulang.size >= NOTA_BERULANG_MAKS) {
+  // [rev 3.56] and those of which only a part is there twice (a pasted overlap that ends inside a nota)
+  const barisBerulang = o.penjualan.barisBerulang ?? new Map();
+  const sebagian = new Set(barisHitung.filter((b) => barisBerulang.has(b.baris) && !berulang.has(b.invoice)).map((b) => JSON.stringify([b.invoice, b.invoice ? "" : b.input?.tampil])));
+  if (berulang.size + sebagian.size >= NOTA_BERULANG_MAKS) {
     masalah.push({ kode: "nota_berulang", lembar: LABEL_PENJUALAN, baris: null, skip: false,
-      pesan: `ada ${berulang.size} nota yang semua barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. ${eksporLagi("Laporan Penjualan")}` });
+      pesan: `ada ${berulang.size + sebagian.size} nota yang semua ${sebagian.size > 0 ? "atau sebagian " : ""}barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. ${eksporLagi("Laporan Penjualan")}` });
   }
   // [rev 3.56] a nota is returned when any of its lines holds a code; "-" and the like are none
   const berkode = (b) => !RETUR_KOSONG.has(normNama(b.retur));
@@ -276,8 +297,10 @@ export function hitungPenjualan(o) {
     const cocok = [...(keBarang.get(b.kunci) ?? [])];
     // [rev 3.56] a late sheet of an item that is already in the books: counted before, at a time the books do not hold
     const susulan = cocok.length === 1 && o.hitung.has(cocok[0]) && (o.sudahDimuat?.has(cocok[0]) ?? false);
+    // [rev 3.56] the CV side of a pair: the old stock may have been counted on an earlier day than this load's first
+    const stokLamaDulu = cocok.length === 1 && o.hitung.has(cocok[0]) && (o.kembaran?.get(cocok[0])?.stokLama ?? false);
     // [rev 3.56] ignored only when both dates fall before the first count day: a later sale is off the shelf at the load too
-    if (sebelumHariPertama(b) && !(susulan && awalSusulan !== null && b.trx.hari >= awalSusulan)) {
+    if (sebelumHariPertama(b) && !((susulan || stokLamaDulu) && awalSusulan !== null && b.trx.hari >= awalSusulan)) {
       hariLain++;
       continue;
     }
@@ -289,6 +312,10 @@ export function hitungPenjualan(o) {
     }
     if (berulang.has(b.invoice)) {
       daftar(b, `semua baris nota ini ada ${berulang.get(b.invoice)} kali di Laporan Penjualan: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo`);
+      continue;
+    }
+    if (barisBerulang.has(b.baris) && !sebelumHariPertama(b)) {
+      daftar(b, `baris ini ada ${barisBerulang.get(b.baris)} kali di Laporan Penjualan, sama persis: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo`);
       continue;
     }
     if (tglInput !== b.trx.hari) {
@@ -400,6 +427,11 @@ export function hitungPenjualan(o) {
       isi = unit.get(s) ?? (PETA_SATUAN[s] ? unit.get(PETA_SATUAN[s]) : undefined);
       if (isi === undefined) {
         daftar(b, `Satuan "${s}" (Laporan Stok Aktual) tidak cocok dengan satuan barang ${kode} (${[...unit.keys()].sort().join(", ")})`);
+        continue;
+      }
+      if (satuanKembar && (satuanKembar.get(s) ?? satuanKembar.get(PETA_SATUAN[s])) !== isi) {
+        // [rev 3.56] the name is the twin's: a "dus" of the twin (15) may not be the dus of this item (12)
+        daftar(b, `Satuan "${s}" (Laporan Stok Aktual) tidak sama di kedua barang kembar, jadi jumlahnya tidak diketahui: namanya milik kembarannya ${kembar.kode} (${isiSatuan(satuanKembar)}), sedangkan barang ini ${kode} (${isiSatuan(unit)})`);
         continue;
       }
     }

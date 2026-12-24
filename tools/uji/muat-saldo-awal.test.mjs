@@ -107,13 +107,13 @@ describe("stok: dry run by default, then the real load", () => {
 
   it("the same file again is refused with the earlier batch named; a new batch number does not help; nothing more is written", async () => {
     const awal = await jejak();
-    const a = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--nomor-batch", "UJI-STOK-1", "--muat", "--stok-tambahan"]);
+    const a = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--nomor-batch", "UJI-STOK-1", "--muat", "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(a.status, 1);
     assert.match(a.keluar, /DITOLAK database: BATCH_SUDAH_DIMUAT/);
-    const b = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--nomor-batch", "UJI-STOK-2", "--muat", "--stok-tambahan"]);
+    const b = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--nomor-batch", "UJI-STOK-2", "--muat", "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(b.status, 1);
     assert.match(b.keluar, /Berkas yang sama sudah dimuat sebagai batch UJI-STOK-1/);
-    const c = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--stok-tambahan"]); // a dry run meets it too
+    const c = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--stok-tambahan", "--tambah-barang-sama"]); // a dry run meets it too
     assert.equal(c.status, 1);
     assert.match(c.keluar, /BATCH_SUDAH_DIMUAT/);
     const tetap = await jejak();
@@ -121,7 +121,7 @@ describe("stok: dry run by default, then the real load", () => {
     assert.equal(tetap.lapisan_stok, awal.lapisan_stok);
     // a different file under the used batch number: the number is what is refused
     const lain = berkas("h1b.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-LEM", 1]] }]));
-    const d = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--nomor-batch", "UJI-STOK-1", "--muat", "--stok-tambahan"]);
+    const d = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--nomor-batch", "UJI-STOK-1", "--muat", "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(d.status, 1);
     assert.match(d.keluar, /Nomor batch UJI-STOK-1 \(jenis stok\) sudah dimuat/);
   });
@@ -130,7 +130,7 @@ describe("stok: dry run by default, then the real load", () => {
     const awal = await jejak();
     const barang2 = berkas("b1-simpan-ulang.xlsx", berkasBarang([["UJI-PLF", "dus", 15, 300001], ["UJI-LEM", "dus", 12, 100000], ["UJI-EDG", "rol", 50, 1000000], ["UJI-NOL", "kotak", 1, 5000]]));
     for (const extra of [[], ["--muat"]]) {
-      const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang2, "--nomor-batch", "UJI-STOK-8", "--stok-tambahan", ...extra]);
+      const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang2, "--nomor-batch", "UJI-STOK-8", "--stok-tambahan", "--tambah-barang-sama", ...extra]);
       assert.deepEqual(await stokBarang("UJI-PLF"), [{ qty: "25.000", biaya: "20000" }], "the same count was loaded a second time");
       assert.equal(h.status, 1, h.semua);
       assert.match(h.keluar, /Berkas yang sama sudah dimuat sebagai batch UJI-STOK-1 \(jenis stok\)\. Berkas tidak dimuat dua kali\./);
@@ -160,10 +160,10 @@ describe("stok: dry run by default, then the real load", () => {
     assert.deepEqual(await jejak(), awal);
   });
 
-  it("--stok-tambahan is the owner's explicit yes: the list is shown in the report and the load goes through (dry run here)", async () => {
+  it("--stok-tambahan and, for items already loaded, --tambah-barang-sama are the owner's explicit yes: the list is shown in the report and the load goes through (dry run here)", async () => {
     const awal = await jejak();
     const lain = berkas("h1e.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-LEM", 1], ["UJI-PLF", 2]] }]));
-    const h = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--stok-tambahan"]);
+    const h = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /Stok tambahan.*batch UJI-STOK-1/);
     assert.match(h.keluar, /sudah punya lapisan saldo awal: UJI-EDG, UJI-LEM, UJI-PLF/);
@@ -174,7 +174,7 @@ describe("stok: dry run by default, then the real load", () => {
 
   it("the default batch number is the next free <KODE>-STOK-<n>", async () => {
     const lain = berkas("h1c.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-LEM", 1]] }]));
-    const h = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--stok-tambahan"]);
+    const h = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /Nomor batch: CV-STOK-1 /); // UJI-STOK-1 does not follow the pattern
   });
@@ -196,7 +196,7 @@ describe("stok: money in every spelling, Harga modal 0, and the rows that stop t
   it("a cost that rounds to Rp 0 per base unit (Rp 7 per dus of 15) is listed under Harga modal 0, though 7 was typed", () => {
     const hitung = berkas("h2b.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 3]] }]));
     const barang = berkas("b2b.xlsx", berkasBarang([["UJI-PLF", "dus", 15, 7]]));
-    const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--stok-tambahan"]);
+    const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /Harga modal 0 .*\(1\): UJI-PLF/);
   });
@@ -261,7 +261,7 @@ describe("stok: money in every spelling, Harga modal 0, and the rows that stop t
     assert.match(h.keluar, /Dilewati|dilewati \(--lanjut-tanpa\): 2/);
     // leaving the last blocking row out too: the rest loads (dry run: accepted, nothing written)
     const tanpa2 = daftar("tanpa4b.txt", ["2", "4", "5"]);
-    const ok = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--lanjut-tanpa", tanpa2, "--stok-tambahan"]);
+    const ok = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--lanjut-tanpa", tanpa2, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(ok.status, 0, ok.semua);
     assert.match(ok.keluar, /Barang yang akan dimuat: 1 /);
     assert.match(ok.keluar, /Rp 60\.000/); // 3 x 20,000
@@ -593,7 +593,7 @@ describe("refusals of the database are shown in Indonesian with the Excel rows",
   it("a batch date after the database's today is refused as BARIS_TIDAK_VALID (kolom tanggal)", () => {
     const hitung = berkas("h7.xlsx", berkasHitung([{ nama: "Hitung", baris: [["UJI-PLF", 1]] }]));
     const barang = berkas("b7.xlsx", berkasBarang([["UJI-PLF", "batang", 1, 1]]));
-    const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--tanggal", "2099-01-01", "--stok-tambahan"]);
+    const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang, "--tanggal", "2099-01-01", "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 1);
     assert.match(h.keluar, /DITOLAK database: BARIS_TIDAK_VALID/);
     assert.match(h.keluar, /Tanggal muatan 2099-01-01 lebih akhir dari hari ini di database/);

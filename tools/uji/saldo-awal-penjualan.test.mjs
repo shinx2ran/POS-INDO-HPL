@@ -321,8 +321,8 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
     assert.match(h.keluar, /Habis terjual setelah dihitung, tidak dimuat \(1\): SAP-B\n/);
   });
 
-  it("a late sheet of an item already loaded, with sales to take out, is stopped; nothing is loaded", async () => {
-    const h = muat(["--hitung", berkas("h-rak-2.xlsx", hitungan(SUSULAN)), ...arg, "--stok-tambahan", "--muat"]);
+  it("a late sheet of an item already loaded, with sales to take out, is stopped, also with --tambah-barang-sama; nothing is loaded", async () => {
+    const h = muat(["--hitung", berkas("h-rak-2.xlsx", hitungan(SUSULAN)), ...arg, "--stok-tambahan", "--tambah-barang-sama", "--muat"]);
     assert.equal(h.status, 1, `the late sheet was loaded with Penjualan!2 taken out again: SAP-A is ${await stok("SAP-A")}, not 35\n${h.semua}`);
     assert.match(h.keluar, /Stok awal: "SAP-A" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi 5 karena penjualan setelah dihitung \(Penjualan!2\): penjualan yang sama bisa terpotong dua kali\./);
     assert.match(h.keluar, /Tidak ada panggilan ke database untuk memuat/);
@@ -333,7 +333,7 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
   it("the stop names a way that also works after the first 2027 nota, then emptying with its limit", () => {
     const h = muat(["--hitung", berkas("h-rak-2-jalan.xlsx", hitungan(SUSULAN)), ...arg, "--stok-tambahan"]);
     assert.equal(h.status, 1, h.semua);
-    assert.ok(h.keluar.includes("penjualan yang sama bisa terpotong dua kali. Jalan keluarnya, juga setelah nota pertama 2027: hitung ulang lembar susulan ini saat toko tutup, lalu muat dengan --stok-tambahan TANPA kedua laporan Toqoo (--penjualan dan --stok-toqoo), jadi tidak ada yang bisa terpotong dua kali. Jalan lain, hanya sebelum nota pertama 2027: kosongkan dengan kosongkan-produksi (mengosongkan semua muatan), lalu muat satu berkas gabungan yang berisi semua lembar hitungan\n"), h.keluar);
+    assert.ok(h.keluar.includes("penjualan yang sama bisa terpotong dua kali. Jalan keluarnya, juga setelah nota pertama 2027: hitung ulang lembar susulan ini saat toko tutup, lalu muat dengan --stok-tambahan dan --tambah-barang-sama TANPA kedua laporan Toqoo (--penjualan dan --stok-toqoo), jadi tidak ada yang bisa terpotong dua kali. Jalan lain, hanya sebelum nota pertama 2027: kosongkan dengan kosongkan-produksi (mengosongkan semua muatan), lalu muat satu berkas gabungan yang berisi semua lembar hitungan\n"), h.keluar);
   });
 
   it("also when the sales would take the late sheet to exactly 0 (nothing left to load for the item)", async () => {
@@ -343,8 +343,8 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
     assert.equal(await jumlahBatch(), 1);
   });
 
-  it("allowed as before: the late sheet without the sales files, and a late sheet of an item not loaded yet", async () => {
-    const tanpa = muat(["--hitung", berkas("h-rak-2-tanpa.xlsx", hitungan(SUSULAN)), "--stok-tambahan"]);
+  it("allowed: with --tambah-barang-sama the late sheet without the sales files, and as before a late sheet of an item not loaded yet", async () => {
+    const tanpa = muat(["--hitung", berkas("h-rak-2-tanpa.xlsx", hitungan(SUSULAN)), "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(tanpa.status, 0, tanpa.semua);
     const lain = muat(["--hitung", berkas("h-lem.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-B", 8, "12:00"]] })), ...arg, "--stok-tambahan"]);
     assert.equal(lain.status, 0, lain.semua);
@@ -358,7 +358,7 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
     const gabungan = muat(["--hitung", berkas("h-antara-gabungan.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-A", 30, "10:00"]] }, SUSULAN)), ...j]);
     assert.match(gabungan.keluar, /Penjualan!2: antara dua jam hitung \(/);
     // SAP-C has no opening layer: it may have been sold out in the first load, so its sale is listed too
-    const h = muat(["--hitung", berkas("h-antara.xlsx", hitungan(SUSULAN, { nama: "Hitung 2", baris: [["SAP-C", 4, "12:00"]] })), ...j, "--stok-tambahan"]);
+    const h = muat(["--hitung", berkas("h-antara.xlsx", hitungan(SUSULAN, { nama: "Hitung 2", baris: [["SAP-C", 4, "12:00"]] })), ...j, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /SAP-A: 10 - 0 = 10\n/);
     assert.ok(h.keluar.includes("\n  Penjualan!2: antara dua jam hitung (muatan yang sudah ada, jamnya tidak tercatat, dan hitungan susulan ini 2026-11-27 12:00) - \"Plafon Sap Uji\" QTY 5"),
@@ -384,7 +384,7 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
   it("also a sale of an earlier day than the late sheet's own count day; one more than 14 days before it is ignored", () => {
     const j = ["--penjualan", berkas("jual-hari-lalu.xlsx", laporanPenjualan([[H1, "16:00", "Plafon Sap Uji", 5], [H1, "16:00", "Lem Sap Uji", 1], ["2026-11-12", "16:00", "Plafon Sap Uji", 9]])),
       "--stok-toqoo", stokToqoo, "--tanggal-hitung", H2];
-    const h = muat(["--hitung", berkas("h-hari-lalu.xlsx", hitungan(SUSULAN)), ...j, "--stok-tambahan"]);
+    const h = muat(["--hitung", berkas("h-hari-lalu.xlsx", hitungan(SUSULAN)), ...j, "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /\n {2}Penjualan!2: antara dua jam hitung \(muatan yang sudah ada/);
     assert.doesNotMatch(h.keluar, /Penjualan![34]:/);
@@ -482,7 +482,7 @@ describe("[rev 3.56] a column that is not read but holds dates in its stock rows
   });
 
   it("without the two Toqoo reports no date is read, so nothing stops", () => {
-    const h = muat(["--hitung", lembar("Hari", serial(H1)), "--stok-tambahan"]);
+    const h = muat(["--hitung", lembar("Hari", serial(H1)), "--stok-tambahan", "--tambah-barang-sama"]);
     assert.equal(h.status, 0, h.semua);
   });
 });
@@ -490,26 +490,27 @@ describe("[rev 3.56] a column that is not read but holds dates in its stock rows
 describe("[rev 3.56] a count that runs past midnight on a sheet without a date", () => {
   // SAP-B 5 at 21:00, then SAP-C 10 at 00:30, really on day 2. 4 SAP-C were sold on day 1 at 10:00, before it was counted.
   let arg;
-  const TANYA = /\nLembar "Hitung" tidak punya Tanggal, tetapi punya Jam 18:00 atau sesudahnya dan juga Jam sebelum 06:00 \(Hitung!3\): apakah baris lewat tengah malam itu dihitung pada hari berikutnya\? Bila ya, isi kolom Tanggal di setiap baris lembar itu lalu jalankan lagi; sekarang semuanya dianggap 2026-11-26\n/;
+  const MALAM = (jam, baris = "Hitung!3") => `\n  ${baris}: Jam ${jam} untuk "SAP-C" ada di malam hari (sebelum 06:00), padahal baris ini tidak punya Tanggal. `;
   before(() => {
     arg = ["--penjualan", berkas("jual-malam.xlsx", laporanPenjualan([[H1, "10:00", "Lis Sap Uji", 4]])), "--stok-toqoo", stokToqoo, "--tanggal-hitung", H1, "--stok-tambahan"];
   });
   const jalan = (...lembar) => muat(["--hitung", berkas("h-malam.xlsx", hitungan(...lembar)), ...arg]);
 
-  it("asks, and goes on: 10 - 4 = 6 as the sheet stands", () => {
+  it("stops at the row: as the sheet stands 10 - 4 = 6 would be loaded", () => {
     const h = jalan({ nama: "Hitung", baris: [["SAP-B", 5, "21:00"], ["SAP-C", 10, "00:30"]] });
-    assert.equal(h.status, 0, h.semua);
-    assert.match(h.keluar, /SAP-C: 10 - 4 = 6 {3}\(Penjualan!2\)\n/);
-    assert.match(h.keluar, TANYA);
+    assert.equal(h.status, 1, h.semua);
+    assert.ok(h.keluar.includes(MALAM("00:30")), h.keluar);
   });
-  it("with the date filled in: 10 stay, and there is no question", () => {
+  it("with the date filled in: 10 stay, and nothing stops", () => {
     const h = jalan({ nama: "Hitung", baris: [["SAP-B", 5, "21:00", H1], ["SAP-C", 10, "00:30", H2]] });
+    assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /SAP-C: 10 - 0 = 10\n/);
-    assert.doesNotMatch(h.keluar, /lewat tengah malam/);
   });
-  it("18:00 and 05:59 ask; 17:59 or 06:00 do not; nor do two sheets with one of the two each", () => {
-    const L = (sore, pagi) => ({ nama: "Hitung", baris: [["SAP-B", 5, sore], ["SAP-C", 10, pagi]] });
-    for (const [sore, pagi, tanya] of [["18:00", "05:59", true], ["17:59", "05:59", false], ["18:00", "06:00", false]]) assert.equal(TANYA.test(jalan(L(sore, pagi)).keluar), tanya, `${sore} ${pagi}`);
-    assert.doesNotMatch(jalan({ nama: "Hitung", baris: [["SAP-B", 5, "21:00"]] }, { nama: "Hitung 2", baris: [["SAP-C", 10, "00:30"]] }).keluar, /lewat tengah malam/);
+  it("05:59 stops and 06:00 does not, whatever the other rows and sheets hold", () => {
+    for (const [sore, pagi, stop] of [["18:00", "05:59", true], ["11:30", "05:59", true], ["18:00", "06:00", false]]) {
+      const h = jalan({ nama: "Hitung", baris: [["SAP-B", 5, sore], ["SAP-C", 10, pagi]] });
+      assert.deepEqual([h.status, h.keluar.includes(MALAM(pagi))], stop ? [1, true] : [0, false], `${sore} ${pagi}`);
+    }
+    assert.ok(jalan({ nama: "Hitung", baris: [["SAP-B", 5, "21:00"]] }, { nama: "Hitung 2", baris: [["SAP-C", 10, "00:30"]] }).keluar.includes(MALAM("00:30", "Hitung 2!2")));
   });
 });

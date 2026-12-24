@@ -481,6 +481,8 @@ describe("--dari-opname: the real load, once", () => {
       assert.equal(h.status, 1, h.semua);
       assert.match(h.keluar, new RegExp(`Hitungan ${opname} sudah dimuat sebagai batch CV-OPN-1. Hitungan yang sama tidak dimuat dua kali`));
       assert.match(h.keluar, /Tidak ada panggilan ke database untuk memuat/);
+      // [rev 3.56] on top of a load, the items that already have opening stock are named, for a count with links too
+      assert.equal(/\n {2}OPN-PLF: sudah dimuat 27, di berkas ini \d+\n/.test(h.keluar), extra.includes("--stok-tambahan"), h.keluar);
     }
     assert.deepEqual(await jejak(), awal);
   });

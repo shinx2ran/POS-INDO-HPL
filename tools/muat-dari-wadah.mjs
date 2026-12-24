@@ -9,7 +9,7 @@
 //   node tools/muat-dari-wadah.mjs --lingkungan latihan|produksi --jenis stok|stok-nol|piutang_awal|modal_awal --toko CV|TOKO2
 //        [--muat]                         load for real (without it: a dry run, nothing is written to the database)
 //        [--tanggal <YYYY-MM-DD>] [--nomor-batch <text>]
-//        [--tanggal-hitung <YYYY-MM-DD>] [--opname <uuid>] [--stok-tambahan]      stok only
+//        [--tanggal-hitung <YYYY-MM-DD>] [--opname <uuid>] [--stok-tambahan [--tambah-barang-sama]]      stok only
 //
 // In the bucket: masuk/<TOKO>/ holds the files under the fixed names of NAMA_BERKAS; the report is
 // keluar/<TOKO>/<UTC time>-<jenis>-<coba|muat>.txt and starts with the files used and the names not used.
@@ -37,7 +37,7 @@ import { AKAR, adalahSkripUtama } from "./lib/koneksi.mjs";
 import { tolakBukanJobManual } from "./lib/kosongkan.mjs";
 import { LINGKUNGAN_AWAN, idProyek } from "./lib/rilis.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_GANDA, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TERSEMBUNYI, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_SUDAH_PUNYA_STOK, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
 } from "./lib/saldo-awal.mjs";
 import { GalatWadah, bukaWadah } from "./lib/wadah.mjs";
 
@@ -75,6 +75,7 @@ const OPSI = {
   "tanggal-hitung": { type: "string" },
   opname: { type: "string" },
   "stok-tambahan": { type: "boolean", default: false },
+  "tambah-barang-sama": { type: "boolean", default: false },
   "nomor-batch": { type: "string" },
   tanggal: { type: "string" },
 };
@@ -101,6 +102,7 @@ function bacaPilihan(argv) {
   if (a.jenis !== "stok" && (a.opname !== undefined || a["tanggal-hitung"] !== undefined || a["stok-tambahan"])) {
     throw new GalatPilihan("--opname, --tanggal-hitung and --stok-tambahan go with --jenis stok only");
   }
+  if (a["tambah-barang-sama"] && !a["stok-tambahan"]) throw new GalatPilihan("--tambah-barang-sama goes with --stok-tambahan only");
   return a;
 }
 
@@ -126,6 +128,7 @@ export function susunArgumen(a, ada, letak) {
     bilaAda("--stok-toqoo", "laporan-stok-aktual.xlsx");
     if (a["tanggal-hitung"]) args.push("--tanggal-hitung", a["tanggal-hitung"]);
     if (a["stok-tambahan"]) args.push("--stok-tambahan");
+    if (a["tambah-barang-sama"]) args.push("--tambah-barang-sama");
     bilaAda("--lanjut-tanpa", DAFTAR.stok.nama);
   }
   if (a.jenis === "piutang_awal") {
@@ -199,6 +202,11 @@ function jalankanMuat(args, env) {
   });
 }
 
+/** [rev 3.56] The last line of a text: the load tool's own closing line, whatever stands above it. */
+const barisAkhir = (t) => t.trimEnd().split("\n").at(-1) ?? "";
+/** [rev 3.56] The load tool ended with the line that it had no row to load. */
+const berakhirKosong = (h, laporan) => h.kode === 0 && [h.keluar, laporan].some((t) => barisAkhir(t) === TANDA_KOSONG);
+
 /**
  * [rev 3.56] The outcome of a REAL run of the load tool, as this tool's exit code: 0, KELUAR_KOSONG, 1, 4 or 5. "Nothing was loaded"
  * and "loaded" are believed only in the load tool's own words: one that was killed or crashed may have saved the load just before.
@@ -208,10 +216,10 @@ function jalankanMuat(args, env) {
 function hasilMuat(h, laporan = "") {
   if (h.mulai === false) return 1;
   if (h.kode === KELUAR_TIDAK_DIKETAHUI || h.kode === KELUAR_SUDAH_DIMUAT) return h.kode;
-  const selesai = [h.keluar, laporan].some((t) => t.trimEnd().split("\n").at(-1).startsWith(TANDA_SELESAI));
+  // the closing line decides first: nothing printed before it can turn a load that was done into "nothing was loaded"
+  if ([h.keluar, laporan].some((t) => barisAkhir(t).startsWith(TANDA_SELESAI))) return h.kode === 0 ? 0 : KELUAR_SUDAH_DIMUAT;
+  if (berakhirKosong(h, laporan)) return KELUAR_KOSONG;
   const baris = `${h.keluar}\n${laporan}`.split("\n");
-  if (h.kode === 0 && baris.includes(TANDA_KOSONG)) return KELUAR_KOSONG;
-  if (selesai) return h.kode === 0 ? 0 : KELUAR_SUDAH_DIMUAT;
   const ditolak = baris.some((t) => TANDA_DITOLAK.some((x) => t.startsWith(x))) || h.galat.split("\n").some((t) => t.startsWith(TANDA_GALAT_ALAT));
   return h.kode === 1 && ditolak ? 1 : KELUAR_TIDAK_DIKETAHUI;
 }
@@ -360,6 +368,13 @@ export async function utama(argv, o = {}) {
     // [rev 3.56] never the sheets' names, which stand on the line above it in the report
     const lembarLain = angka(AWALAN_LEMBAR_TIDAK_DIBACA);
     if (lembarLain !== null) cetak(`Visible sheets of hitung.xlsx that were NOT read: ${lembarLain}${saran(lembarLain)}`);
+    // [rev 3.56] what the load tool says about the count file itself: numbers only, the names and codes stand near these lines
+    const tersembunyi = angka(AWALAN_LEMBAR_TERSEMBUNYI);
+    if (tersembunyi !== null) cetak(`Hidden sheets of hitung.xlsx that were NOT read: ${tersembunyi}${saran(tersembunyi)}`);
+    const barisGanda = angka(AWALAN_BARIS_GANDA);
+    if (barisGanda !== null) cetak(`Count rows that are in the file twice (same item, quantity and time): ${barisGanda}${saran(barisGanda)}`);
+    const sudahPunya = angka(AWALAN_SUDAH_PUNYA_STOK);
+    if (sudahPunya !== null) cetak(`Items of this file that already have opening stock: ${sudahPunya}${saran(sudahPunya)}`);
     const dilewati = daftar ? angka(AWALAN_BARIS_DILEWATI) : null;
     if (dilewati !== null) cetak(`Rows left out on request (${daftar}): ${dilewati}`);
     // [rev 3.56] two reports that were read do not say that a sale was taken out
@@ -380,8 +395,7 @@ export async function utama(argv, o = {}) {
     }
     if (baris.includes(TANDA_DAFTAR_TIDAK_COCOK)) cetak(TANDA_DAFTAR_TIDAK_COCOK);
     // [rev 3.56] exit code 0 alone does not say that something was loaded
-    const kosong = h.kode === 0 && baris.includes(TANDA_KOSONG);
-    if (kosong) cetak(`${TIDAK_ADA_DIMUAT} Read the report.`);
+    if (hasil !== KELUAR_SUDAH_DIMUAT && berakhirKosong(h, laporan)) cetak(`${TIDAK_ADA_DIMUAT} Read the report.`);
     const tidakDimuat = angka(AWALAN_BARIS_TIDAK_DIMUAT);
     if (tidakDimuat !== null) cetak(`Rows not loaded in any store: ${tidakDimuat}. Read the report.`);
     const diabaikan = [...isi.keys()].filter((n) => !dipakai.includes(n));

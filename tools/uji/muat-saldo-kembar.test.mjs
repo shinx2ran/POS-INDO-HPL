@@ -43,7 +43,7 @@ let k;
 let dir;
 let cv;
 let toko2;
-let satu; // (toko, [[kode, qty, jam], ...], [[jam, Nama SKU, QTY], ...]) -> a dry run of its own
+let satu; // (toko, [[kode, qty, jam], ...], [[jam, Nama SKU, QTY, day when not H], ...], [[Nama SKU, Satuan], ...] of Laporan Stok Aktual) -> a dry run of its own
 
 before(async () => {
   await siapkanServer();
@@ -68,16 +68,17 @@ before(async () => {
 
   const berkas = (nama, isi) => tulisBerkas(dir, nama, isi);
   const laporanJual = (nama, rows) => berkas(nama, buatXlsx([{ nama: "Sheet1", baris: [["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"],
-    ...rows.map(([jam, sku, qty], i) => [`${H} ${jam}:00`, serial(H), `INV-${i + 2}`, sku, qty, null])] }]));
+    ...rows.map(([jam, sku, qty, hari = H], i) => [`${hari} ${jam}:00`, serial(hari), `INV-${i + 2}`, sku, qty, null])] }]));
   const jual = laporanJual("jual.xlsx", JUAL);
   const stokToqoo = berkas("stok-toqoo.xlsx", buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ["TQ-KB-A", "Papan Kembar Uji", "btg"]] }]));
   const harga = berkas("barang.xlsx", berkasBarang(semua.map(([, kode, , , [[satuan, isi]]]) => [kode, satuan, Number(isi), 1000 * Number(isi)])));
-  const coba = (toko, hitung, penjualan) => jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", toko, "--barang", harga,
+  const coba = (toko, hitung, penjualan, stok = stokToqoo) => jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", toko, "--barang", harga,
     "--hitung", berkas(`hitung-${toko}.xlsx`, buatXlsx([{ nama: "Hitung", baris: [HEADER_HITUNG, ...hitung.map(([kode, qty, jam]) => [kode, null, qty, jam])] }])),
-    "--penjualan", penjualan, "--stok-toqoo", stokToqoo, "--tanggal-hitung", H, "--url", db.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"]);
+    "--penjualan", penjualan, "--stok-toqoo", stok, "--tanggal-hitung", H, "--url", db.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"]);
   /** Counts `qty` of every item of the store at 15:00 and runs the dry run. */
   const muat = (toko, qty) => coba(toko, BARANG.filter((b) => b[0] === toko).map(([, kode]) => [kode, qty, "15:00"]), jual);
-  satu = (toko, hitung, rows) => coba(toko, hitung, laporanJual("jual-satu.xlsx", rows));
+  satu = (toko, hitung, rows, satuan) => coba(toko, hitung, laporanJual("jual-satu.xlsx", rows), satuan
+    && berkas("stok-satuan.xlsx", buatXlsx([{ nama: "Sheet1", baris: [["Nama SKU", "Satuan"], ...satuan] }])));
   toko2 = muat("TOKO2", 20);
   cv = muat("CV", 10);
 });
@@ -186,6 +187,18 @@ describe("[rev 3.56] a pair counted at two times: neither report says that the o
   });
 });
 
+describe("[rev 3.56] a pair whose old stock was counted on an earlier day than the CV", () => {
+  // KB-A-P 20 on 24 Nov at 17:00; 5 sold on 25 Nov; KB-A 25 on 26 Nov at 15:00 (30 before a sale from its shelf). Toko kedua loads 15 and
+  // the CV 25: right when the 5 came from the old shelf, 5 too few when they came from the CV's. Only the CV's report can say so.
+  it("the pair's sales of the 14 days before the CV's count day are listed there; older ones and other items' are not", () => {
+    const c = satu("CV", [["KB-A", 25, "15:00"], ["KB-X", 10, "15:00"]], [["10:00", "Papan Kembar Uji", 5, "2026-11-25"], ["10:00", "Papan Kembar Uji", 1, "2026-11-12"],
+      ["10:00", "Papan Kembar Uji", 1, "2026-11-11"], ["10:00", "Kuas Sama Uji", 1, "2026-11-25"], ["10:00", "Triplek Kembar Uji", 1, "2026-11-25"]]);
+    assert.deepEqual([c.status, hasil(c, "KB-A")], [0, [25, 0, 25]], c.semua);
+    assert.deepEqual([2, 3, 4, 5, 6].map((n) => sebab(c, n)), [SEBELUM_CV("KB-A", "2026-11-26 15:00"), SEBELUM_CV("KB-A", "2026-11-26 15:00"), null, null, null]);
+    assert.deepEqual(jumlah(c), [0, 2, 0]);
+  });
+});
+
 describe("[rev 3.56] a name borrowed from the twin: QTY is in the twin's unit", () => {
   // Laporan Stok Aktual names none of these. 2 "dus" of 15 are 30 batang: 100 - 30 = 70 for KS-U-P, never 100 - 2 = 98.
   it("the twin has another unit, several units, or the same unit with another isi: listed, not taken out", () => {
@@ -195,6 +208,20 @@ describe("[rev 3.56] a name borrowed from the twin: QTY is in the twin's unit", 
     assert.deepEqual(["KS-U-P", "KS-V-P", "KS-I-P"].map((kode) => hasil(h, kode)), [[100, 0, 100], [100, 0, 100], [120, 0, 120]], "2 dus were taken out as 2 batang");
     const S = (kode, dia, saya) => `Laporan Stok Aktual tidak memberi Satuan untuk nama ini, jadi satuannya tidak diketahui: namanya milik kembarannya ${kode}, yang satuan jualnya (${dia}) lain dari ${kode}-P (${saya})`;
     assert.deepEqual([2, 3, 4].map((n) => sebab(h, n)), [S("KS-U", "dus isi 15", "batang isi 1"), S("KS-V", "batang isi 1, dus isi 15", "batang isi 1"), S("KS-I", "dus isi 15", "dus isi 12")]);
+  });
+  // Laporan Stok Aktual says "dus": a dus of the twin (15) or of the counted item (12)? 2 sold are 30 or 24 batang.
+  it("Laporan Stok Aktual names the unit: taken out only when it holds the same on both twins", () => {
+    const h = satu("TOKO2", [["KS-I-P", 120, "15:00"], ["KS-V-P", 100, "15:00"], ["KS-W-P", 90, "15:00"]],
+      [["16:00", "Dus Isi Lain Uji", 2], ["16:00", "Dus Batang Uji", 2], ["16:00", "Dus Sama Uji", 2]], [["Dus Isi Lain Uji", "dus"], ["Dus Batang Uji", "btg"], ["Dus Sama Uji", "Dus"]]);
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(hasil(h, "KS-I-P"), [120, 0, 120], "2 dus of 15 were taken out as 2 dus of 12");
+    assert.equal(sebab(h, 2), 'Satuan "dus" (Laporan Stok Aktual) tidak sama di kedua barang kembar, jadi jumlahnya tidak diketahui: namanya milik kembarannya KS-I (dus isi 15), sedangkan barang ini KS-I-P (dus isi 12)');
+    assert.deepEqual([hasil(h, "KS-V-P"), hasil(h, "KS-W-P")], [[100, 2, 98], [90, 30, 60]]); // batang is 1 on both, dus 15 on both
+  });
+  it("the unit in Laporan Stok Aktual is one the twin does not have: listed too", () => {
+    const h = satu("TOKO2", [["KS-U-P", 100, "15:00"]], [["16:00", "Dus Saja Uji", 2]], [["Dus Saja Uji", "batang"]]);
+    assert.deepEqual(hasil(h, "KS-U-P"), [100, 0, 100]);
+    assert.equal(sebab(h, 2), 'Satuan "batang" (Laporan Stok Aktual) tidak sama di kedua barang kembar, jadi jumlahnya tidak diketahui: namanya milik kembarannya KS-U (dus isi 15), sedangkan barang ini KS-U-P (batang isi 1)');
   });
   it("the twin has the same one unit with the same isi: taken out in it, 2 x 15 = 30", () => {
     assert.deepEqual(hasil(satu("TOKO2", [["KS-W-P", 90, "15:00"]], [["16:00", "Dus Sama Uji", 2]]), "KS-W-P"), [90, 30, 60]);

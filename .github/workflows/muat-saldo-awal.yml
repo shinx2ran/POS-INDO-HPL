@@ -68,6 +68,10 @@ on:
         description: "stok only: the store already has an opening stock load and this one comes ON TOP of it"
         type: boolean
         default: false
+      tambah_barang_sama:
+        description: "stok only, with the box above: the late sheet holds items that were loaded before, found in a second place: add this quantity to them"
+        type: boolean
+        default: false
       konfirmasi_proyek:
         description: "Only for produksi: type the production project id to confirm"
         type: string
@@ -188,6 +192,7 @@ jobs:
           OPNAME: ${{ inputs.opname }}
           NOMOR_BATCH: ${{ inputs.nomor_batch }}
           STOK_TAMBAHAN: ${{ inputs.stok_tambahan }}
+          TAMBAH_BARANG_SAMA: ${{ inputs.tambah_barang_sama }}
         run: |
           set +e
           PILIHAN=(--lingkungan "$LINGKUNGAN" --jenis "$JENIS" --toko "$TOKO")
@@ -196,6 +201,7 @@ jobs:
           if [ -n "$OPNAME" ]; then PILIHAN+=(--opname "$OPNAME"); fi
           if [ -n "$NOMOR_BATCH" ]; then PILIHAN+=(--nomor-batch "$NOMOR_BATCH"); fi
           if [ "$STOK_TAMBAHAN" = "true" ]; then PILIHAN+=(--stok-tambahan); fi
+          if [ "$TAMBAH_BARANG_SAMA" = "true" ]; then PILIHAN+=(--tambah-barang-sama); fi
           # [rev 3.56] shown as they come: a run that is cancelled or out of time must not end with an empty log
           node tools/muat-dari-wadah.mjs "${PILIHAN[@]}" 2>&1 | tee "$RUNNER_TEMP/hasil.txt"
           KODE=${PIPESTATUS[0]}

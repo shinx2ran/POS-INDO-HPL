@@ -30,6 +30,9 @@
 //                                     first 2027 nota) empty with kosongkan-produksi and load one combined file. What it cannot settle is
 //                                     listed: count-day sales typed before the late sheet's time, and sales taken out of an item that
 //                                     an earlier load may have sold out
+//            --tambah-barang-sama     only with --stok-tambahan. [rev 3.56] An item of this file (or count) that already has opening
+//                                     stock stops the run: the late sheet was added to the first workbook, or this is a corrected
+//                                     count. With this option its quantity is added to what is loaded (found in a second place)
 //            --stok-nol               a store that opens with NO stock (the CV, spec decision 326): loads an EMPTY stock batch
 //                                     (0 rows, total 0) on purpose, without any file, because purchases, stock adjustments and
 //                                     counts are refused (STOK_AWAL_BELUM_DIMUAT) until the store has a stock batch. Only with
@@ -44,12 +47,15 @@
 //                                     sales after each item's count time are taken out. [rev 3.56] Twin items: the sale is taken
 //                                     out at the old stock only; an item without a Toqoo name goes by its twin's (bacaNamaToqoo).
 //                                     Each report is one whole export on one sheet: another sheet with content stops the run, and so
-//                                     do 3 or more notas whose every line is in the file more than once
+//                                     do 3 or more notas with lines that are in the file more than once, and a sale above the headings
 //            --tanggal-hitung <YYYY-MM-DD>   with --hitung and --penjualan: the count day; each row's time is its Jam.
 //                                     [rev 3.56] A count over several days: the optional column Tanggal on the Hitung sheets gives
 //                                     each row its own date (on every row, or on none: a sheet without the column was counted on
 //                                     --tanggal-hitung). A count date or time later than now, a Tanggal more than 14 days from
-//                                     --tanggal-hitung, or a date column with an unknown heading (or none) stops the run
+//                                     --tanggal-hitung, or a date column with an unknown heading (or none) stops the run,
+//                                     and so does a Jam before 06:00 on a row without a Tanggal (1:45 for 13:45, or after midnight)
+//            [rev 3.56] In every load of --hitung: a row that is there twice (item, quantity, time), a second column of codes, quantities or
+//                                     times, or a sheet of another name with the headings of a count, visible or hidden, stops the run
 //   piutang_awal: --muat-juga <file>  rows of customers who already have Piutang awal, confirmed as separate debts
 //                 --hari-jual-pertama <date>  due date of a row without one (default 2027-01-03 for both stores: they start together, owner decision 8 Dec)
 //   modal_awal:   --jumlah <Rp>       default the store's own Modal awal laci (toko.modal_awal_default, Pengaturan toko).
@@ -65,8 +71,8 @@ import fs from "node:fs";
 import { adalahSkripUtama } from "./lib/koneksi.mjs";
 import { bukaSesuaiLingkungan, periksaPilihan } from "./lib/lingkungan.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, GalatCommit, HARI_JUAL_PERTAMA, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
-  hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_GANDA, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TERSEMBUNYI, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_SUDAH_PUNYA_STOK, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, GalatCommit, HARI_JUAL_PERTAMA, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, Laporan, stokAwalAda, LEMBAR_HARGA, LEMBAR_PIUTANG, bacaDaftarBaris, bacaOpnameAwal, bangunMuatan, batchToko, cariPemilik, cariToko, dua,
+  hashBerkas, hashModal, hashOpname, hashStokNol, lokasi, nomorBatchBerikut, panggilMuat, satuBaris, siapkanModal, siapkanPiutang, siapkanStok, uraikanTolakan,
   TANDA_DAFTAR_TIDAK_COCOK, TANDA_SUDAH_DIMUAT, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI, TANDA_TIDAK_DIMUAT, TOLAK_MODAL_TERLALU_AWAL,
 } from "./lib/saldo-awal.mjs";
 import { bacaPenjualan, bacaStokToqoo } from "./lib/penjualan-hitung.mjs";
@@ -93,6 +99,7 @@ const OPSI = {
   "muat-juga": { type: "string" },
   "hari-jual-pertama": { type: "string" },
   "stok-tambahan": { type: "boolean", default: false },
+  "tambah-barang-sama": { type: "boolean", default: false },
   "stok-nol": { type: "boolean", default: false },
   laporan: { type: "string" },
   coba: { type: "boolean", default: false },
@@ -194,6 +201,7 @@ async function utama(argv, keadaan) {
   // [rev 3.56] a row list that would not be read is refused, never passed over
   if (a["muat-juga"] !== undefined && jenis !== "piutang_awal") throw new Error("--muat-juga is for piutang_awal only");
   if (a["lanjut-tanpa"] !== undefined && jenis === "modal_awal") throw new Error("--lanjut-tanpa is for stok and piutang_awal only");
+  if (a["tambah-barang-sama"] && !(jenis === "stok" && a["stok-tambahan"])) throw new Error("--tambah-barang-sama goes with --stok-tambahan only");
   // the files each jenis needs, checked before any connection
   const stokNol = a["stok-nol"];
   const butuh = { stok: stokNol ? [] : ["barang"], piutang_awal: ["pelanggan"], modal_awal: a.jumlah === undefined ? [] : ["jumlah"] }[jenis];
@@ -293,8 +301,16 @@ async function utama(argv, keadaan) {
         // [rev 3.56] never left out unseen; one with the headings of a count sheet is a problem as well
         if (siap.lembarLain.length > 0) lap.tulis(`Lembar terlihat yang TIDAK dibaca: ${siap.lembarLain.map((n) => `"${n}"`).join(", ")}`);
         lap.tulis(`${AWALAN_LEMBAR_TIDAK_DIBACA}${siap.lembarLain.length}`);
+        if (siap.lembarTersembunyi.length > 0) lap.tulis(`Lembar tersembunyi yang berisi dan TIDAK dibaca: ${siap.lembarTersembunyi.map((n) => `"${n}"`).join(", ")}`);
+        lap.tulis(`${AWALAN_LEMBAR_TERSEMBUNYI}${siap.lembarTersembunyi.length}`);
         lap.tulis(`Baris hitungan dibaca: ${siap.jumlahBarisHitung}${siap.dilewati.length ? `   dilewati (--lanjut-tanpa): ${siap.dilewati.length}` : ""}`);
         if (a["lanjut-tanpa"]) lap.tulis(`${AWALAN_BARIS_DILEWATI}${siap.dilewati.length}`);
+        // [rev 3.56] a copied sheet would be summed like a second shelf: a problem, with the pairs named here
+        if (siap.barisGanda.length > 0) {
+          lap.tulis(`Baris hitungan yang ada dua kali (${siap.barisGanda.length}):`);
+          for (const g of siap.barisGanda) lap.tulis(`  ${lokasi(g)} sama dengan ${lokasi(g.sama)}: ${g.kode}, jumlah ${tampilQty(g.milli)}, ${g.waktu}`);
+        }
+        lap.tulis(`${AWALAN_BARIS_GANDA}${siap.barisGanda.length}`);
         if (penjualan) {
           lap.tulis(`Penjualan hari hitung (Toqoo): ${a.penjualan} (Laporan Penjualan), ${a["stok-toqoo"]} (Laporan Stok Aktual, untuk satuan)`);
           lap.tulis(`Hari hitung: ${a["tanggal-hitung"]}; jam hitung tiap baris dari kolom Jam (WIB); barang yang dihitung di beberapa baris memakai jam paling akhir`);
@@ -308,10 +324,10 @@ async function utama(argv, keadaan) {
               tidak_ada: `tidak ada; ${bawaan}`,
               masalah: "tidak dibaca (lihat MASALAH)",
             }[l.tanggal]}`);
-            // [rev 3.56] a question, not a stop: 00:30 on this sheet is read as the start of the count day
-            if (l.lewatMalam?.length) {
-              lap.tulis(`Lembar "${l.nama}" tidak punya Tanggal, tetapi punya Jam 18:00 atau sesudahnya dan juga Jam sebelum 06:00 (${l.lewatMalam.map(lokasi).join(", ")}): apakah baris lewat tengah malam itu dihitung pada hari berikutnya? Bila ya, isi kolom Tanggal di setiap baris lembar itu lalu jalankan lagi; sekarang semuanya dianggap ${a["tanggal-hitung"]}`);
-            }
+          }
+          // [rev 3.56] a slip that is no doubtful time (8:15 for 20:15) shows only against the real hours of counting
+          if (siap.jamHitung.length > 0) {
+            lap.tulis(`Jam hitung yang terbaca, paling awal dan paling akhir tiap hari: ${siap.jamHitung.map((x) => `${x.hari} ${x.awal} sampai ${x.akhir}`).join("; ")}. Cocokkan dengan jam mulai dan selesai menghitung yang sebenarnya; jam sore dan malam ditulis cara 24 jam (20:15, bukan 8:15)`);
           }
         } else {
           lap.tulis("Kolom Tanggal: tidak dibaca, begitu juga Jam (tanpa --penjualan dan --stok-toqoo)");
@@ -323,6 +339,19 @@ async function utama(argv, keadaan) {
       lap.tulis(`Nilai total stok (jumlah x Harga modal per satuan dasar): ${tampilRupiah(siap.totalNilai)}`);
       if (siap.nol.length) lap.tulis(`Dihitung 0, tidak dimuat (${siap.nol.length}): ${siap.nol.join(", ")}`);
       if (siap.habis.length) lap.tulis(`Habis terjual setelah dihitung, tidak dimuat (${siap.habis.length}): ${siap.habis.join(", ")}`);
+      if (a["stok-tambahan"]) {
+        // [rev 3.56] the late sheet must hold only what is not loaded yet, unless --tambah-barang-sama says that more was found
+        const sudah = siap.perBarang.filter((b) => ada.dimuat.has(b.kode));
+        if (sudah.length > 0) {
+          lap.tulis(`Barang di berkas ini yang sudah punya stok awal (${sudah.length}):`);
+          for (const b of sudah) lap.tulis(`  ${b.kode}: sudah dimuat ${tampilQty(ada.dimuat.get(b.kode))}, di berkas ini ${tampilQty(b.dihitung)}`);
+        }
+        lap.tulis(`${AWALAN_SUDAH_PUNYA_STOK}${sudah.length}`);
+        if (sudah.length > 0 && !a["tambah-barang-sama"]) {
+          siap.masalah.push({ kode: "barang_sudah_dimuat", lembar: "Stok awal", baris: null, skip: false,
+            pesan: `${sudah.length} barang di berkas ini sudah punya stok awal di toko ${toko.kode} (daftarnya di atas): memuatnya menambahkan jumlah di berkas ini di atas yang sudah dimuat. Lembar susulan hanya berisi baris yang BELUM dimuat: tulis baris itu saja di berkas baru, lalu muat berkas itu. Bila barangnya memang ditemukan lagi di tempat lain dan jumlahnya harus ditambahkan, jalankan lagi dengan --tambah-barang-sama (di GitHub: centang juga kotak "the late sheet holds items that were loaded before")` });
+        }
+      }
       if (ada.batch.length > 0) {
         const daftarBatch = ada.batch.map((b) => `batch ${b.nomor_batch} (${b.jumlah_baris} baris, ${tampilRupiah(BigInt(b.total_nilai))}, dimuat ${b.tanggal})`).join("; ");
         const sama = siap.rincian.map((r) => r.kode).filter((c) => ada.kode.includes(c)).sort();
@@ -336,7 +365,7 @@ async function utama(argv, keadaan) {
           // [rev 3.56] an earlier load may already have taken these sales out, which its layers cannot tell: stop, never skip
           for (const b of penjualan ? siap.perBarang.filter((x) => x.dikurangi > 0n && ada.kode.includes(x.kode)) : []) {
             siap.masalah.push({ kode: "penjualan_terpotong_dua_kali", lembar: "Stok awal", baris: null, skip: false,
-              pesan: `"${b.kode}" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi ${tampilQty(b.dikurangi)} karena penjualan setelah dihitung (${siap.penjualan.dikurangi.get(b.id).baris.map(lokasi).join(", ")}): penjualan yang sama bisa terpotong dua kali. Jalan keluarnya, juga setelah nota pertama 2027: hitung ulang lembar susulan ini saat toko tutup, lalu muat dengan --stok-tambahan TANPA kedua laporan Toqoo (--penjualan dan --stok-toqoo), jadi tidak ada yang bisa terpotong dua kali. Jalan lain, hanya sebelum nota pertama 2027: kosongkan dengan kosongkan-produksi (mengosongkan semua muatan), lalu muat satu berkas gabungan yang berisi semua lembar hitungan` });
+              pesan: `"${b.kode}" sudah punya lapisan saldo awal, dan muatan ini akan mengurangi ${tampilQty(b.dikurangi)} karena penjualan setelah dihitung (${siap.penjualan.dikurangi.get(b.id).baris.map(lokasi).join(", ")}): penjualan yang sama bisa terpotong dua kali. Jalan keluarnya, juga setelah nota pertama 2027: hitung ulang lembar susulan ini saat toko tutup, lalu muat dengan --stok-tambahan dan --tambah-barang-sama TANPA kedua laporan Toqoo (--penjualan dan --stok-toqoo), jadi tidak ada yang bisa terpotong dua kali. Jalan lain, hanya sebelum nota pertama 2027: kosongkan dengan kosongkan-produksi (mengosongkan semua muatan), lalu muat satu berkas gabungan yang berisi semua lembar hitungan` });
           }
         }
       }
@@ -449,7 +478,7 @@ async function utama(argv, keadaan) {
     if (a.laporan) fs.writeFileSync(a.laporan, `${teksLap}\n`);
   } catch (err) {
     if (keluar !== KELUAR_TIDAK_DIKETAHUI) throw err; // that outcome matters more than its report file
-    console.error(`muat-saldo-awal: ${err instanceof Error ? err.message : err}`);
+    console.error(`muat-saldo-awal: ${satuBaris(err instanceof Error ? err.message : err)}`);
   }
   return keluar;
 }
@@ -459,7 +488,7 @@ if (adalahSkripUtama(import.meta.url)) {
   utama(process.argv.slice(2), keadaan).then(
     (kode) => process.exit(kode),
     (err) => {
-      console.error(`muat-saldo-awal: ${err instanceof Error ? err.message : err}`);
+      console.error(`muat-saldo-awal: ${satuBaris(err instanceof Error ? err.message : err)}`);
       if (keadaan.tercatat) console.log(TANDA_SUDAH_DIMUAT);
       process.exit(keadaan.tercatat ? KELUAR_SUDAH_DIMUAT : 1);
     },
