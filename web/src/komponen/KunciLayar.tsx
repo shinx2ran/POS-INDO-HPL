@@ -35,6 +35,8 @@ const PERISTIWA_DENGAR = ["touchstart", "wheel"] as const;
 const PERISTIWA_KEMBALI = ["focus", "pageshow"] as const;
 /** [rev 3.56] On <html> exactly while the lock shows (gaya/app.css: print shows nothing then). */
 export const KELAS_TERKUNCI = "layar-terkunci";
+/** [rev 3.56] (k7S-2) How long after a press showed the lock a click on the card does nothing: that press is not over yet (see `matikanKlik`). */
+export const JEDA_KLIK_BANGUN_MS = 700;
 
 export const TEKS_TERKUNCI = "Layar terkunci";
 export const TEKS_BUKA_KUNCI = "Ketik sandi Anda untuk membuka";
@@ -58,6 +60,18 @@ export function KunciLayar() {
     setTerkunci(true);
     if (uid) simpanTerkunci(uid);
   }, [uid]);
+
+  // [rev 3.56] (k7S-2) A press that showed the lock is not over when the card is drawn: the click of the same tap (a touch picks its
+  // target when the finger lifts, and by then the card is there) and the second press of a double click would land on the card's own
+  // buttons, on Keluar above all, which were not on the screen when the hand came down. For a moment a click on the card does nothing.
+  // A timer, not the clock: a clock that is moved must not stretch the moment. Keys are not held (nobody types a password that fast,
+  // and the waking key itself was already cancelled).
+  const klikMati = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const matikanKlik = useCallback(() => {
+    if (klikMati.current !== null) clearTimeout(klikMati.current);
+    klikMati.current = setTimeout(() => { klikMati.current = null; }, JEDA_KLIK_BANGUN_MS);
+  }, []);
+  useEffect(() => () => { if (klikMati.current !== null) clearTimeout(klikMati.current); klikMati.current = null; }, []);
 
   // [rev 3.56] A lock that shows from the start (a reload, a new tab: locked by age, or because nothing could be known) is put on
   // record like one that was set here: in localStorage and in this tab's own note. Otherwise the next reload would decide afresh,
@@ -103,6 +117,7 @@ export function KunciLayar() {
       if (periksa()) {
         e.stopPropagation();
         if (e.cancelable && (e.type === "keydown" || e.type === "pointerdown")) e.preventDefault();
+        if (e.type === "pointerdown" || e.type === "touchstart") matikanKlik();   // (k7S-2) the click that follows this press goes nowhere
         return;
       }
       terakhir.current = Date.now();
@@ -121,7 +136,7 @@ export function KunciLayar() {
       document.removeEventListener("visibilitychange", kembali);
       clearInterval(t);
     };
-  }, [terkunci, menit, kunci, uid]);
+  }, [terkunci, menit, kunci, uid, matikanKlik]);
 
   // Another tab locked or opened the screen: this one follows.
   useEffect(() => {
@@ -156,12 +171,30 @@ export function KunciLayar() {
       // [rev 3.56] on a button of the card (after a press on Buka, the focus stays there): Enter, Space and Tab keep their meaning,
       // and a character goes to the password box like one typed outside the card (k6K-6)
       const diKartu = e.target instanceof Node && !!form.current?.contains(e.target);
-      if (diKartu && !huruf) return;
+      if (diKartu && !huruf) {
+        // [rev 3.56] (k7S-4) ... and nothing else does anything there: with the focus on a button, Ctrl+A and Ctrl+C would select and
+        // copy the text of the page behind the lock
+        const polos = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (!(polos && (e.key === "Tab" || e.key === "Enter" || e.key === " "))) e.preventDefault();
+        return;
+      }
       if (!huruf) e.preventDefault();
       kotakSandi.current?.focus();
     };
+    // [rev 3.56] (k7S-2) the click that belongs to the press that showed the lock: it reaches neither the card nor the page. Only a click
+    // made with a pointer (detail 1 or more): the click a browser makes for Enter in the password box, or for Space on a button, has
+    // detail 0 and is the keyboard's, which is never held.
+    const klik = (e: MouseEvent) => {
+      if (klikMati.current === null || e.detail === 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+    };
     window.addEventListener("keydown", tahan, { capture: true });
-    return () => window.removeEventListener("keydown", tahan, { capture: true });
+    window.addEventListener("click", klik, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", tahan, { capture: true });
+      window.removeEventListener("click", klik, { capture: true });
+    };
   }, [terkunci]);
 
   // [rev 3.56] While the lock shows, the page says so to the stylesheet: print shows nothing (k6K-7).
@@ -173,7 +206,9 @@ export function KunciLayar() {
   }, [terkunci]);
 
   // [rev 3.56] The question belongs to the lock it was asked on: a lock opened in any way (here, or by another tab) starts the next one plain.
-  useEffect(() => { if (!terkunci) setTanyaKeluar(false); }, [terkunci]);
+  // (k7S-1) So do the password in the box and the message under it: a password typed here that did not get in (not sent, or no
+  // connection) must not wait in the box of the next lock, where one press on Buka would send it for whoever stands there.
+  useEffect(() => { if (!terkunci) { setTanyaKeluar(false); setSandi(""); setPesan(null); } }, [terkunci]);
   // ... and it shows only while a sale is in doubt: drawn again when a record goes, here or in another tab
   useEffect(() => (terkunci ? dengarRagu(() => tik((x) => x + 1)) : undefined), [terkunci]);
   const tanya = tanyaKeluar && adaRagu(uid);
@@ -220,7 +255,8 @@ export function KunciLayar() {
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={TEKS_TERKUNCI} className="jangan-cetak fixed inset-0 z-50 flex items-center justify-center bg-blue-950/95 p-4"
+    // [rev 3.56] (k7S-3) the cover is opaque: through 95 % the total, the item names and the customer of the page behind could be read
+    <div role="dialog" aria-modal="true" aria-label={TEKS_TERKUNCI} className="jangan-cetak fixed inset-0 z-50 flex items-center justify-center bg-blue-950 p-4"
       // [rev 3.56] a press beside the box and the buttons does not take the focus away from them (k4K-2)
       onMouseDown={(e) => { if (!(e.target instanceof Element && e.target.closest("input, button"))) e.preventDefault(); }}>
       <form ref={form} onSubmit={buka} className="flex w-full max-w-sm flex-col gap-3 rounded bg-white p-6 shadow">
