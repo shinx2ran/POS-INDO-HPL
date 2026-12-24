@@ -191,6 +191,31 @@ has "must-not permission FAIL" "MORE than B8, holds: resourcemanager.projects.se
 has "wrong region FAIL" "Cloud SQL pos-instance is in asia-southeast1" "$SUM"
 has "existing SQL Connect service listed" "exists: pos in asia-southeast2" "$SUM"
 
+echo "4b. After release guide Part 1 block 3: secretmanager.viewer is expected, any other extra role is not"
+# The practice project as it is since 8 Dec: block 3 gave the deploy account roles/secretmanager.viewer,
+# so it holds the three Secret Manager read permissions and its role list has 13 entries. That must not
+# turn the run red (it did on 25 Dec: "extra: secretmanager.viewer", exit code 1).
+mkdir -p "$T/rilis"
+mkpolicy "$ROLES secretmanager.viewer" >"$T/rilis/getiampolicy.json"
+{ cat "$FAKE_BASE/held.txt"; printf '%s\n' secretmanager.versions.get secretmanager.secrets.get secretmanager.secrets.getIamPolicy; } >"$T/rilis/held.txt"
+run rilis
+eq "exit code 0" "$RC" 0
+has "roles row PASS and names the release-guide role" "| Deploy account roles = B8/C6 (read from the project's role list) | ✅ **PASS** | the 12 roles of B8, and secretmanager.viewer (release guide Part 1 block 3) |" "$SUM"
+hasnot "the release-guide role is not called extra" "extra: secretmanager.viewer" "$SUM"
+has "no pipeline permission missing" "None: the deploy account holds every permission on this list." "$SUM"
+has "counts line" "**13 PASS, 0 FAIL, 0 CANNOT-READ, 7 NOTE**" "$SUM"
+mkdir -p "$T/rilis-lebih"
+mkpolicy "$ROLES secretmanager.viewer secretmanager.secretAccessor" >"$T/rilis-lebih/getiampolicy.json"
+run rilis-lebih
+eq "exit code 1 (a role beyond B8 and block 3)" "$RC" 1
+has "only the other role is extra" "| ❌ **FAIL** | extra: secretmanager.secretAccessor |" "$SUM"
+mkdir -p "$T/rilis-kurang"
+mkpolicy "${ROLES/run.admin /} secretmanager.viewer" >"$T/rilis-kurang/getiampolicy.json"
+run rilis-kurang
+eq "exit code 1 (a B8 role missing)" "$RC" 1
+has "the missing B8 role is named" "| ❌ **FAIL** | missing: run.admin." "$SUM"
+hasnot "and the release-guide role is not called extra there" "extra: secretmanager" "$SUM"
+
 echo "5. A permission name Google does not know: tested one by one"
 mkdir -p "$T/invalid"
 echo "cloudsql.users.create" >"$T/invalid/invalid.txt"

@@ -44,6 +44,11 @@ B8_ROLES=(
   roles/run.admin roles/artifactregistry.admin roles/cloudscheduler.admin roles/firebaseauth.admin
   roles/monitoring.alertPolicyEditor roles/monitoring.notificationChannelEditor
 )
+# Release guide Part 1 block 3 gives the deploy account one more project role after job 2. With it,
+# "firebase deploy" can see that the function secrets exist; it cannot read one. Expected once the owner
+# has done that block; until then the section "Permissions the release pipeline will need" lists the gap.
+# Any other role beyond B8 is still a FAIL.
+RILIS_ROLES=(roles/secretmanager.viewer)
 
 # B6 / C4: services switched on.
 SERVICES=(
@@ -540,14 +545,19 @@ check_roles_policy() {
   local have
   have="$(jq -r --arg m "serviceAccount:${SA_EMAIL}" \
     '[.bindings[]? | select((.members // []) | index($m)) | .role + (if .condition then " (with condition)" else "" end)] | unique | .[]' "$WORK/resp")"
-  local missing=() extra=() r
+  local missing=() extra=() plus=() r
   for r in "${B8_ROLES[@]}"; do grep -qxF "$r" <<<"$have" || missing+=("${r#roles/}"); done
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    printf '%s\n' "${B8_ROLES[@]}" | grep -qxF "$r" || extra+=("${r#roles/}")
+    printf '%s\n' "${B8_ROLES[@]}" | grep -qxF "$r" && continue
+    if printf '%s\n' "${RILIS_ROLES[@]}" | grep -qxF "$r"; then plus+=("${r#roles/}"); else extra+=("${r#roles/}"); fi
   done <<<"$have"
   if [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ]; then
-    row PASS "$c" "exactly the ${#B8_ROLES[@]} roles of B8"
+    if [ ${#plus[@]} -eq 0 ]; then
+      row PASS "$c" "exactly the ${#B8_ROLES[@]} roles of B8"
+    else
+      row PASS "$c" "the ${#B8_ROLES[@]} roles of B8, and ${plus[*]} (release guide Part 1 block 3)"
+    fi
   else
     row FAIL "$c" "${missing[*]:+missing: ${missing[*]}. }${extra[*]:+extra: ${extra[*]}}"
   fi

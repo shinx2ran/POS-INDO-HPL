@@ -646,6 +646,21 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
   the test nota (80).
 - [x] The owner's answer of 25 Dec: the shop is open until 31 Dec, closed on 1 and 2 Jan, opens again on 3 Jan (as the
   runbook assumed).
+- [x] Practice release from the default branch at 26d58ba (Fri 25 Dec, 05:31 to 05:50 WIB, run 51678779500, on the owner's
+  "run now"): the tests on PostgreSQL 16 and 18 and every step of the practice job passed.
+- [ ] The first production release. Approved by the owner on Fri 25 Dec about 06:20 WIB ("start production release"); the
+  builder starts it at 18:00 WIB that day (a reminder is set), never in store hours, never with the emergency switch, never
+  as a Re-run. Pre-flight of 25 Dec, all read-only:
+  - Cek kesehatan for `produksi` (run 51686425743): no FAIL. It shows that release guide Part 1 is NOT done for
+    `kasir-toko-ih` (no `pos-fungsi`, the build account lacks its role, the deploy account cannot see the secrets). Until the
+    owner has done it, the release stops at "One-time setup in place". The builder runs the check again shortly before 18:00
+    and does not start the release while Part 1 is missing.
+  - "Users cannot create their own account" reads as still open on both projects (Google console, Authentication,
+    Settings, User actions). Runbook step 13 wants PASS on production before the staff accounts are made.
+  - Cek kesehatan for `latihan` (run 51686790133) ended red on a false alarm: the role that release guide Part 1 block 3
+    gives the deploy account (`secretmanager.viewer`) was reported as "extra". Fixed on the work branch with a test
+    (155 checks of `npm run uji:cek-kesehatan` pass). GitHub runs the check from the default branch, so production's
+    check shows the same false alarm after Part 1 until that fix is there.
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
   run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
 - [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.
