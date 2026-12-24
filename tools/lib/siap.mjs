@@ -103,7 +103,14 @@ const SQL_FAKTA = `
          -- [rev 3.56] what is neither an opening load nor of a nota or a purchase: 'penyesuaian' and 'opname'
          (SELECT count(*)::int FROM mutasi_stok m WHERE m.toko_id = t.id AND m.tanggal < $6::date
              AND m.jenis <> 'saldo_awal' AND m.nota_id IS NULL AND m.baris_pembelian_id IS NULL) AS koreksi_stok,
-         (SELECT count(*)::int FROM nota_ditahan d WHERE d.toko_id = t.id AND d.status = 'ditahan' AND tanggal_wib(d.dibuat_pada) < $6::date) AS nota_ditahan
+         (SELECT count(*)::int FROM nota_ditahan d WHERE d.toko_id = t.id AND d.status = 'ditahan' AND tanggal_wib(d.dibuat_pada) < $6::date) AS nota_ditahan,
+         -- [rev 3.56] (k7A-1) a count that has not ended, whatever its date (kejadian_opname.opname_akhir, set on 'disetujui' and 'dibatalkan' only)
+         (SELECT count(*)::int FROM stok_opname o WHERE o.toko_id = t.id
+             AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = o.id)) AS opname_terbuka,
+         (SELECT count(*)::int FROM stok_opname o WHERE o.toko_id = t.id AND o.jenis = 'awal'
+             AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = o.id)) AS opname_awal_terbuka,
+         -- [rev 3.56] (k7A-8) a debt paid later (a nota tempo or an opening debt) before the shop has sold anything
+         (SELECT count(*)::int FROM pembayaran p WHERE p.toko_id = t.id AND p.jenis = 'pelunasan' AND p.tanggal < $6::date) AS pelunasan_dini
     FROM toko t WHERE t.id = $1::uuid`;
 
 /**
@@ -175,6 +182,11 @@ function barisToko(kode, mode, hari, hariAwal, t, f) {
   if (f.stok_awal && f.stok_berisi === 0) {
     tambah("stok_awal", kode === "CV", `Opening stock batches with rows: 0 (a batch is loaded, but empty: the CV opens without stock); ${barangStok}`,
       "The opening stock batch of the second store is empty");
+  } else if (kode === "TOKO2" && f.stok_berisi > 0 && f.barang > 0 && f.barang_stok === 0) {
+    // [rev 3.56] (k7A-7) a half load is a plain count (above), but none at all is never right here: the second store holds all
+    // the old stock and blocks selling below zero, so not one item could be sold. In every mode: the rehearsal sells from it too.
+    tambah("stok_awal", false, "", `Opening stock batches with rows: ${f.stok_berisi}, but ${barangStok}: the second store blocks selling below zero, so nothing could be sold. `
+      + "If the items were switched off by mistake, switch them on in Barang; otherwise report it to the builder");
   } else {
     tambah("stok_awal", f.stok_awal, f.stok_berisi > 1
       ? `Reminder: opening stock batches with rows: ${f.stok_berisi}; ${barangStok} (right only if each batch is a count of its own, such as a late count sheet; if the same stock was loaded twice: ${KOSONGKAN})`
@@ -237,6 +249,14 @@ function barisToko(kode, mode, hari, hariAwal, t, f) {
       : `Reminder: stock movements by an adjustment or a stock count dated before the first selling day: ${f.koreksi_stok} (right only if they correct the real stock; otherwise rehearsal data was not emptied)`, "");
     tambah("nota_ditahan", true, f.nota_ditahan === 0 ? "No held nota from before the first selling day is still waiting"
       : `Reminder: held notas from before the first selling day that are still waiting: ${f.nota_ditahan} (if they are tests, press Buang in Nota ditahan)`, "");
+    // [rev 3.56] (k7A-1) a reminder only: the real opening count may still wait for its approval. A count left open blocks the
+    // next one, and approving a test count of kind 'stok' on the first selling day would change the stock that was just loaded
+    tambah("opname_terbuka", true, f.opname_terbuka === 0 ? "No stock count is waiting to be approved or cancelled"
+      : `Reminder: stock counts that are neither approved nor cancelled: ${f.opname_terbuka}, of which opening counts: ${f.opname_awal_terbuka} `
+        + "(no new count can be started until each is finished. A test count is cancelled in Stok opname, never approved: approving it can change the stock)", "");
+    // [rev 3.56] (k7A-8) a reminder only: a customer may really pay an old debt on 1 or 2 January. A payment cannot be taken back in the app
+    tambah("pelunasan_dini", true, f.pelunasan_dini === 0 ? "No debt payment is dated before the first selling day"
+      : `Reminder: debt payments dated before the first selling day: ${f.pelunasan_dini} (right only if a customer really paid; a test payment makes a real debt look paid: then ${KOSONGKAN})`, "");
     tambah("sesi_terbuka", true, f.sesi_terbuka === 0 ? "No drawer of an earlier day is still open"
       : `Reminder: the drawer of an earlier day is still open (drawers: ${f.sesi_terbuka}): close it in Kas harian before the first sale. Until it is closed every cash sale is refused, also the first one of the first selling day`, "");
   }

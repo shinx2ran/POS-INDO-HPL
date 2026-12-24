@@ -165,7 +165,7 @@ describe("a ready database", () => {
       const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: HARI });
       const bersama = ["toko", "mulai_jual", "nama_nota", "alamat_telepon", "pajak", "barang", "satuan", "harga", "harga_nol", "stok_awal", "modal_awal", "piutang_awal",
         "kasir", "pemilik", "pin", "pajak_awal", "batch_gladi", "sesi_lama", "nota_lama", "nota_uji", "pembelian_lama", "stok_dini",
-        "teks_nota", "stok_minus", "koreksi_stok", "nota_ditahan", "sesi_terbuka"];
+        "teks_nota", "stok_minus", "koreksi_stok", "nota_ditahan", "sesi_terbuka", "opname_terbuka", "pelunasan_dini"];
       const kunci = (t) => h.baris.filter((b) => b.toko === t).map((b) => b.kunci).sort();
       assert.deepEqual(kunci("CV"), [...bersama, "npwp"].sort());
       assert.deepEqual(kunci("TOKO2"), [...bersama, "kembaran"].sort());
@@ -592,9 +592,9 @@ describe("leftovers and settings that only a count can show", () => {
       const dua = await periksa(k);
       siapDengan(dua, ["TOKO2:stok_awal"]);
       assert.match(teksBaris(dua, "TOKO2", "stok_awal"), /^Reminder: opening stock batches with rows: 2; active items with opening stock: 1 of 2 \(right only if/);
-      // an item that is switched off is in neither number
+      // an item that is switched off is in neither number ([rev 3.56] (k7A-7) and with none left in stock the row is BELUM, see below)
       await paksa(k, "UPDATE barang SET aktif = false WHERE kode = 'UJI-T2'");
-      assert.match(teksBaris(await periksa(k), "TOKO2", "stok_awal"), /active items with opening stock: 0 of 1 /);
+      assert.match(teksBaris(await periksa(k), "TOKO2", "stok_awal"), /active items with opening stock: 0 of 1: /);
     });
   });
 
@@ -657,6 +657,91 @@ describe("leftovers and settings that only a count can show", () => {
       const n = await periksa(k);
       siapDengan(n, []);
       assert.equal(teksBaris(n, "CV", "nota_ditahan"), "No held nota from before the first selling day is still waiting");
+    });
+  });
+
+  it("[rev 3.56] (k7A-1) a stock count left open after the real load is a reminder with the count until it is cancelled; an approved or cancelled one is not", async () => {
+    await denganUbahan("opname", null, async (k) => {
+      const tenang = await periksa(k);
+      assert.equal(teksBaris(tenang, "TOKO2", "opname_terbuka"), "No stock count is waiting to be approved or cancelled");
+      const s = await satuanDari(k, "UJI-T2");
+      const o = await aksiPada(k, TOKO2, "mulai_opname", { versi: 1, jenis: "stok", lengkap: true, area: ["Rak A"], judul: "Coba hitung" }, "2027-01-01T04:00:00Z");
+      const id = o.data.stok_opname.id;
+      // open, still being counted
+      let h = await periksa(k);
+      siapDengan(h, ["TOKO2:opname_terbuka"]);
+      assert.match(teksBaris(h, "TOKO2", "opname_terbuka"), /^Reminder: stock counts that are neither approved nor cancelled: 1, of which opening counts: 0 \(/);
+      assert.equal(teksBaris(h, "CV", "opname_terbuka"), "No stock count is waiting to be approved or cancelled"); // the other store's row is its own
+      // counting closed, not decided: the state the checker found, on the first selling day too
+      await aksiPada(k, TOKO2, "kirim_hitung_pc", { versi: 1, stok_opname_id: id, baris: [{ barang_id: s.barang_id, qty: "3", area: "Rak A" }] }, "2027-01-01T04:10:00Z");
+      await aksiPada(k, TOKO2, "tutup_hitung_opname", { versi: 1, stok_opname_id: id, buka_lagi: false }, "2027-01-01T04:20:00Z");
+      for (const hari of [HARI, "2027-01-03"]) {
+        h = await periksa(k, hari);
+        siapDengan(h, ["TOKO2:opname_terbuka"]);
+        assert.match(teksBaris(h, "TOKO2", "opname_terbuka"), /: 1, of which opening counts: 0 \(no new count can be started until each is finished\. A test count is cancelled in Stok opname, never approved: approving it can change the stock\)$/);
+      }
+      // cancelled, as the row says: gone, and the stock is as loaded
+      await aksiPada(k, TOKO2, "batalkan_opname", { versi: 1, stok_opname_id: id, alasan: "Hanya coba" }, "2027-01-02T04:00:00Z");
+      h = await periksa(k);
+      siapDengan(h, []);
+      assert.equal(teksBaris(h, "TOKO2", "opname_terbuka"), "No stock count is waiting to be approved or cancelled");
+      assert.equal((await k.query("SELECT _stok_pada($1, 'infinity')::text AS s", [s.barang_id])).rows[0].s, "10.000");
+    });
+  });
+
+  it("[rev 3.56] (k7A-1) an opening count that waits is named apart in the same reminder", async () => {
+    await denganUbahan("opname_awal", null, async (k) => {
+      await aksiPada(k, CV, "mulai_opname", { versi: 1, jenis: "awal", lengkap: true, area: ["Gudang"], judul: "Hitung awal" }, "2027-01-01T04:00:00Z");
+      const h = await periksa(k);
+      siapDengan(h, ["CV:opname_terbuka"]);
+      assert.match(teksBaris(h, "CV", "opname_terbuka"), /^Reminder: stock counts that are neither approved nor cancelled: 1, of which opening counts: 1 \(/);
+    });
+  });
+
+  it("[rev 3.56] (k7A-8) a payment of an opening debt before the first selling day is a reminder with the count; one on the first selling day is not counted", async () => {
+    await denganUbahan("pelunasan", null, async (k) => {
+      await aksiPada(k, CV, "muat_saldo_awal", { versi: 1, jenis: "piutang_awal", nomor_batch: "BATCH-UJI-P", berkas_sha256: "e1".repeat(32), tanggal: "2027-01-01",
+        jumlah_baris: 1, total_nilai: 750000, baris: [{ no: 1, kode_pelanggan: "PLG-A", nomor_asal: "UJI-1", tanggal_asal: "2026-12-01", jatuh_tempo: "2026-12-31", jumlah: 750000 }] }, "2027-01-01T03:00:00Z");
+      const tenang = await periksa(k);
+      assert.equal(teksBaris(tenang, "CV", "pelunasan_dini"), "No debt payment is dated before the first selling day");
+      const p = (await k.query("SELECT id FROM piutang_awal")).rows[0].id;
+      await aksiPada(k, CV, "terima_pembayaran_tempo", { versi: 1, piutang_awal_id: p, metode: "transfer", jumlah: 250000, referensi: "COBA" }, "2027-01-01T05:00:00Z");
+      let h = await periksa(k);
+      siapDengan(h, ["CV:pelunasan_dini"]);
+      assert.match(teksBaris(h, "CV", "pelunasan_dini"), /^Reminder: debt payments dated before the first selling day: 1 \(right only if a customer really paid; a test payment makes a real debt look paid/);
+      assert.equal(teksBaris(h, "TOKO2", "pelunasan_dini"), "No debt payment is dated before the first selling day");
+      // a real payment on the first selling day itself is ordinary business
+      await aksiPada(k, CV, "terima_pembayaran_tempo", { versi: 1, piutang_awal_id: p, metode: "transfer", jumlah: 250000, referensi: "ASLI" }, "2027-01-03T03:00:00Z");
+      h = await periksa(k, "2027-01-03");
+      assert.match(teksBaris(h, "CV", "pelunasan_dini"), /^Reminder: debt payments dated before the first selling day: 1 \(/);
+    });
+  });
+
+  it("[rev 3.56] (k7A-7) the second store's opening stock lies only on items that are switched off: BELUM, in the rehearsal too; one active item in stock is enough", async () => {
+    await denganUbahan("stok_mati", null, async (k) => {
+      await aksiPada(k, TOKO2, "simpan_barang", { versi: 1, barang: { id: null, kode: "UJI-T3", nama: "Kuas Uji Tiga", kategori: "Uji", satuan_dasar: "buah" }, satuan: [{ id: null, satuan: "buah", isi: "1" }] });
+      await aksiPada(k, TOKO2, "ubah_harga", { versi: 1, harga: [{ satuan_jual_id: (await satuanDari(k, "UJI-T3")).id, tingkat: "standar", harga: 30000 }] });
+      assert.deepEqual(belum(await periksa(k)), []); // a new item without stock beside one in stock: a plain count
+      await paksa(k, "UPDATE barang SET aktif = false WHERE kode = 'UJI-T2'");
+      const h = await periksa(k);
+      assert.deepEqual(belum(h), ["TOKO2:stok_awal"]);
+      assert.match(teksBaris(h, "TOKO2", "stok_awal"), /^Opening stock batches with rows: 1, but active items with opening stock: 0 of 1: the second store blocks selling below zero, so nothing could be sold\./);
+      assert.match(h.akhir, /^BELUM SIAP \(1 rows\)$/);
+      tanpaRahasia(JSON.stringify(h));
+      // what the row warns of: the only active item cannot be sold
+      await aksiPada(k, TOKO2, "buka_sesi_kas", { versi: 1, modal_awal: MODAL }, PAGI).catch(() => {});
+      await assert.rejects(aksiPada(k, TOKO2, "simpan_nota", notaTunai(await satuanDari(k, "UJI-T3")), PAGI), /STOK_TIDAK_CUKUP/);
+      // the CV opens without stock by decision 326: the same picture there is not judged
+      assert.ok(!belum(h).includes("CV:stok_awal"));
+      await paksa(k, "UPDATE barang SET aktif = true WHERE kode = 'UJI-T2'");
+      assert.deepEqual(belum(await periksa(k)), []);
+    });
+    await denganUbahan("stok_mati_gladi", [`UPDATE toko SET nama_nota = '${NAMA_NOTA_GLADI}', mulai_jual = '2026-11-20'`, "UPDATE pengaturan_pajak SET berlaku_mulai = '2026-11-20'",
+      "UPDATE batch_saldo_awal SET nomor_batch = CASE jenis WHEN 'stok' THEN 'GLADI-STOK-1' ELSE 'GLADI-1' END",
+      "INSERT INTO barang SELECT (jsonb_populate_record(b, jsonb_build_object('id', gen_random_uuid(), 'kode', 'UJI-T9', 'kode_kunci', 'uji-t9'))).* FROM barang b WHERE b.kode = 'UJI-T2'",
+      "UPDATE barang SET aktif = false WHERE kode = 'UJI-T2'"], async (k) => {
+      const h = await periksaSiap(k, { lingkungan: "lokal", hariIni: "2026-12-28" });
+      assert.ok(belum(h).includes("TOKO2:stok_awal"), JSON.stringify(belum(h)));
     });
   });
 
