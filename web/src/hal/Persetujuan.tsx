@@ -780,13 +780,13 @@ export function HalPersetujuan() {
               </div>
             ) : (
               <div className="mt-2">
-                {/* [rev 3.56] as the phone decision: not sent for a request that is gone, or while whom it is about is still being read (here a
-                    refusal waits too, at most BATAS_BACA_MS: FormPin cannot hold back its approval alone) */}
+                {/* [rev 3.56] as the phone decision: nothing is sent for a request that is gone, and no approval while whom it is about is
+                    still being read (at most BATAS_BACA_MS); a refusal does not wait */}
                 {hilang ? <p className="text-sm font-semibold text-amber-900">{TEKS_HILANG}</p>
                   : dibaca && pin?.id === p.id ? <p className="text-sm font-semibold text-amber-900">Tunggu: data {dibaca.jenis} permintaan ini masih dibaca.</p> : null}
                 {pin?.id === p.id ? (
-                  <fieldset disabled={hilang || !!dibaca}>
-                    <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} onSelesai={(keputusan) => { setPin((x) => (x?.id === p.id ? null : x)); hitungUlang(); tercatat({ p, keputusan, dilihat: pin.dilihat }); }} />
+                  <fieldset disabled={hilang}>
+                    <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} setujuNonaktif={!!dibaca} onSelesai={(keputusan) => { setPin((x) => (x?.id === p.id ? null : x)); hitungUlang(); tercatat({ p, keputusan, dilihat: pin.dilihat }); }} />
                   </fieldset>
                 ) : <Tombol varian="kedua" disabled={hilang} onClick={() => setPin({ id: p.id, dilihat: tampak })}>Putuskan dengan PIN</Tombol>}
               </div>

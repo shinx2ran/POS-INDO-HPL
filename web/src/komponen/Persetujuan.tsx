@@ -39,9 +39,12 @@ export const JENIS_HANYA_PEMILIK: ReadonlySet<string> = new Set(["pembelian", "p
 
 export const PESAN_PIN_TERKUNCI = "Terlalu banyak salah PIN. Coba lagi dalam 15 menit.";
 
-/** Decide one request with an approver's PIN at the till. */
-export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
-  toko: string; permintaanId: string; jenisAksi: string; onSelesai: (keputusan: "disetujui" | "ditolak") => void;
+/**
+ * Decide one request with an approver's PIN at the till.
+ * [rev 3.56] `setujuNonaktif`: whom the request is about is still being read, so it cannot be approved yet; refusing needs no name.
+ */
+export function FormPin({ toko, permintaanId, jenisAksi, setujuNonaktif = false, onSelesai }: {
+  toko: string; permintaanId: string; jenisAksi: string; setujuNonaktif?: boolean; onSelesai: (keputusan: "disetujui" | "ditolak") => void;
 }) {
   const hanyaPemilik = JENIS_HANYA_PEMILIK.has(jenisAksi);
   const { adapter } = useApp();
@@ -63,6 +66,7 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
   }, [adapter, toko, hanyaPemilik]);
 
   const putuskan = async (keputusan: "disetujui" | "ditolak") => {
+    if (keputusan === "disetujui" && setujuNonaktif) return;   // here too, not only on the button: no press gets past it
     setPesan(null);
     setTolak(null);
     if (!uid) return setPesan("Pilih nama penyetuju");
@@ -103,7 +107,7 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       <PesanTolak jawaban={tolak} />
       <div className="flex gap-2">
-        <Tombol disabled={sibuk} onClick={() => putuskan("disetujui")}>Setujui</Tombol>
+        <Tombol disabled={sibuk || setujuNonaktif} onClick={() => putuskan("disetujui")}>Setujui</Tombol>
         <Tombol varian="bahaya" disabled={sibuk} onClick={() => putuskan("ditolak")}>Tolak</Tombol>
       </div>
     </div>
@@ -112,10 +116,20 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
 
 const MODAL = '[role="dialog"][aria-modal="true"]';
 const BISA_FOKUS = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+/**
+ * The dark area beside the open quick Kasir panel (Kerangka): a press on it closes the panel. It belongs to the panel, not to the page behind
+ * the dialog, holds nothing that can be changed, and is there only while the panel is open, so it is never made inert.
+ */
+const LATAR_PANEL = ".kasir-cepat-latar";
 /** Kasir stays mounted, with its dialog, under the other pages. */
 const tampak = (el: Element): boolean => el.closest("[hidden]") === null;
-/** Another modal dialog on show (the screen lock); one that holds `el` (the quick Kasir panel) is not another. */
-const adaModalLain = (el: Element): boolean => [...document.querySelectorAll(MODAL)].some((x) => x !== el && !x.contains(el) && tampak(x));
+/**
+ * Another modal dialog on show (the screen lock); one that holds `el` (the quick Kasir panel) is not another.
+ * [rev 3.56] Nor is one in an inert part of the page (the page's own approval behind the panel): it can take no focus and no key. The screen
+ * lock is never in such a part.
+ */
+const adaModalLain = (el: Element): boolean => [...document.querySelectorAll(MODAL)]
+  .some((x) => x !== el && !x.contains(el) && tampak(x) && x.closest("[inert]") === null);
 
 /**
  * [rev 3.56] Nothing behind the open dialog can be reached or changed: what is approved is what the caller sends. While it is on show the
@@ -147,7 +161,7 @@ function useKunciHalaman(ref: RefObject<HTMLDivElement | null>, tutup: () => voi
     const tandai = () => {
       for (let n: Element = el; n.parentElement && n.parentElement !== document.documentElement; n = n.parentElement) {
         for (const s of n.parentElement.children) {
-          if (s === n || s.tagName === "SCRIPT" || s.hasAttribute("inert") || s.matches(MODAL) || s.querySelector(MODAL)) continue;
+          if (s === n || s.tagName === "SCRIPT" || s.hasAttribute("inert") || s.matches(LATAR_PANEL) || s.matches(MODAL) || s.querySelector(MODAL)) continue;
           s.setAttribute("inert", "");
           ditandai.push(s);
         }

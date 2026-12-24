@@ -53,7 +53,7 @@ async function kasKeluar(u: U) {
   return dialog();
 }
 /** A discount of 50.000 in Kasir that needs an approval: its dialog. */
-async function diskonKasir(u: U) {
+async function diskonKasir(u: U, dialognya: () => Promise<HTMLElement> = dialog) {
   const cari = await screen.findByRole("textbox", { name: "Cari barang" });
   await waitFor(() => expect(screen.queryByText("Memuat katalog…")).toBeNull());
   await u.type(cari, "hpl putih");
@@ -62,7 +62,7 @@ async function diskonKasir(u: U) {
   await screen.findAllByTestId("baris-keranjang");
   await u.type(kotak("Diskon nota"), "50000");
   await u.click(await screen.findByRole("button", { name: "Diskon: perlu persetujuan" }));
-  return dialog();
+  return dialognya();
 }
 /** The request sent, the senior's name chosen and the PIN typed: only Setujui is still to be pressed. */
 async function sampaiPin(u: U, d: HTMLElement, [uid, pin]: [string, string] = ["uid-senior-1", "111111"]) {
@@ -372,5 +372,114 @@ describe("the screen lock over the dialog", () => {
     await dialog();
     expect(document.activeElement).toBe(sandi);
     expect(sandi.closest("[inert]")).toBeNull();
+  });
+});
+
+describe("the approval dialog beside the quick Kasir panel", () => {
+  const panel = () => screen.queryByRole("dialog", { name: "Kasir cepat" });
+  const dialogPanel = () => within(panel()!).findByRole("dialog", { name: "Persetujuan" });
+  const dialogHalaman = () => waitFor(() => {
+    const d = document.querySelector<HTMLElement>('main [role="dialog"][aria-label="Persetujuan"]');
+    expect(d).not.toBeNull();
+    return d!;
+  });
+  const fokusDi = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
+  const terkunci = (el: Element) => el.closest("[inert]") !== null;
+  const menu = () => document.getElementById("menu-samping")!;
+
+  /** Kas keluar 250.000 saved with its answer held back, and the quick Kasir opened meanwhile; `tiba` lets the refusal land. */
+  async function panelDulu(u: U) {
+    const a = await siap("/kas");
+    const asli = a.aksiSekali.bind(a);
+    let buka!: () => void;
+    const pintu = new Promise<void>((r) => { buka = r; });
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (...x) => { const j = await asli(...x); if (x[0] === "catat_kas_keluar") await pintu; return j as never; });
+    await screen.findByTestId("uang-seharusnya");
+    await u.click(screen.getByRole("button", { name: "Kas keluar" }));
+    await u.type(kotak("Jumlah"), "250000");
+    await u.type(kotak("Catatan kas"), "Beli lem");
+    await u.click(screen.getByRole("button", { name: "Simpan" }));
+    await u.keyboard("{F7}");
+    await waitFor(() => expect(panel()).not.toBeNull());
+    return { a, tiba: async () => { await act(async () => { buka(); }); return dialogHalaman(); } };
+  }
+  /** Tab goes round inside the panel's dialog while it asks for the reason. */
+  async function tabBerputar(u: U, d: HTMLElement) {
+    act(() => within(d).getByLabelText("Alasan").focus());
+    const lewat = [];
+    for (let i = 0; i < 4; i++) { await u.tab(); expect(dalam(d)).toBe(true); lewat.push(fokusDi()); }
+    expect(lewat).toEqual(["Minta persetujuan", "Batal", "Alasan", "Minta persetujuan"]);
+    await u.tab({ shift: true });
+    await u.tab({ shift: true });
+    expect([dalam(d), fokusDi()]).toEqual([true, "Batal"]);
+  }
+  /** The panel is closed: the page's own dialog has the focus and holds the whole page, and what it approves is what is sent. */
+  async function giliranHalaman(u: U, a: AdapterPalsu, d: HTMLElement) {
+    await waitFor(() => expect(panel()).toBeNull());
+    await waitFor(() => expect(dalam(d)).toBe(true));
+    expect(terkunci(d)).toBe(false);
+    expect([kotak("Jumlah"), menu(), screen.getByRole("button", { name: "Buka Kasir cepat" })].map(terkunci)).toEqual([true, true, true]);
+    await u.keyboard("{F7}");
+    expect(panel()).toBeNull();
+    await sampaiPin(u, d);
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText("Kas keluar dicatat")).toBeTruthy();
+    expect(log(a, "catat_kas_keluar").map((m) => m.jumlah)).toEqual([250_000, 250_000]);
+    expect(semuaInert()).toEqual([]);
+  }
+
+  it("the page's dialog lands behind the panel's: the panel's keeps its Tab and its Esc, the page's waits until the panel is closed", async () => {
+    const u = userEvent.setup();
+    const { a, tiba } = await panelDulu(u);
+    const dPanel = await diskonKasir(u);
+    const dHal = await tiba();
+    // both say they are modal, but the page's own lies in the inert part of the page
+    expect([dHal, dPanel].map((d) => [d.getAttribute("aria-modal"), terkunci(d)])).toEqual([["true", true], ["true", false]]);
+    expect([kotak("Diskon nota"), kotak("Jumlah"), menu()].map(terkunci)).toEqual([true, true, true]);
+    await tabBerputar(u, dPanel);
+    // a focus that lands behind it comes back, also from the page's dialog
+    act(() => within(dHal).getByLabelText("Alasan").focus());
+    expect(dalam(dPanel)).toBe(true);
+    // Esc with the focus on the page closes the panel's dialog, and only that one
+    act(() => (document.activeElement as HTMLElement).blur());
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(within(panel()!).queryByRole("dialog", { name: "Persetujuan" })).toBeNull());
+    expect(dHal.isConnected).toBe(true);
+    // the cart is free, and the page's dialog still stands down for the panel
+    expect([kotak("Diskon nota"), kotak("Jumlah")].map(terkunci)).toEqual([false, true]);
+    act(() => kotak("Diskon nota").focus());
+    await u.tab();
+    expect([panel()!.contains(document.activeElement), dalam(dHal)]).toEqual([true, false]);
+    await u.click(within(panel()!).getByRole("button", { name: "Tutup" }));
+    await giliranHalaman(u, a, dHal);
+  });
+
+  it("the panel's dialog opens while the page's already waits behind it: it gets the first focus and the Tab cycle", async () => {
+    const u = userEvent.setup();
+    const { a, tiba } = await panelDulu(u);
+    const dHal = await tiba();
+    // the panel is another modal on show for the page's dialog: it takes neither the focus nor the keys
+    expect([panel()!.contains(document.activeElement), dalam(dHal)]).toEqual([true, false]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    await u.keyboard("{Escape}");
+    expect([panel() !== null, dHal.isConnected]).toEqual([true, true]);
+    const dPanel = await diskonKasir(u, dialogPanel);
+    expect(document.activeElement).toBe(within(dPanel).getByLabelText("Alasan"));
+    await tabBerputar(u, dPanel);
+    await u.click(within(dPanel).getByRole("button", { name: "Batal" }));
+    await waitFor(() => expect(dPanel.isConnected).toBe(false));
+    expect([panel() !== null, dalam(dHal)]).toEqual([true, false]);
+    await u.click(within(panel()!).getByRole("button", { name: "Tutup" }));
+    await giliranHalaman(u, a, dHal);
+  });
+
+  it("the page's dialog lands behind the panel: a press on the dark area beside the panel still closes it, and then the page is held as ever", async () => {
+    const u = userEvent.setup();
+    const { a, tiba } = await panelDulu(u);
+    const dHal = await tiba();
+    const latar = document.querySelector(".kasir-cepat-latar")!;
+    expect([latar, kotak("Jumlah"), menu()].map(terkunci)).toEqual([false, true, true]);
+    await u.click(latar);
+    await giliranHalaman(u, a, dHal);
   });
 });

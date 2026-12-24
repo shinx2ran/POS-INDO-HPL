@@ -944,11 +944,11 @@ describe("/persetujuan: whom the replacement nota of a Koreksi is for", () => {
     await detak();
     await u.click(await within(kartu("r1")).findByRole("button", { name: "Putuskan dengan PIN" }));
     expect(kartu("r1").textContent).toContain("Tunggu: data nota lama permintaan ini masih dibaca.");
-    expect(kartu("r1").querySelector("fieldset")!.disabled).toBe(true);
+    expect(tombol("r1", "Setujui").disabled).toBe(true);
     await act(async () => { jawab({ id: "n-lama", pelanggan_id: PELANGGAN_UMUM_ID, pembeli: { nama: "Umum" } } as never); });
     expect(angka("r1")).toMatchObject({ [LABEL]: "Umum" });
     expect(kartu("r1").textContent).not.toContain("Tunggu:");
-    expect(kartu("r1").querySelector("fieldset")!.disabled).toBe(false);
+    expect(tombol("r1", "Setujui").disabled).toBe(false);
   });
 });
 
@@ -1360,6 +1360,55 @@ describe("/persetujuan: a side read that never answers", () => {
     expect(kartu("r1").textContent).not.toContain("Tunggu:");
     expect(tombol("r1", "Setujui").matches(":disabled")).toBe(false);
     expect(tombol("r1", "Tolak").matches(":disabled")).toBe(false);
+  });
+
+  /** the owner's own tempo request with its PIN form filled in, the customer never read */
+  const pinTempo = async (u: U) => {
+    const g = gantung();
+    const x = await buka([diskon("r2")], (a) => { vi.spyOn(a, "pelangganById").mockImplementation(g.f); });
+    const saya = (await x.a.siapaSaya())!.uid;
+    x.isi.daftar = [minta({ id: "r1", jenisAksi: "tempo_lewat", dimintaOleh: saya, nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 0, limit: 5_000_000 } })];
+    await detak();
+    const f = within(kartu("r1"));
+    await u.click(f.getByRole("button", { name: "Putuskan dengan PIN" }));
+    await waitFor(() => expect((f.getByLabelText("Penyetuju") as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    await u.selectOptions(f.getByLabelText("Penyetuju"), saya);
+    await u.type(f.getByLabelText("PIN penyetuju"), "123456");
+    await u.type(f.getByLabelText("Catatan penyetuju"), "catatan contoh");
+    return { ...x, f, baca: g.baca, isian: () => ["PIN penyetuju", "Catatan penyetuju"].map((l) => (f.getByLabelText(l) as HTMLInputElement).value) };
+  };
+  const nonaktif = () => (["Setujui", "Tolak"] as const).map((n) => tombol("r1", n).matches(":disabled"));
+  const TUNGGU = "Tunggu: data pelanggan permintaan ini masih dibaca.";
+
+  it("the PIN form: a refusal is sent at once while the customer is being read", async () => {
+    const u = userEvent.setup();
+    const { f, putus, isian } = await pinTempo(u);
+    expect(f.queryByText(TUNGGU)).not.toBeNull();
+    expect(nonaktif()).toEqual([true, false]);
+    expect(isian()).toEqual(["123456", "catatan contoh"]);
+    await u.click(tombol("r1", "Tolak"));
+    await waitFor(() => expect(putus.mock.calls.map(([x]) => [x.permintaan_id, x.keputusan, x.cara, x.pin, x.catatan])).toEqual([["r1", "ditolak", "pin_di_kasir", "123456", "catatan contoh"]]));
+  });
+
+  it("the PIN form: no approval while the customer is being read, not even by a press that gets past the button; read, it is sent with what was typed", async () => {
+    const u = userEvent.setup();
+    const { f, putus, baca, isian } = await pinTempo(u);
+    // what the button would do, run without the button's own check (React keeps the props on the element)
+    const tekan = () => act(async () => {
+      const b = tombol("r1", "Setujui");
+      const kunci = Object.keys(b).find((k) => k.startsWith("__reactProps$"))!;
+      await (b as unknown as Record<string, { onClick: () => unknown }>)[kunci]!.onClick();
+    });
+    await u.click(tombol("r1", "Setujui"));
+    await tekan();
+    expect(putus).not.toHaveBeenCalled();
+    expect(nonaktif()).toEqual([true, false]);
+    expect(isian()).toEqual(["123456", "catatan contoh"]);
+    await act(async () => { baca[0]!.jawab(orang("Pelanggan Contoh")); });
+    expect(f.queryByText(TUNGGU)).toBeNull();
+    expect(nonaktif()).toEqual([false, false]);
+    await tekan();
+    await waitFor(() => expect(putus.mock.calls.map(([x]) => [x.permintaan_id, x.keputusan])).toEqual([["r1", "disetujui"]]));
   });
 
   it("leaving the page ends the limits of its reads", async () => {
