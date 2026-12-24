@@ -103,7 +103,7 @@ const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
  * [rev 3.56] The replay tool uses `baris` and `masalah` too, so what was added stands beside them: `tanpaNama`, the rows with a
  * QTY and a No Invoice or a date but no Nama SKU (`trx` or `input` null when it cannot be read), and `notaBerulang`, the
  * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so), and
- * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell read of it, a blank No Invoice too)
+ * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell of it, a blank No Invoice too)
  * -> how many times. A row above the headings with a date and a Nama SKU or a QTY is a sale that is not read: a problem.
  * @param {string} berkas
  */
@@ -113,7 +113,7 @@ export function bacaPenjualan(berkas) {
   const baris = [];
   const masalah = [];
   const tanpaNama = [];
-  /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell read of it -> how many times */
+  /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell of its row -> how many times */
   const garisNota = new Map();
   /** @type {Map<string, number[]>} a No Invoice (or none) and such a line -> its Excel rows */
   const garisSama = new Map();
@@ -132,7 +132,11 @@ export function bacaPenjualan(berkas) {
     const trx = waktuToqoo(r[k.trx], buku.date1904);
     const input = waktuToqoo(r[k.input], buku.date1904);
     const invoice = teks(r[k.inv]);
-    const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur])]);
+    // [rev 3.56] the whole row, also the columns that are not read: one item on two lines at two prices is no repeat
+    const sel = Array.from(r, teks);
+    Object.assign(sel, { [k.trx]: trx.ok ? trx.tampil : teks(r[k.trx]), [k.input]: input.ok ? input.tampil : teks(r[k.input]), [k.nama]: normNama(r[k.nama]) });
+    while (sel.length > 0 && !sel.at(-1)) sel.pop(); // blank cells at the end, which the file may or may not hold
+    const garis = JSON.stringify(sel);
     const kunciGaris = JSON.stringify([invoice, garis]);
     garisSama.set(kunciGaris, [...(garisSama.get(kunciGaris) ?? []), i + 1]);
     if (invoice) {
@@ -217,6 +221,8 @@ const HARI_SUSULAN = 14;
  * cannot be read): what is in Toqoo twice from the weeks before has nothing to do with the stock that is loaded.
  * [rev 3.56] In the load of a counted item whose twin is old stock, the pair's sales of the HARI_SUSULAN days before the first
  * count day are listed too: the old stock may have been counted in between, and its load then took them out.
+ * [rev 3.56] `penjualanTerakhir`: the last Tgl Input in the export; `hitunganSesudahEkspor`: the last count time when the export ends
+ * before it, else null: a sale after the export was made is not in it.
  * [rev 3.56] Listed, never taken out: every row of such a nota, a row that is in the file twice though its nota is not
  * (`barisBerulang`, from the first count day on; rows without a No Invoice are one nota per Tgl Input; NOTA_BERULANG_MAKS notas
  * of the two kinds together stop the load), a row of `tanpaNama`, and a name that Laporan Stok Aktual gives an ID/Kode SKU that
@@ -461,5 +467,8 @@ export function hitungPenjualan(o) {
   // a count day on which no line was typed or dated: the export may not cover it (a warning, not a stop)
   const hariAda = new Set(o.penjualan.baris.flatMap((b) => [b.trx.hari, b.input.hari]));
   const hariTanpaBaris = [...hariHitung].filter((d) => !hariAda.has(d)).sort();
-  return { dikurangi, didaftar, masalah, sebelum, hariLain, setelahHariTerakhir, kembarSebelum, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
+  const jual = [...o.penjualan.baris, ...tanpaNama].map((b) => b.input).filter((x) => x?.us).reduce((m, x) => (m === null || x.us > m.us ? x : m), null);
+  const hitunganAkhir = acuan.reduce((m, a) => (m === null || a.us > m.us ? a : m), null);
+  return { dikurangi, didaftar, masalah, sebelum, hariLain, setelahHariTerakhir, kembarSebelum, hariHitung: [...hariHitung].sort(), hariTanpaBaris,
+    penjualanTerakhir: jual?.tampil ?? null, hitunganSesudahEkspor: hitunganAkhir && !(jual?.us >= hitunganAkhir.us) ? hitunganAkhir.tampil : null };
 }

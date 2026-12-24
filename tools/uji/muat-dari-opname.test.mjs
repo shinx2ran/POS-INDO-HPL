@@ -405,9 +405,9 @@ describe("--hitung with the count-day sales: each row's Jam on --tanggal-hitung 
     assert.equal(h.status, 0, h.semua);
     const t = h.keluar;
     assert.match(t, /Hari hitung: 2026-11-27; jam hitung tiap baris dari kolom Jam/);
-    assert.match(t, /OPN-SKR: 10 - 2 = 8 {3}\(Penjualan!7\)\n/);
-    assert.match(t, /OPN-PLF: 30 - 1 = 29 {3}\(Penjualan!8\)\n/);
-    assert.match(t, /OPN-LEM: 20 - 12 = 8 {3}\(Penjualan!10\)\n/);
+    assert.match(t, /OPN-SKR: 10 - 2 = 8 [a-z]+ {3}\(Penjualan!7\)\n/);
+    assert.match(t, /OPN-PLF: 30 - 1 = 29 [a-z]+ {3}\(Penjualan!8\)\n/);
+    assert.match(t, /OPN-LEM: 20 - 12 = 8 [a-z]+ {3}\(Penjualan!10\)\n/);
     assert.match(t, /Penjualan!5: antara dua jam hitung \(2026-11-27 09:00 dan 2026-11-27 13:30\) - "Sekrup Uji" QTY 1/);
     assert.match(t, /Penjualan!6: sama menit dengan jam hitung \(2026-11-27 13:30\)/);
     assert.match(t, /Penjualan!9: sama menit dengan jam hitung \(2026-11-27 10:15\)/);

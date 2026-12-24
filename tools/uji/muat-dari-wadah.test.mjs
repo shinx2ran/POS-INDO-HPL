@@ -180,6 +180,10 @@ const KEMBAR_SEBELUM = (n) => `Sales rows of a twin item typed before its old st
 const LEMBAR_TERSEMBUNYI = (n) => `Hidden sheets of hitung.xlsx that were NOT read: ${n}${n > 0 ? ". Read the report." : ""}`;
 const BARIS_GANDA = (n) => `Count rows that are in the file twice (same item, quantity and time): ${n}${n > 0 ? ". Read the report." : ""}`;
 const SUDAH_PUNYA = (n) => `Items of this file that already have opening stock: ${n}${n > 0 ? ". Read the report." : ""}`;
+const JAM_ANGKA = (n) => `Count rows whose time is a bare number below 1 (0.45 = 10:48 as read; 00:45 if it was typed with a dot): ${n}${n > 0 ? ". Read the report." : ""}`;
+const JAM_DINI = (n) => `Count rows with a time before 06:00: ${n}${n > 0 ? ". Read the report." : ""}`;
+const EKSPOR_BERAKHIR = (n) => `Sales export ends before the last count time (1 = yes, 0 = no): ${n}${n > 0 ? ". Read the report." : ""}`;
+const INGAT = "Reminder: a late sheet is being loaded; items the first load sold out are not checked: see the report";
 const latihan = (jenis, toko, ...lain) => ["--lingkungan", "latihan", "--jenis", jenis, "--toko", toko, ...lain];
 
 const TABEL = ["batch_saldo_awal", "lapisan_stok", "mutasi_stok", "piutang_awal", "sesi_kas", "permintaan_aksi", "log_audit"];
@@ -381,7 +385,7 @@ describe("a load that is not what the owner meant", () => {
       "masuk/CV/laporan-stok-aktual.xlsx": buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ["TQ-1", "Plafon Zamrud", "btg"], ["TQ-2", "Lem Zamrud", "klg"]] }]) };
     const h = jalan(latihan("stok", "CV", "--tanggal-hitung", "2026-11-26"), isi);
     assert.equal(h.status, 0, h.publik + h.teks);
-    assert.ok(h.publik.includes(`\n${TOQOO_DUA}\n${LEMBAR_TIDAK_DIBACA(0)}\n${LEMBAR_TERSEMBUNYI(0)}\n${BARIS_GANDA(0)}\nSales rows taken out of the count: 0\nSales rows NOT taken out: 2. Read the report.\n${KEMBAR_SEBELUM(0)}\nResult: OK\n`), h.publik);
+    assert.ok(h.publik.includes(`\n${TOQOO_DUA}\n${LEMBAR_TIDAK_DIBACA(0)}\n${LEMBAR_TERSEMBUNYI(0)}\n${BARIS_GANDA(0)}\n${JAM_ANGKA(0)}\n${JAM_DINI(0)}\nSales rows taken out of the count: 0\nSales rows NOT taken out: 2. Read the report.\n${KEMBAR_SEBELUM(0)}\n${EKSPOR_BERAKHIR(0)}\nResult: OK\n`), h.publik);
     assert.doesNotMatch(h.publik, /sales after the count are taken out|Zamrud/);
     assert.match(h.teks, /Rp 272\.000/);
     // the count day left empty: the load tool refuses before it reads a sale, and no number is made up
@@ -738,7 +742,7 @@ fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw n
       "masuk/TOKO2/hitung.xlsx": buatXlsx([{ nama: "Hitung", baris: [HEADER_HITUNG, ["UJI-T2", null, 7]] }, { nama: "Gudang Zamrud", baris: [["Lampu Karangan", 3]] }, { nama: "Catatan 45", baris: [["x"]] }]) });
     assert.equal(h.status, 0, h.publik + h.teks);
     assert.ok(h.teks.includes(`\nLembar terlihat yang TIDAK dibaca: "Gudang Zamrud", "Catatan 45"\n${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}2\n`), h.teks);
-    assert.ok(h.publik.includes(`\n${LEMBAR_TIDAK_DIBACA(2)}\n${LEMBAR_TERSEMBUNYI(0)}\n${BARIS_GANDA(0)}\n${SUDAH_PUNYA(1)}\nResult: OK\nReport: `), h.publik);
+    assert.ok(h.publik.includes(`\n${LEMBAR_TIDAK_DIBACA(2)}\n${LEMBAR_TERSEMBUNYI(0)}\n${BARIS_GANDA(0)}\n${SUDAH_PUNYA(1)}\n${INGAT}\nResult: OK\nReport: `), h.publik);
     assert.doesNotMatch(h.publik, /zamrud|gudang|catatan|karangan|UJI-|Lembar/i);
   });
 
@@ -774,6 +778,19 @@ fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw n
     const salah = await tiruan(latihan("stok", "CV"), STOK, { muat: { kode: 0, laporan: [saldo.AWALAN_LEMBAR_TERSEMBUNYI, saldo.AWALAN_BARIS_GANDA, saldo.AWALAN_SUDAH_PUNYA_STOK]
       .flatMap((x) => [`  ${x}7`, `${x}7 Zamrud`, `${x}UJI-7`, x]).join("\n") } });
     assert.doesNotMatch(salah.publik, /Hidden|twice|already|Zamrud|UJI-/);
+  });
+
+  it("[rev 3.56] doubtful count times, a late sheet and an export that ends early: fixed lines and numbers only, whatever stands near them", async () => {
+    const lap = (a, b, c) => ["  Rak Zamrud!2: UJI-ZAMRUD, 0,45 dibaca 10:48", `${saldo.AWALAN_JAM_ANGKA}${a}`, "  Rak Zamrud!3: UJI-ZAMRUD, 2026-11-26 01:45", `${saldo.AWALAN_JAM_DINI}${b}`,
+      "Penjualan terakhir di ekspor: 2026-11-26 15:29:00", `${saldo.AWALAN_EKSPOR_BERAKHIR}${c}`, ...(a > 0 ? [saldo.TANDA_HABIS_TERJUAL] : []), "SELESAI: batch ZAMRUD-1 dimuat."].join("\n");
+    for (const [n, ingat] of [[[2, 3, 1], `${INGAT}\n`], [[0, 0, 0], ""]]) {
+      const h = await tiruan(latihan("stok", "CV", "--muat", "--stok-tambahan"), STOK, { muat: { kode: 0, laporan: lap(...n) } });
+      assert.ok(h.publik.includes(`\n${JAM_ANGKA(n[0])}\n${JAM_DINI(n[1])}\n${ingat}${EKSPOR_BERAKHIR(n[2])}\nResult: OK\nReport: `), h.publik);
+      assert.doesNotMatch(h.publik, /zamrud|15:29|01:45|2026-11/i);
+    }
+    // a line with anything behind the number, or the reminder inside another line, is not the tool's own
+    const salah = await tiruan(latihan("stok", "CV"), STOK, { muat: { kode: 0, laporan: [...[saldo.AWALAN_JAM_ANGKA, saldo.AWALAN_JAM_DINI, saldo.AWALAN_EKSPOR_BERAKHIR].flatMap((x) => [`  ${x}7`, `${x}7 Zamrud`]), `x ${saldo.TANDA_HABIS_TERJUAL}`].join("\n") } });
+    assert.doesNotMatch(salah.publik, /Count rows|Reminder|export ends|Zamrud/);
   });
 
   it("[rev 3.56] only the load tool's closing line says that a load is done or that there was no row to load", async () => {

@@ -16,8 +16,8 @@ import { HEADER_HITUNG, TOKO_ID, UID, berkasBarang, buatXlsx, dbDunia, salinDb, 
 
 const H1 = "2026-11-26"; // the count day (WIB)
 const H2 = "2026-11-27";
-// one selling unit each, so QTY is in base units
-const BARANG = [["SAP-A", "Plafon Sap Uji"], ["SAP-B", "Lem Sap Uji"], ["SAP-C", "Lis Sap Uji"]];
+// one selling unit each, so QTY is in base units; SAP-D has a dus of 15 as well
+const BARANG = [["SAP-A", "Plafon Sap Uji"], ["SAP-B", "Lem Sap Uji"], ["SAP-C", "Lis Sap Uji"], ["SAP-D", "Papan Sap Uji"]];
 const JUDUL = ["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"];
 let db;
 let dir;
@@ -45,7 +45,7 @@ before(async () => {
   };
   for (const [kode] of BARANG) {
     await aksi("simpan_barang", { versi: 1, barang: { id: null, kode, nama: `Barang ${kode}`, kategori: "Uji", satuan_dasar: "batang" },
-      satuan: [{ id: null, satuan: "batang", isi: "1" }], kode_toqoo: [`TQ-${kode}`] }, "2026-11-20T05:00:00+07:00");
+      satuan: [{ id: null, satuan: "batang", isi: "1" }, ...(kode === "SAP-D" ? [{ id: null, satuan: "dus", isi: "15" }] : [])], kode_toqoo: [`TQ-${kode}`] }, "2026-11-20T05:00:00+07:00");
   }
   await aksi("impor_barang", { versi: 1, batch_impor: "uji-dua-arti", toqoo: BARANG.map(([kode, nama], i) => ({ baris: i + 2, kode_toqoo: `TQ-${kode}`, nama_toqoo: nama })) }, "2026-11-20T05:10:00+07:00");
   await k.end(); // salinDb copies this database: nobody may be connected to it
@@ -67,6 +67,9 @@ async function isiBuku(url) {
     await k.end();
   }
 }
+
+/** The hours that two fixed sentences of the public log hold themselves. */
+const CONTOH_JAM = ["(0.45 = 10:48 as read; 00:45 if it was typed with a dot)", "Count rows with a time before 06:00: "];
 
 /**
  * The wrapper for a stock load of the CV: `hitung` and `penjualan` are paths (no `penjualan`: without the two Toqoo reports).
@@ -99,7 +102,7 @@ async function wadah(hitung, penjualan, { lain = ["--muat"], url, tanggal = H1, 
   const h = { kode, buku: lain.includes("--muat") ? await isiBuku(url ?? sendiri?.url) : null, publik: `${publik.join("\n")}\n`, laporan: laporan.split("\n=== report ===\n")[1]?.split("\n=== output ===\n")[0] ?? laporan };
   await sendiri?.hapus();
   // whatever the case: no item, no sheet name, no row, no count time, no amount in the public log
-  assert.doesNotMatch(h.publik, /SAP-|Sap Uji|Rak |Zamrud|\w!\d|\d:\d\d|Rp|"/i, h.publik);
+  assert.doesNotMatch(CONTOH_JAM.reduce((t, x) => t.replace(x, ""), h.publik), /SAP-|Sap Uji|Rak |Zamrud|\w!\d|\d:\d\d|Rp|"/i, h.publik);
   return h;
 }
 /** The same as a dry run. */
@@ -320,7 +323,7 @@ describe("[rev 3.56] a late sheet that holds items which already have opening st
     assert.equal(h.kode, 1);
     assert.ok(h.publik.includes(SUDAH(2)) && h.publik.includes("\nResult: MASALAH or refused\n"), h.publik);
     assert.ok(h.laporan.includes(`\nBarang di berkas ini yang sudah punya stok awal (2):\n  SAP-A: sudah dimuat 10, di berkas ini 10\n  SAP-B: sudah dimuat 7, di berkas ini 7\n${saldo.AWALAN_SUDAH_PUNYA_STOK}2\n`), h.laporan);
-    assert.ok(h.laporan.includes('\n  Stok awal: 2 barang di berkas ini sudah punya stok awal di toko CV (daftarnya di atas): memuatnya menambahkan jumlah di berkas ini di atas yang sudah dimuat. Lembar susulan hanya berisi baris yang BELUM dimuat: tulis baris itu saja di berkas baru, lalu muat berkas itu. Bila barangnya memang ditemukan lagi di tempat lain dan jumlahnya harus ditambahkan, jalankan lagi dengan --tambah-barang-sama (di GitHub: centang juga kotak "the late sheet holds items that were loaded before")\n'), h.laporan);
+    assert.ok(h.laporan.includes('\n  Stok awal: 2 barang di berkas ini sudah punya stok awal di toko CV (daftarnya di atas): memuatnya menambahkan jumlah di berkas ini di atas yang sudah dimuat. Lembar susulan hanya berisi baris yang BELUM dimuat: tulis baris itu saja di berkas baru, lalu muat berkas itu. Bila barangnya memang ditemukan lagi di tempat lain dan jumlahnya harus ditambahkan, jalankan lagi dengan --tambah-barang-sama (di GitHub: centang juga kotak "the late sheet holds items that were loaded before"). Barang yang habis terjual pada muatan pertama TIDAK ada di daftar ini: buang juga baris barang yang tertulis "Habis terjual" di laporan muatan pertama.\n'), h.laporan);
   });
 
   it("also when the item is counted 0 there (a correction, or nothing on the second shelf?)", async () => {
@@ -371,5 +374,241 @@ describe("[rev 3.56] a cell or a sheet name with line breaks that imitates the t
     l.tulis("  a\r\n\tb\u0085c\u2028d\u2029e\u0000f  g");
     l.tulis();
     assert.equal(l.toString(), "  a b c d e f  g\n");
+  });
+});
+
+// ------------------------------------------------------------------ slips that look like honest data: counted in public, no stop
+
+const SARAN = (n) => `${n}${n > 0 ? ". Read the report." : ""}`;
+/** A count sheet "Hitung" with headings of its own. */
+const mentah = (judul, ...rows) => buku([{ nama: "Hitung", baris: [judul, ...rows] }]);
+
+describe("[rev 3.56] a count time that is a bare number below 1: an Excel time, or 00:45 typed with a dot", () => {
+  const ANGKA = (n) => `\nCount rows whose time is a bare number below 1 (0.45 = 10:48 as read; 00:45 if it was typed with a dot): ${SARAN(n)}\n`;
+
+  // SAP-A: 10 at 0.45, read as 10:48; 4 sold at 16:00: 10 - 4 = 6 as before. 649 / 1440 is 10:49, a real Excel time.
+  it("is read as before, counted in public and listed with both readings; a time with more decimals is not", async () => {
+    const h = await coba(buku([lembar("Hitung", ["SAP-B", 7, 23.15], ["SAP-A", 10, 0.45], ["SAP-C", 5, 649 / 1440], ["SAP-D", 2, 0.75], ["SAP-D", 1, 0.5])]), jual(LAIN, jl(H1, "16:00", "INV-2", "Plafon Sap Uji", 4)));
+    assert.equal(h.kode, 0, h.laporan);
+    assert.deepEqual(hasil(h, "SAP-A"), [10, 4, 6]);
+    assert.ok(h.publik.includes(ANGKA(3)), h.publik);
+    assert.ok(h.laporan.includes(`\nJam yang tertulis sebagai angka di bawah 1 (3): Excel menyimpan jam sebagai pecahan hari, jadi 0,45 dibaca 10:48. Bila yang dimaksud jam lewat tengah malam (00:45 diketik dengan titik), ketik 00:45 dengan titik dua dan isi kolom Tanggal di setiap baris lembar itu:
+  Hitung!3: SAP-A, 0,45 dibaca 10:48; bila diketik dengan titik: 00:45
+  Hitung!5: SAP-D, 0,75 dibaca 18:00; 00:75 bukan jam
+  Hitung!6: SAP-D, 0,5 dibaca 12:00; bila diketik dengan titik: 00:50
+${saldo.AWALAN_JAM_ANGKA}3\n`), h.laporan);
+  });
+
+  it("none: the line says 0 and nothing is listed; without the Toqoo reports no time is read, so there is no line", async () => {
+    const h = await coba(buku([lembar("Hitung", ["SAP-A", 10, "0.45", serial(H2)], ["SAP-B", 7, 0.625, serial(H1)])]), jual(LAIN), { tanggal: H2 });
+    assert.ok(h.publik.includes(ANGKA(0)), h.publik + h.laporan);
+    assert.doesNotMatch(h.laporan, /Jam yang tertulis sebagai angka/);
+    assert.doesNotMatch((await coba(buku([lembar("Hitung", ["SAP-A", 10, 0.45])]))).publik, /bare number|before 06:00|last count time/);
+  });
+});
+
+describe("[rev 3.56] a count time before 06:00 on a row with a Tanggal", () => {
+  const DINI = (n) => `\nCount rows with a time before 06:00: ${SARAN(n)}\n`;
+
+  // counted at 13:45 on H2 and written 1:45; 4 sold at 10:00 on H2: 6 is loaded where 10 is right, which only a person can see
+  it("does not stop; it is counted in public and named in the report", async () => {
+    const s2 = serial(H2);
+    const h = await coba(buku([lembar("Hitung", ["SAP-B", 7, "15:00", serial(H1)], ["SAP-C", 5, "06:00", s2], ["SAP-A", 10, "1:45", s2])]), jual(LAIN, jl(H2, "10:00", "INV-2", "Plafon Sap Uji", 4)), { tanggal: H2 });
+    assert.equal(h.kode, 0, h.laporan);
+    assert.deepEqual(hasil(h, "SAP-A"), [10, 4, 6]);
+    assert.ok(h.publik.includes(DINI(1)), h.publik);
+    assert.ok(h.laporan.includes(`\nJam sebelum 06:00: benar hanya bila barangnya dihitung malam hari; 1:45 untuk 13:45 harus ditulis 13:45\n  Hitung!4: SAP-A, 2026-11-27 01:45\n${saldo.AWALAN_JAM_DINI}1\n`), h.laporan);
+  });
+
+  it("0 when there is none; a row that stops the run for it is a problem already and not in the number", async () => {
+    for (const [jam, kode] of [["15:00", 0], ["1:45", 1]]) {
+      const h = await coba(buku([lembar("Hitung", ["SAP-A", 10, jam])]), jual(LAIN));
+      assert.equal(h.kode, kode);
+      assert.ok(h.publik.includes(DINI(0)), h.publik);
+      assert.doesNotMatch(h.laporan, /\nJam sebelum 06:00: benar/);
+    }
+  });
+});
+
+describe("[rev 3.56] a unit written in the count file", () => {
+  const PESAN = (x, kode) => `Satuan "${x}" untuk "${kode}" bukan satuan dasarnya (batang). Qty harus dalam satuan dasar: ubah Qty (misalnya 3 dus isi 15 menjadi 45), lalu tulis satuan dasarnya atau kosongkan sel Satuan\n`;
+
+  // SAP-D: 3 dus of 15 = 45 batang are on the shelf; 3 was loaded
+  it("a column Satuan (or Unit) that names another unit than the base unit stops the run with its rows, with and without the Toqoo reports", async () => {
+    for (const judul of ["Satuan", "UNIT:"]) {
+      const f = mentah(["Kode barang", "Nama barang", "Qty", judul, "Jam"], ["SAP-D", null, 3, "dus", "15:00"], ["SAP-A", null, 10, "batang", "15:05"], ["SAP-B", null, 2, "pak", "15:05"]);
+      for (const p of [jual(LAIN), null]) {
+        const h = await wadah(f, p);
+        berhenti(h);
+        assert.ok(h.laporan.includes(`\n  Hitung!2: ${PESAN("dus", "SAP-D")}  Hitung!4: ${PESAN("pak", "SAP-B")}`), h.laporan);
+        assert.doesNotMatch(h.laporan, /\n {2}Hitung!3:/);
+      }
+    }
+  });
+
+  it("the way out works: 45 with the base unit or a blank cell; Toqoo's short form and capitals are the same unit", async () => {
+    const h = await wadah(mentah(["Kode barang", "Nama barang", "Qty", "Satuan", "Jam"], ["SAP-D", null, 45, " Batang", "15:00"], ["SAP-A", null, 10, "BTG", "15:05"], ["SAP-B", null, 2, null, "15:05"]), jual(LAIN));
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 10, "SAP-B": 2, "SAP-D": 45 }], h.laporan);
+  });
+
+  it("a unit in the heading of Qty stops the run; Qty and Qty (satuan dasar) do not", async () => {
+    for (const [judul, stop] of [["Qty (dus)", true], ["QTY [dus]", true], ["Qty", false], ["Qty (Satuan  Dasar)", false]]) {
+      const h = await wadah(mentah(["Kode barang", "Nama barang", judul, "Jam"], ["SAP-D", null, 3, "15:00"]), jual(LAIN));
+      if (!stop) {
+        assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-D": 3 }], h.laporan);
+        continue;
+      }
+      berhenti(h);
+      assert.ok(h.laporan.includes(`\n  Hitung!1: Judul kolom Qty menyebut satuan ("${judul}"). Qty harus dalam satuan dasar tiap barang: ubah angkanya, lalu ganti judul menjadi Qty\n`), h.laporan);
+    }
+  });
+
+  it("the list per item gives the base unit beside the quantity", async () => {
+    const h = await coba(buku([lembar("Hitung", ["SAP-A", 10, "15:00"], ["SAP-D", 45, "15:00"])]), jual(LAIN, jl(H1, "16:00", "INV-2", "Plafon Sap Uji", 4)));
+    assert.ok(h.laporan.includes("\n  SAP-A: 10 - 4 = 6 batang   (Penjualan!3)\n  SAP-D: 45 - 0 = 45 batang\n"), h.laporan);
+  });
+});
+
+describe("[rev 3.56] a late sheet after a load that sold an item out", () => {
+  const HABIS = 'Barang yang habis terjual pada muatan pertama TIDAK ada di daftar ini: buang juga baris barang yang tertulis "Habis terjual" di laporan muatan pertama.';
+  const INGAT = "\nReminder: a late sheet is being loaded; items the first load sold out are not checked: see the report\n";
+  const PERTAMA = lembar("Hitung", ["SAP-A", 10, "15:00"], ["SAP-B", 7, "15:10"], ["SAP-C", 5, "15:20"]);
+  const T = ["--muat", "--stok-tambahan"];
+  let s;
+  // all 5 SAP-C are sold at 16:00, after their count: SAP-C is not loaded and has no opening layer
+  before(async () => {
+    s = await salinDb(db, "dua_arti_habis");
+    const h = await wadah(buku([PERTAMA]), jual(LAIN, jl(H1, "16:00", "INV-2", "Lis Sap Uji", 5)), { url: s.url });
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 10, "SAP-B": 7 }], h.laporan);
+    assert.match(h.laporan, /\nHabis terjual setelah dihitung, tidak dimuat \(1\): SAP-C\n/);
+    assert.doesNotMatch(h.publik, /Reminder/);
+    assert.ok(!h.laporan.includes(HABIS));
+  });
+  after(async () => {
+    await s?.hapus();
+  });
+
+  it("the stop that lists the items to take out says that a sold-out one is not in its list", async () => {
+    const h = await wadah(buku([PERTAMA, lembar("Hitung 2", ["SAP-D", 4, "17:00"])]), null, { lain: T, url: s.url });
+    assert.equal(h.kode, 1);
+    assert.ok(h.laporan.includes(`were loaded before"). ${HABIS}\n`), h.laporan);
+    assert.ok(h.publik.includes(INGAT), h.publik);
+  });
+
+  it("with the two Toqoo reports the sales are compared, so no reminder", async () => {
+    const h = await coba(buku([lembar("Hitung 2", ["SAP-D", 4, "17:00"])]), jual(LAIN), { lain: ["--stok-tambahan"], url: s.url });
+    assert.equal(h.kode, 0, h.laporan);
+    assert.doesNotMatch(h.publik, /Reminder/);
+    assert.ok(!h.laporan.includes(HABIS));
+  });
+
+  it("without them the reminder stands in the report, and a fixed line in public; only the late rows are loaded: SAP-D 4", async () => {
+    const h = await wadah(buku([lembar("Hitung 2", ["SAP-D", 4, "17:00"])]), null, { lain: T, url: s.url });
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 2, "SAP-A": 10, "SAP-B": 7, "SAP-D": 4 }], h.laporan);
+    assert.ok(h.laporan.includes(`\n${HABIS}\n`), h.laporan);
+    assert.ok(h.publik.includes(INGAT), h.publik);
+  });
+
+  it("on top of the empty --stok-nol batch nothing can have been sold out: no reminder", async () => {
+    const nol = await salinDb(db, "dua_arti_nol");
+    try {
+      const n = jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV", "--stok-nol", "--muat", "--url", nol.url, "--peran", PEMILIK_UJI, "--lingkungan", "lokal"]);
+      assert.equal(n.status, 0, n.semua);
+      const h = await wadah(buku([lembar("Hitung", ["SAP-D", 4, null])]), null, { lain: T, url: nol.url });
+      assert.equal(h.kode, 0, h.laporan);
+      assert.doesNotMatch(h.publik, /Reminder/);
+    } finally {
+      await nol.hapus();
+    }
+  });
+});
+
+describe("[rev 3.56] a copied sheet whose Jam or Tanggal differs only because it is blank or not read", () => {
+  const GANDA = (n) => `\nCount rows that are in the file twice (same item, quantity and time): ${SARAN(n)}\n`;
+
+  // 10 SAP-A and 7 SAP-B are on the shelf; the copy made 20 and 14
+  it("without the Toqoo reports a blank Jam, another Jam or another Tanggal does not make another row; the way out names no Jam", async () => {
+    for (const [jam, tgl] of [[null, null], ["15:05", null], ["15:00", serial(H2)]]) {
+      const h = await wadah(buku([lembar("Hitung", ["SAP-A", 10, "15:00"], ["SAP-B", 7, "15:00"]), lembar("Hitung (2)", ["SAP-A", 10, jam, tgl], ["SAP-B", 7, jam, tgl])]));
+      berhenti(h);
+      assert.ok(h.publik.includes(GANDA(2)), h.publik);
+      assert.match(h.laporan, /\n {2}Hitung \(2\)!2 sama dengan Hitung!2: SAP-A, jumlah 10, /);
+      assert.ok(h.laporan.includes('\n  Hitungan: 2 baris ada dua kali di berkas (barang dan jumlahnya sama; jam dan tanggal tidak dibaca tanpa laporan Toqoo; daftarnya di atas), jadi stoknya terhitung dua kali. Bila itu salinan, misalnya lembar "Hitung (2)" hasil menyalin lembar, hapus salinannya. Bila barangnya memang ada di dua tempat dengan jumlah yang sama, tulis sebagai SATU baris berisi jumlah keduanya\n'), h.laporan);
+    }
+  });
+
+  it("the way out works there: two shelves of 10 as one row of 20", async () => {
+    const h = await wadah(buku([lembar("Hitung", ["SAP-A", 20, "15:00"])]));
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 20 }], h.laporan);
+  });
+
+  it("with the Toqoo reports a blank Tanggal matches any Tanggal at the same Jam; two dates or two times are two rows", async () => {
+    const [s1, s2] = [serial(H1), serial(H2)];
+    const satu = await coba(buku([lembar("Hitung", ["SAP-A", 10, "15:00", s1]), lembar("Hitung (2)", ["SAP-A", 10, "15:00"])]), jual(LAIN), { tanggal: H2 });
+    assert.equal(satu.kode, 1, satu.laporan);
+    assert.ok(satu.publik.includes(GANDA(1)), satu.publik);
+    const beda = await coba(buku([lembar("Hitung", ["SAP-A", 10, "15:00", s1], ["SAP-A", 10, "15:00", s2], ["SAP-A", 10, "15:05", s2])]), jual(LAIN), { tanggal: H2 });
+    assert.equal(beda.kode, 0, beda.laporan);
+    assert.ok(beda.publik.includes(GANDA(0)), beda.publik);
+  });
+});
+
+describe("[rev 3.56] one item on two lines of a nota at two prices is no pasted export", () => {
+  const J = [...JUDUL, "Harga Jual"];
+  const jualHarga = (...rows) => buku([{ nama: "Sheet1", baris: [J, [...LAIN, 5000], ...rows] }]);
+  const nota = (inv, jam) => [10000, 8000].map((harga) => [...jl(H1, jam, inv, "Plafon Sap Uji", 1), harga]);
+  const TIGA = [...nota("I-2", "15:30"), ...nota("I-3", "15:40"), ...nota("I-4", "15:50")];
+  const H = () => buku([lembar("Hitung", ["SAP-A", 10, "15:00"], ["SAP-B", 7, "15:00"])]);
+
+  // 3 notas of 2 pieces sold after the count: 10 - 6 = 4
+  it("three such notas do not stop the load and their sales are taken out: 10 - 6 = 4", async () => {
+    const h = await wadah(H(), jualHarga(...TIGA));
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 4, "SAP-B": 7 }], h.laporan);
+    assert.ok(h.publik.includes("\nSales rows taken out of the count: 6\nSales rows NOT taken out: 0\n"), h.publik);
+  });
+
+  it("the same file pasted twice, every row cell for cell, still stops", async () => {
+    const h = await wadah(H(), jualHarga(...TIGA, ...TIGA));
+    berhenti(h);
+    assert.match(h.laporan, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
+  });
+});
+
+describe("[rev 3.56] an export made before counting ended", () => {
+  const AKHIR = (n) => `\nSales export ends before the last count time (1 = yes, 0 = no): ${SARAN(n)}\n`;
+  const H = () => buku([lembar("Hitung", ["SAP-A", 10, "10:00"], ["SAP-B", 7, "16:30"])]);
+
+  it("the last sale at 15:29, the last count at 16:30: 1 in public, both times and the advice in the report; no stop", async () => {
+    const h = await coba(H(), jual(jl(H1, "15:29", "INV-2", "Plafon Sap Uji", 1), LAIN));
+    assert.equal(h.kode, 0, h.laporan);
+    assert.deepEqual(hasil(h, "SAP-A"), [10, 1, 9]);
+    assert.ok(h.publik.includes(AKHIR(1)), h.publik);
+    assert.ok(h.laporan.includes(`(20:15, bukan 8:15)\nPenjualan terakhir di ekspor: 2026-11-26 15:29:00\nEkspor penjualan berakhir sebelum hitungan terakhir (2026-11-26 16:30). Penjualan sesudah ekspor dibuat tidak ikut dikurangkan: ekspor lagi sesudah toko tutup, kecuali memang tidak ada penjualan sesudah itu\n${saldo.AWALAN_EKSPOR_BERAKHIR}1\n`), h.laporan);
+  });
+
+  it("a sale in the minute of the last count or later: 0, and only the time of the last sale", async () => {
+    const h = await coba(H(), jual(LAIN, jl(H1, "16:30", "INV-2", "Plafon Sap Uji", 1)));
+    assert.ok(h.publik.includes(AKHIR(0)), h.publik);
+    assert.ok(h.laporan.includes(`\nPenjualan terakhir di ekspor: 2026-11-26 16:30:00\n${saldo.AWALAN_EKSPOR_BERAKHIR}0\n`), h.laporan);
+    assert.doesNotMatch(h.laporan, /Ekspor penjualan berakhir sebelum hitungan terakhir/);
+  });
+
+  it("an export without any sale ends before every count; the question about the count day stays", async () => {
+    const h = await coba(H(), jual());
+    assert.equal(h.kode, 0, h.laporan);
+    assert.ok(h.publik.includes(AKHIR(1)), h.publik);
+    assert.match(h.laporan, /\nPenjualan terakhir di ekspor: tidak ada\n/);
+    assert.match(h.laporan, /\nTidak ada baris penjualan untuk 2026-11-26: apakah ekspor mencakup hari itu\?\n/);
+  });
+});
+
+describe("[rev 3.56] a heading that the column check accepts is read", () => {
+  it("\"Jam:\", \"Jam (WIB)\", \"Kode barang:\" and \"Qty:\": the row is read, 10 - 4 = 6", async () => {
+    const j = jual(LAIN, jl(H1, "16:00", "INV-2", "Plafon Sap Uji", 4));
+    for (const judul of [["Kode barang", "Qty", "Jam:"], ["Kode barang", "Qty", "Jam(WIB)"], ["Kode barang:", "Qty:", "Jam."]]) {
+      const h = await coba(mentah(judul, ["SAP-A", 10, "15:00"]), j);
+      assert.equal(h.kode, 0, `${judul}\n${h.laporan}${h.publik}`);
+      assert.deepEqual(hasil(h, "SAP-A"), [10, 4, 6]);
+    }
   });
 });

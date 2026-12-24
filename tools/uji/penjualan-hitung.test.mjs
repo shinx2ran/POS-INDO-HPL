@@ -208,6 +208,13 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
     const f = buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, [`${H} 16:00:00`, serial(H), "I-1", "UJI-A", 2, null], [serial(H) + 16 / 24, "30/12/2026", "I-1", " uji-a ", "2", null]] }]);
     assert.deepEqual([...bacaPenjualan(f).notaBerulang], [["I-1", 2]]);
   });
+  it("[rev 3.56] every cell of the row is compared, also of a column that is not read: another price or an own note is another row", () => {
+    const f = (...ekor) => buku([{ nama: "Sheet1", baris: [[...JUDUL_JUAL, "Harga Jual"], ...ekor.map((x) => [`${H} 16:00:00`, serial(H), "I-1", "UJI-A", 1, null, ...x])] }]);
+    const baca = (...ekor) => { const p = bacaPenjualan(f(...ekor)); return [p.notaBerulang.size, p.barisBerulang.size]; };
+    assert.deepEqual(baca([10000], [8000]), [0, 0]);
+    assert.deepEqual(baca([10000], [10000, "potongan"]), [0, 0]);
+    assert.deepEqual(baca([10000], [10000, null, " "]), [1, 2]); // blank cells behind the row say nothing
+  });
   it("two such notas do not stop the load, three do, with the advice to export again as one file", () => {
     const dobel = (inv) => [["16:00", inv, "UJI-A", 1], ["16:00", inv, "UJI-A", 1]];
     assert.deepEqual(jalanBerkas(jual(...dobel("P"), ...dobel("Q"))).masalah, []);

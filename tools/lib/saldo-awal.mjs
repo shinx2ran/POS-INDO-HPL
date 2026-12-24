@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UANG_MAKS, biayaSatuan, hariIniWib, milliDariTeks, nilaiBaris, parseQty, parseRupiah, parseTanggal, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
-import { LABEL_PENJUALAN, hitungPenjualan, waktuToqoo } from "./penjualan-hitung.mjs";
+import { LABEL_PENJUALAN, PETA_SATUAN, hitungPenjualan, waktuToqoo } from "./penjualan-hitung.mjs";
 import { MULAI_JUAL_ASLI } from "./tahap.mjs";
 import { bukaBuku } from "./xlsx.mjs";
 
@@ -25,7 +25,9 @@ export const LEMBAR_PIUTANG = "Piutang awal";
  *  columns (name) are not read, but another heading that speaks of a date stops the run, and so does, with the count-day sales,
  *  a column of dates under any other heading. A sheet of another name, visible or hidden, with the headings "Kode barang" and
  *  "Qty" stops the run too, and so does a second column of codes, quantities or times on a sheet that is read.
- *  Several sheets of one item are summed; [rev 3.56] the same row twice (item, quantity and time) stops the run. */
+ *  Several sheets of one item are summed; [rev 3.56] the same row twice (item, quantity and time) stops the run.
+ *  [rev 3.56] The optional "Satuan" or "Unit" is only compared: a unit there, or in brackets behind "Qty", that is not the item's
+ *  base unit stops the run. */
 export const AWALAN_LEMBAR_HITUNG = "hitung";
 /** [rev 3.56] The headings of the count date column, as kunciJudul writes them. */
 const JUDUL_TANGGAL = new Set(["tanggal", "tgl", "tanggalhitung", "tglhitung", "haritanggal", "tanggalopname", "tglopname"]);
@@ -52,6 +54,15 @@ export const AWALAN_LEMBAR_TIDAK_DIBACA = "Jumlah lembar terlihat yang tidak dib
 export const AWALAN_LEMBAR_TERSEMBUNYI = "Jumlah lembar tersembunyi yang tidak dibaca di berkas hitungan: ";
 /** [rev 3.56] The report line `<this><n>`: the count rows that repeat an earlier one (tandaiBarisGanda); with --hitung. */
 export const AWALAN_BARIS_GANDA = "Jumlah baris hitungan yang ada dua kali (barang, jumlah dan jam hitungnya sama): ";
+/** [rev 3.56] The report lines `<this><n>`: count rows whose Jam may have been meant otherwise (a number such as 0.45; a time before
+ *  DINI on a row with a Tanggal), and whether the export ends before the last count time. They stop nothing: an honest file has
+ *  such rows too. With --penjualan. */
+export const AWALAN_JAM_ANGKA = "Jumlah baris hitungan yang jamnya angka di bawah 1 (0,45 dibaca 10:48): ";
+export const AWALAN_JAM_DINI = "Jumlah baris hitungan dengan jam sebelum 06:00: ";
+export const AWALAN_EKSPOR_BERAKHIR = "Ekspor penjualan berakhir sebelum jam hitung terakhir (1 = ya, 0 = tidak): ";
+/** [rev 3.56] Said when a late sheet meets items already loaded, and as a line of its own in every load on top of an earlier one
+ *  with rows without the Toqoo reports: a sold-out item has no opening layer that could tell. */
+export const TANDA_HABIS_TERJUAL = 'Barang yang habis terjual pada muatan pertama TIDAK ada di daftar ini: buang juga baris barang yang tertulis "Habis terjual" di laporan muatan pertama.';
 /** [rev 3.56] The report line `<this><n>`: the items of this load that already have opening stock; with --stok-tambahan. */
 export const AWALAN_SUDAH_PUNYA_STOK = "Jumlah barang di berkas ini yang sudah punya stok awal: ";
 /** [rev 3.56] The exit codes of tools/muat-saldo-awal.mjs that are not 0 (nothing wrong) or 1 (a problem: nothing was loaded),
@@ -285,7 +296,7 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
     }
   }
   /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null, jamMentah: string | number | null,
-   *   tanggalMentah: string | number | null, date1904: boolean }[]} */
+   *   tanggalMentah: string | number | null, satuanMentah: string[], date1904: boolean }[]} */
   const hitung = [];
   /** @type {{ nama: string, baris: number, tanggal: "dibaca" | "kosong" | "tidak_ada" | "masalah" }[]} */
   const lembarDibaca = [];
@@ -299,7 +310,7 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
     const kKode = judul.findIndex(judulKode);
     const kQty = judul.findIndex(judulQty);
     // [rev 3.11] (decision 253) optional: the time written on the paper sheet, read only with --penjualan
-    const kJam = judul.findIndex((t) => t === "jam" || t.startsWith("jam "));
+    const kJam = judul.findIndex(judulJam);
     // [rev 3.56] optional: the row's own count date, read only with its Jam. A date column is never passed over: a heading
     // that speaks of a date and is not a known one, or a second date column, is a problem
     const kunci = (rows[0] ?? []).map(kunciJudul);
@@ -315,10 +326,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
     }
     // [rev 3.56] which of two is the counted one cannot be told, and a second table beside the first would not be read
     for (const [sebutan, cocok, isinya] of /** @type {const} */ ([
-      ["Kode barang", (t, k) => judulKode(t) || k === "kodebarang" || k === "kode", "kode barang"],
-      ["Qty", (_t, k) => k.startsWith("qty"), "jumlah hasil hitungan"],
-      ["Jam", (t, k) => k === "jam" || /^jam[^a-z]/.test(t), "jam barang dihitung"]])) {
-      const kolom = [...kunci.keys()].filter((c) => cocok(judul[c], kunci[c]));
+      ["Kode barang", judulKode, "kode barang"], ["Qty", judulQty, "jumlah hasil hitungan"], ["Jam", judulJam, "jam barang dihitung"]])) {
+      const kolom = [...judul.keys()].filter((c) => cocok(judul[c]));
       if (kolom.length < 2) continue;
       masalah.push({ kode: "judul_ganda", lembar: nama, baris: 1, skip: false,
         pesan: `Ada lebih dari satu kolom ${sebutan} (${kolom.map((c) => `${hurufKolom(c)} "${teks(rows[0][c])}"`).join(", ")}): sisakan satu, yang berisi ${isinya}. Bila itu tabel kedua di samping tabel pertama, pindahkan isinya ke bawah tabel pertama, atau ke lembar lain yang namanya diawali "Hitung"` });
@@ -326,7 +335,13 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
     if (kKode < 0 || kQty < 0) {
       throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
-    const dibaca = new Set([kKode, kQty, kJam, ...kolomTanggal, ...kolomLain]);
+    // [rev 3.56] a unit in the file is never passed over: 3 "dus" of 15 would be loaded as 3
+    if ([...judul[kQty].matchAll(/[([]([^)\]]*)/g)].some(([, t]) => !["", "satuandasar"].includes(kunciJudul(t)))) {
+      masalah.push({ kode: "judul_qty_satuan", lembar: nama, baris: 1, skip: false,
+        pesan: `Judul kolom Qty menyebut satuan ("${teks(rows[0][kQty])}"). Qty harus dalam satuan dasar tiap barang: ubah angkanya, lalu ganti judul menjadi Qty` });
+    }
+    const kolomSatuan = [...kunci.keys()].filter((c) => kunci[c] === "satuan" || kunci[c] === "unit");
+    const dibaca = new Set([kKode, kQty, kJam, ...kolomTanggal, ...kolomLain, ...kolomSatuan]);
     /** [rev 3.56] the columns that are not read and hold a date in a stock row, whatever stands above them */
     const kolomBertanggal = new Set();
     for (let i = 1; i < rows.length; i++) {
@@ -342,7 +357,7 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
         continue;
       }
       hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null, jamMentah: kJam >= 0 ? (rr[kJam] ?? null) : null,
-        tanggalMentah: kTanggal >= 0 ? (rr[kTanggal] ?? null) : null, date1904: bukuHitung.date1904 });
+        tanggalMentah: kTanggal >= 0 ? (rr[kTanggal] ?? null) : null, satuanMentah: kolomSatuan.map((c) => teks(rr[c])).filter(Boolean), date1904: bukuHitung.date1904 });
     }
     for (const c of [...kolomBertanggal].sort((x, y) => x - y)) {
       judulSalah(`Kolom ${hurufKolom(c)} tidak dibaca, padahal berisi tanggal di baris barang. Bila isinya tanggal barang dihitung, tulis judul Tanggal di baris 1 kolom itu; bila bukan, hapus kolom itu`);
@@ -354,9 +369,13 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
   return { hitung, lembarDibaca, lembarLain, lembarTersembunyi };
 }
 
-/** The headings of the count sheet's two needed columns, as `norm` writes them. */
-const judulKode = (t) => t === "kode barang" || t === "kode";
-const judulQty = (t) => t.startsWith("qty");
+/** The headings of the count sheet's columns, given as `norm` writes them. [rev 3.56] The one rule for finding a column and for
+ *  refusing a second one, so a heading that is accepted ("Jam:") is also read. */
+const judulKode = (t) => ["kodebarang", "kode"].includes(kunciJudul(t));
+const judulQty = (t) => kunciJudul(t).startsWith("qty");
+const judulJam = (t) => kunciJudul(t) === "jam" || /^jam[^a-z]/.test(t);
+/** [rev 3.56] A unit as compared with the base unit: Toqoo's short forms (PETA_SATUAN) written out. */
+const satuanBaku = (t) => PETA_SATUAN[norm(t)] ?? norm(t);
 
 /**
  * [rev 3.56] Whether a cell looks like a count date: a date written as text, or a number that is an Excel date within
@@ -374,12 +393,12 @@ function miripTanggal(sel, tanggalHitung, date1904) {
 
 /**
  * [rev 3.56] The rows of the count file that stand in it twice: the same item, quantity, date and time (to the minute), on one sheet
- * or two. Summed like other rows of an item, a copied sheet would double the stock, so they stop the run. A blank Jam is
- * compared as blank; a row counted 0 doubles nothing.
+ * or two. Summed like other rows of an item, a copied sheet would double the stock, so they stop the run. A blank Jam or Tanggal
+ * is the same as any other; without `tanggalHitung` neither is read, so the item and the quantity decide. A row counted 0 doubles nothing.
  * @param {{ h: any, kode: string, id: string, milli: bigint }[]} baris the rows that go into the sums, in the file's order
- * @param {string | undefined} tanggalHitung the date of a row without a Tanggal
+ * @param {string | undefined} tanggalHitung the date of a row without a Tanggal; only with the count-day sales
  * @returns {{ lembar: string, baris: number, sama: { lembar: string, baris: number }, kode: string, milli: bigint, waktu: string }[]}
- *   the rows that repeat an earlier one (`sama`, the first of them)
+ *   the rows that repeat an earlier one (`sama`, the first of them; that one repeats none itself)
  */
 function tandaiBarisGanda(baris, tanggalHitung) {
   const pertama = new Map();
@@ -390,9 +409,12 @@ function tandaiBarisGanda(baris, tanggalHitung) {
     const hari = t === null ? (tanggalHitung ?? "") : t.ok ? t.iso : teks(h.tanggalMentah);
     const j = parseJam(h.jamMentah);
     const jam = kosong(h.jamMentah) ? "" : j.ok ? j.tampil.slice(0, 5) : teks(h.jamMentah);
-    const kunci = JSON.stringify([id, String(milli), hari, jam]);
-    const sama = pertama.get(kunci);
-    if (!sama) pertama.set(kunci, { lembar: h.lembar, baris: h.baris });
+    const kunci = `${id}|${milli}`;
+    const baru = { lembar: h.lembar, baris: h.baris, hari: t === null ? "" : hari, jam };
+    const cocok = (x) => !tanggalHitung || [[x.hari, baru.hari], [x.jam, jam]].every(([a, b]) => a === "" || b === "" || a === b);
+    const ada = (pertama.get(kunci) ?? []).find(cocok);
+    const sama = ada && { lembar: ada.lembar, baris: ada.baris };
+    if (!sama) pertama.set(kunci, [...(pertama.get(kunci) ?? []), baru]);
     else ganda.push({ lembar: h.lembar, baris: h.baris, sama, kode, milli, waktu: jam ? `jam ${hari ? `${hari} ` : ""}${jam}` : `${hari ? `tanggal ${hari}, ` : ""}tanpa jam` });
   }
   return ganda;
@@ -485,7 +507,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
   // 3. the database: items and their units
   const kodeSemua = [...new Set([...hitung.map((h) => h.kode).filter(Boolean), ...harga.map((h) => h.kode)])];
   const rb = await klien.query(
-    `SELECT u.k, b.id, b.kode, b.qty_pecahan_boleh, (b.toko_id = $2::uuid) AS toko_ini, bt.kode AS toko_kode
+    `SELECT u.k, b.id, b.kode, b.satuan_dasar, b.qty_pecahan_boleh, (b.toko_id = $2::uuid) AS toko_ini, bt.kode AS toko_kode
        FROM unnest($1::text[]) u(k) JOIN barang b ON b.kode_kunci = lower(btrim(u.k)) LEFT JOIN toko bt ON bt.id = b.toko_id`,
     [kodeSemua, o.toko.id],
   );
@@ -512,6 +534,11 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       pesan: `${o.tanggalHitung} belum terjadi (hari ini ${hariIni}): periksa tahunnya` });
   }
   const dijumlah = []; // [rev 3.56] the rows of a count file that go into the sums
+  // [rev 3.56] rows whose Jam is read as it stands but may have been meant otherwise: listed and counted, they stop nothing
+  /** @type {{ lembar: string, baris: number | null, kode: string, angka: number, dibaca: string }[]} */
+  const jamAngka = [];
+  /** @type {{ lembar: string, baris: number | null, kode: string, tampil: string }[]} */
+  const jamDini = [];
   for (const h of hitung) {
     const lok = { lembar: h.lembar, baris: h.baris };
     const tambah = (kode, pesan) => masalah.push({ kode, ...lok, pesan, skip: true });
@@ -537,6 +564,11 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       tambah("qty_tidak_valid", `Qty "${teks(h.qtyMentah)}" untuk "${h.kode}": ${q.sebab}`);
       continue;
     }
+    const satuanLain = (h.satuanMentah ?? []).find((x) => satuanBaku(x) !== satuanBaku(b.satuan_dasar));
+    if (satuanLain !== undefined) {
+      tambah("satuan_bukan_dasar", `Satuan "${satuanLain}" untuk "${h.kode}" bukan satuan dasarnya (${b.satuan_dasar}). Qty harus dalam satuan dasar: ubah Qty (misalnya 3 dus isi 15 menjadi 45), lalu tulis satuan dasarnya atau kosongkan sel Satuan`);
+      continue;
+    }
     const e = perBarang.get(b.id) ?? { barang: b, milli: 0n, baris: [] };
     e.milli += q.milli;
     e.baris.push(lok);
@@ -552,6 +584,8 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       const j = parseJam(h.jamMentah);
       if (!j.ok) {
         tambah("jam_tidak_valid", `Jam "${teks(h.jamMentah)}" untuk "${h.kode}": ${j.sebab}`);
+      } else if (typeof h.jamMentah === "number" && h.jamMentah > 0 && h.jamMentah < 1 && Number(h.jamMentah.toFixed(2)) === h.jamMentah) {
+        jamAngka.push({ ...lok, kode: b.kode, angka: h.jamMentah, dibaca: j.tampil });
       }
       // [rev 3.56] the row's own Tanggal, else --tanggal-hitung; one that cannot be read is a problem, never the default
       const adaTanggal = !kosong(h.tanggalMentah);
@@ -578,12 +612,14 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
       }
       e.jam = e.jam ?? [];
       e.jam.push({ us, hari: t.iso, tampil: `${t.iso} ${j.tampil}` });
+      if (j.detik < DINI) jamDini.push({ ...lok, kode: b.kode, tampil: `${t.iso} ${j.tampil}` });
     }
   }
   const barisGanda = tandaiBarisGanda(dijumlah, o.tanggalHitung);
   if (barisGanda.length > 0) {
     masalah.push({ kode: "baris_ganda", lembar: "Hitungan", baris: null, skip: false,
-      pesan: `${dua(barisGanda.length)} ada dua kali di berkas (barang, jumlah dan jam hitungnya sama; daftarnya di atas), jadi stoknya terhitung dua kali. Bila itu salinan, misalnya lembar "Hitung (2)" hasil menyalin lembar, hapus salinannya. Bila barangnya memang ada di dua tempat dengan jumlah yang sama, tulis sebagai SATU baris berisi jumlah keduanya, atau beri baris kedua jam hitungnya sendiri di kolom Jam` });
+      // [rev 3.56] a time of its own is a way out only in a run that reads the Jam
+      pesan: `${dua(barisGanda.length)} ada dua kali di berkas (${o.tanggalHitung ? "barang, jumlah dan jam hitungnya sama" : "barang dan jumlahnya sama; jam dan tanggal tidak dibaca tanpa laporan Toqoo"}; daftarnya di atas), jadi stoknya terhitung dua kali. Bila itu salinan, misalnya lembar "Hitung (2)" hasil menyalin lembar, hapus salinannya. Bila barangnya memang ada di dua tempat dengan jumlah yang sama, tulis sebagai SATU baris berisi jumlah keduanya${o.tanggalHitung ? ", atau beri baris kedua jam hitungnya sendiri di kolom Jam" : ""}` });
   }
   /** [rev 3.56] Per count day the earliest and the latest count time read, as HH:MM: only a person can see that 8:15 was 20:15. */
   const jamHitung = [...Map.groupBy([...perBarang.values()].flatMap((e) => e.jam ?? []), (x) => x.hari)].sort(([a], [b]) => (a < b ? -1 : 1))
@@ -704,11 +740,11 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
   const totalNilai = dimuat.reduce((s, d) => s + nilaiBaris(d.milli, d.biaya), 0n);
   const totalQty = dimuat.reduce((s, d) => s + d.milli, 0n);
   return {
-    masalah, dilewati, payloadBaris, peta, totalNilai, totalQty, lembarDibaca, barisGanda, jamHitung,
+    masalah, dilewati, payloadBaris, peta, totalNilai, totalQty, lembarDibaca, barisGanda, jamHitung, jamAngka, jamDini,
     jumlahBaris: dimuat.length, nol, habis, modalNol, jumlahBarisHitung: hitung.length,
     rincian: dimuat.map((d) => ({ kode: d.barang.kode, milli: d.milli, biaya: d.biaya, nilai: nilaiBaris(d.milli, d.biaya) })),
     // per counted item: counted, taken out as count-day sales, left to load (4.9; the --coba report)
-    perBarang: [...perBarang.values()].map((e) => ({ id: e.barang.id, kode: e.barang.kode, dihitung: e.dihitung ?? e.milli, dikurangi: e.dikurangi ?? 0n,
+    perBarang: [...perBarang.values()].map((e) => ({ id: e.barang.id, kode: e.barang.kode, satuan: e.barang.satuan_dasar, dihitung: e.dihitung ?? e.milli, dikurangi: e.dikurangi ?? 0n,
       dimuat: e.milli < 0n ? null : e.milli })).sort((x, y) => (x.kode < y.kode ? -1 : x.kode > y.kode ? 1 : 0)),
     penjualan,
   };

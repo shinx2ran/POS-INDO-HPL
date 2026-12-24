@@ -104,7 +104,7 @@ describe("[rev 3.56] twin items: the sale is taken out at the old stock, once", 
 
   it("the Toqoo ID sits on the CV row: the old stock goes by its twin's name, 20 counted - 5 sold = 15", () => {
     assert.deepEqual(hasil(toko2, "KB-A-P"), [20, 5, 15], `the 5 sold after the count are still in the opening stock\n${toko2.keluar}`);
-    assert.match(toko2.keluar, /KB-A-P: 20 - 5 = 15 {3}\(Penjualan!2\)\n/);
+    assert.match(toko2.keluar, /KB-A-P: 20 - 5 = 15 batang {3}\(Penjualan!2\)\n/);
     assert.equal(sebab(toko2, 2), null);
   });
 

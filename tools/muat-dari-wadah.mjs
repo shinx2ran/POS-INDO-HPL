@@ -37,7 +37,7 @@ import { AKAR, adalahSkripUtama } from "./lib/koneksi.mjs";
 import { tolakBukanJobManual } from "./lib/kosongkan.mjs";
 import { LINGKUNGAN_AWAN, idProyek } from "./lib/rilis.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_GANDA, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TERSEMBUNYI, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_SUDAH_PUNYA_STOK, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_GANDA, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_EKSPOR_BERAKHIR, AWALAN_JAM_ANGKA, AWALAN_JAM_DINI, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TERSEMBUNYI, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_SUDAH_PUNYA_STOK, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_HABIS_TERJUAL, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
 } from "./lib/saldo-awal.mjs";
 import { GalatWadah, bukaWadah } from "./lib/wadah.mjs";
 
@@ -373,8 +373,14 @@ export async function utama(argv, o = {}) {
     if (tersembunyi !== null) cetak(`Hidden sheets of hitung.xlsx that were NOT read: ${tersembunyi}${saran(tersembunyi)}`);
     const barisGanda = angka(AWALAN_BARIS_GANDA);
     if (barisGanda !== null) cetak(`Count rows that are in the file twice (same item, quantity and time): ${barisGanda}${saran(barisGanda)}`);
+    const jamAngka = angka(AWALAN_JAM_ANGKA);
+    if (jamAngka !== null) cetak(`Count rows whose time is a bare number below 1 (0.45 = 10:48 as read; 00:45 if it was typed with a dot): ${jamAngka}${saran(jamAngka)}`);
+    const jamDini = angka(AWALAN_JAM_DINI);
+    if (jamDini !== null) cetak(`Count rows with a time before 06:00: ${jamDini}${saran(jamDini)}`);
     const sudahPunya = angka(AWALAN_SUDAH_PUNYA_STOK);
     if (sudahPunya !== null) cetak(`Items of this file that already have opening stock: ${sudahPunya}${saran(sudahPunya)}`);
+    // [rev 3.56] only the tool's whole own line: the same sentence also ends its stop for items already loaded
+    if (baris.includes(TANDA_HABIS_TERJUAL)) cetak("Reminder: a late sheet is being loaded; items the first load sold out are not checked: see the report");
     const dilewati = daftar ? angka(AWALAN_BARIS_DILEWATI) : null;
     if (dilewati !== null) cetak(`Rows left out on request (${daftar}): ${dilewati}`);
     // [rev 3.56] two reports that were read do not say that a sale was taken out
@@ -385,6 +391,8 @@ export async function utama(argv, o = {}) {
     // [rev 3.56] nor the item codes of the twins, which stand above this one
     const kembarSebelum = angka(AWALAN_KEMBAR_SEBELUM);
     if (kembarSebelum !== null) cetak(`Sales rows of a twin item typed before its old stock was counted (not taken out): ${kembarSebelum}${saran(kembarSebelum)}`);
+    const eksporBerakhir = angka(AWALAN_EKSPOR_BERAKHIR);
+    if (eksporBerakhir !== null) cetak(`Sales export ends before the last count time (1 = yes, 0 = no): ${eksporBerakhir}${saran(eksporBerakhir)}`);
     if (hasil === KELUAR_TIDAK_DIKETAHUI) {
       cetakTidakDiketahui(cetak, h.kode === KELUAR_TIDAK_DIKETAHUI ? TANDA_TIDAK_DIKETAHUI : TERPUTUS);
     } else if (hasil === KELUAR_SUDAH_DIMUAT) {
