@@ -9,7 +9,7 @@
 // Quantities are decimal strings with up to 3 decimals, handled in integer thousandths; a quantity in base units times the
 // unit's `isi` is in millionths. No float is ever used. The database decides again on saving: this only prepares the cart.
 import type { BarisKatalog, TingkatHarga } from "./jenis.ts";
-import { type BarisKeranjang, type Keranjang, hargaUntuk } from "./keranjang.ts";
+import { asalBaris, type BarisKeranjang, type Keranjang, hargaUntuk } from "./keranjang.ts";
 
 /** What the twin logic needs from an item (the catalogue's `ItemKatalog` has it). */
 export interface ItemKembaran {
@@ -117,17 +117,24 @@ export function tampilKembaran<T extends ItemKembaran>(pasangan: readonly Pasang
   return { ganti, lama };
 }
 
-/** The line without the marks of the split and without the price the split worked out (a line the cashier changes becomes the cashier's own). */
+/** The line without the marks of the split and without the price the split worked out (a line the cashier changes becomes the cashier's own); a price the cashier typed stays. */
 export function lepasBagi(b: BarisKeranjang): BarisKeranjang {
-  if (!b.bagiKembaran && !b.hargaBagi) return b;
-  const { bagiKembaran: _a, hargaBagi, ...sisa } = b;
-  return hargaBagi ? { ...sisa, hargaManual: null } : sisa;
+  const sisa = tanpaTandaBagi(b);
+  return b.hargaBagi ? { ...sisa, hargaManual: null } : sisa;
 }
-/** The line without the marks of the split, its price kept (the cashier typed the price). */
+/** The line without the marks of the split, its price kept (whoever made it). */
 export function tanpaTandaBagi(b: BarisKeranjang): BarisKeranjang {
-  if (!b.bagiKembaran && !b.hargaBagi) return b;
-  const { bagiKembaran: _a, hargaBagi: _b, ...sisa } = b;
+  if (!b.bagiKembaran && !b.hargaBagi && !b.satuanAsal) return b;
+  const { bagiKembaran: _a, hargaBagi: _b, satuanAsal: _c, ...sisa } = b;
   return sisa;
+}
+/**
+ * [rev 3.56] The line with a price the cashier typed. A half of a unit filled from both keeps the big unit it came from (`satuanAsal`): a dus sold at a
+ * negotiated price is still a dus, so its commission is measured against the dus price.
+ */
+export function ketikHarga(b: BarisKeranjang, harga: number): BarisKeranjang {
+  const asal = asalBaris(b);
+  return { ...tanpaTandaBagi(b), hargaManual: { harga }, ...(asal ? { satuanAsal: asal } : {}) };
 }
 
 export interface OpsiRapikan {
@@ -151,6 +158,11 @@ export interface OpsiRapikan {
    * sense (it is never moved).
    */
   diubah?: number;
+  /**
+   * [rev 3.56] The database just refused the cart for its stock (the cashier is told that the cart changes). Only then may a half that still has the
+   * split's own price leave the half whose price was typed (`rapikanPasangan`).
+   */
+  stokDitolak?: boolean;
 }
 
 export interface HasilRapikan {
@@ -198,6 +210,8 @@ const bagiBulatAtas = (harga: number, n: bigint): number => Number((2n * BigInt(
  *
  *  * Lines of items without a twin, a line the cashier gave a price by hand (never moved, never repriced; it counts as sold stock of
  *    its item), and lines of a unit the twin does not have are left as they are.
+ *  * [rev 3.56] So is a pair of halves with a price typed on one of them or on both: it still is one big unit, so the other half keeps the price
+ *    of the split and both keep the unit they came from. A typed half that completes no big unit any more is an ordinary line at its typed price.
  *  * Idempotent: a cart made right is returned as it is (`berubah` false, the same object).
  *  * The new lines keep the position of the pool's first line; the Y line sits right after its X line.
  */
@@ -218,13 +232,39 @@ export function rapikanKembaran(k: Keranjang, sumber: SumberKembaran, opsi: Opsi
   const sebelum = k.baris.map(tanda);
   const sesudah = baris.map(tanda);
   const berubah = sebelum.length !== sesudah.length || sebelum.some((t, i) => t !== sesudah[i]);
-  if (!berubah) return { ...tetap, sisa };
+  if (!berubah) {
+    // [rev 3.56] a typed half without its partner only stops naming the big unit: nothing the cashier sees changes
+    const asalLain = baris.some((b, i) => asalBaris(b) !== asalBaris(k.baris[i]!));
+    return { ...tetap, sisa, ...(asalLain ? { keranjang: { ...k, baris } } : {}) };
+  }
   return { keranjang: { ...k, baris }, berubah, terbagi, sisa };
 }
 
-function rapikanPasangan(
-  asal: BarisKeranjang[], p: PasanganKembaran, sumber: SumberKembaran, opsi: OpsiRapikan, diubah: BarisKeranjang | null,
-): { baris: BarisKeranjang[]; terbagi: boolean; sisa: boolean } {
+interface HasilPasangan { baris: BarisKeranjang[]; terbagi: boolean; sisa: boolean }
+
+/** [rev 3.56] The database would refuse these lines for the pair's stock: they take more of X than there is, or sell Y while X still holds it back. */
+function ditolakStok(baris: readonly BarisKeranjang[], { x, y }: PasanganKembaran, sumber: SumberKembaran): boolean {
+  const satuanX = sumber.satuan(x.id);
+  const stok = menahanKembaran(x, satuanX) ? milliAman(satuanX[0]!.stokDasar) * 1000n : 0n;
+  const ambil = baris.reduce((a, b) => a + (b.barangId === x.id ? milliAman(b.qty) * milliAman(sumber.barisSatuan(b.satuanJualId)?.isi) : 0n), 0n);
+  return ambil > stok || (stok - ambil >= (x.qtyPecahanBoleh ? 100n : 1000n) * isiTerkecil(satuanX) && baris.some((b) => b.barangId === y.id && milliAman(b.qty) > 0n));
+}
+
+/**
+ * [rev 3.56] A pair of halves with a typed price stays as it is. When the database refused the cart because the stock moved, and the pair is in the way,
+ * a half that still has the split's own price becomes a plain line that is split again (as every half without its partner), if that ends the refusal.
+ */
+function rapikanPasangan(asal: BarisKeranjang[], p: PasanganKembaran, sumber: SumberKembaran, opsi: OpsiRapikan, diubah: BarisKeranjang | null): HasilPasangan {
+  const h = susunPasangan(asal, p, sumber, opsi, diubah, true);
+  if (!opsi.stokDitolak || !ditolakStok(h.baris, p, sumber)) return h;
+  const lepas = susunPasangan(asal, p, sumber, opsi, diubah, false);
+  return ditolakStok(lepas.baris, p, sumber) ? h : lepas;
+}
+
+/** `campuran`: a pair with one typed price is kept (else only a pair with both prices typed). */
+function susunPasangan(
+  asal: BarisKeranjang[], p: PasanganKembaran, sumber: SumberKembaran, opsi: OpsiRapikan, diubah: BarisKeranjang | null, campuran: boolean,
+): HasilPasangan {
   const tidak = { baris: asal, terbagi: false, sisa: false };
   const { x, y } = p;
   const barisX = sumber.satuan(x.id);
@@ -234,6 +274,23 @@ function rapikanPasangan(
   const kunciX = new Map(barisX.map((r) => [kunciSatuan(r), r] as const));
   const kunciY = new Map(barisY.map((r) => [kunciSatuan(r), r] as const));
   const kunciKolam = [...kunciX.keys()].filter((c) => kunciY.has(c));
+
+  // [rev 3.56] the halves of a pair with a typed price: kept as they are, whatever happens to the other lines
+  const kunciAsal = (b: BarisKeranjang): string | null => {
+    const id = sisiDari(b) ? asalBaris(b) : null;
+    const besar = id ? sumber.barisSatuan(id) : null;
+    if (!besar || !besar.aktif || besar.barangId !== b.barangId || milliAman(sumber.barisSatuan(b.satuanJualId)?.isi) !== 1000n) return null;
+    return kunciKolam.includes(kunciSatuan(besar)) ? kunciSatuan(besar) : null;
+  };
+  const ketik = new Set<BarisKeranjang>();
+  for (const b of asal) {
+    const kunci = b.satuanAsal && !ketik.has(b) ? kunciAsal(b) : null;
+    if (!kunci) continue;
+    const isi = milliAman(kunciX.get(kunci)!.isi);
+    const cocok = asal.filter((o) => !ketik.has(o) && sisiDari(o) !== sisiDari(b) && kunciAsal(o) === kunci && milliAman(o.qty) > 0n && milliAman(o.qty) + milliAman(b.qty) === isi);
+    const pasangannya = cocok.find((o) => o.satuanAsal) ?? (campuran ? cocok[0] : undefined);
+    if (pasangannya && milliAman(b.qty) > 0n) ketik.add(b).add(pasangannya);
+  }
 
   // 0. a number typed on a plain X line is the total wanted of that unit's pool: what the split made in THAT pool is dropped (it is made
   //    again below); the other pools keep their lines. A half belongs to the pool of its big unit. Any other typed line is just a number.
@@ -246,7 +303,7 @@ function rapikanPasangan(
         const r = sumber.barisSatuan(b.hargaBagi ? b.hargaBagi.besar : b.satuanJualId);
         return r ? kunciSatuan(r) : null;
       };
-      baris = baris.filter((b) => b === diubah || !((b.barangId === x.id || b.barangId === y.id) && (b.bagiKembaran || b.hargaBagi) && kolamDari(b) === kolamDi));
+      baris = baris.filter((b) => b === diubah || ketik.has(b) || !((b.barangId === x.id || b.barangId === y.id) && (b.bagiKembaran || b.hargaBagi) && kolamDari(b) === kolamDi));
     }
   }
 
@@ -254,7 +311,9 @@ function rapikanPasangan(
   const separuhPer = new Map<string, { xi: number; yi: number }>();
   const tolak = new Set<number>();
   baris.forEach((b, i) => {
-    if (!b.hargaBagi || !sisiDari(b)) return;
+    if (ketik.has(b) || !sisiDari(b)) return;
+    if (b.satuanAsal) { tolak.add(i); return; }   // [rev 3.56] a typed half without its partner: its price stays, the big unit goes
+    if (!b.hargaBagi) return;
     const besar = sumber.barisSatuan(b.hargaBagi.besar);
     const kunci = besar && besar.barangId === b.barangId ? kunciSatuan(besar) : null;
     if (!kunci || !kunciKolam.includes(kunci)) { tolak.add(i); return; }

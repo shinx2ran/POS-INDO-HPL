@@ -3,9 +3,9 @@
 import { describe, expect, it } from "vitest";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import {
-  hargaiUlangBagi, type ItemKembaran, lepasBagi, menahanKembaran, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
+  hargaiUlangBagi, type ItemKembaran, ketikHarga, lepasBagi, menahanKembaran, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
 } from "../src/data/kembaran.ts";
-import { type BarisKeranjang, hitungKeranjang, keranjangKosong, muatanNota, tambahBaris } from "../src/data/keranjang.ts";
+import { asalBaris, type BarisKeranjang, hitungKeranjang, keranjangKosong, muatanNota, tambahBaris } from "../src/data/keranjang.ts";
 import type { TingkatHarga } from "../src/data/jenis.ts";
 
 const TX = "toko-x";
@@ -414,6 +414,97 @@ describe("rapikanKembaran: a unit larger than the old stock left is filled from 
     const r2 = rapi(cart([garis("x-dus", TX, X, "3")]), k2.sumber);
     expect(ringkas(r2.keranjang.baris)).toEqual([["x-dus", "2", null], ["y-dus", "1", null]]);
     expect(r2.sisa).toBe(false);
+  });
+});
+
+describe("[rev 3.56] a price typed on a half of a unit filled from both", () => {
+  // 1 dus with 7 pieces of old stock: X 7 x 12.500, Y 3 x 12.800
+  const mulai = (stokX = "7") => { const k = katalogUji(dus(), { stokX }); return { k, r: rapi(cart([garis("x-dus", TX, X, "1")]), k.sumber).keranjang }; };
+  const ketik = (k: ReturnType<typeof cart>, i: number, harga: number) => ({ ...k, baris: k.baris.map((b, j) => (j === i ? ketikHarga(b, harga) : b)) });
+  const asal = (k: ReturnType<typeof cart>) => k.baris.map((b) => asalBaris(b));
+  const lain = garis("z-1", "toko-z", "item-z", "2");
+
+  it("the pair stays one dus: the other half keeps its price, both keep the dus they came from, the same cart object", () => {
+    for (const i of [0, 1]) {
+      const { k, r } = mulai();
+      const t = { ...ketik(r, i, 12_000), baris: [...ketik(r, i, 12_000).baris, lain] };
+      const h = rapi(t, k.sumber);
+      expect(h).toMatchObject({ berubah: false, terbagi: false, sisa: false });
+      expect(h.keranjang).toBe(t);
+      expect(asal(t)).toEqual(["x-dus", "y-dus", null]);
+      expect(t.baris[i]).not.toHaveProperty("hargaBagi");
+    }
+    // both typed; a price typed twice
+    const { k, r } = mulai();
+    const dua = ketik(ketik(ketik(r, 0, 12_000), 1, 12_100), 1, 12_050);
+    expect(rapi(dua, k.sumber).keranjang).toBe(dua);
+    // (another unit chosen on the line: lepasBagi) no dus, the typed price is the caller's to drop
+    expect(lepasBagi(dua.baris[0]!)).toEqual(garis("x-pcs", TX, X, "7", { hargaManual: { harga: 12_000 } }));
+    expect([asal(dua), ringkas(dua.baris)]).toEqual([["x-dus", "y-dus"], [["x-pcs", "7", 12_000], ["y-pcs", "3", 12_050]]]);
+  });
+
+  it("the dus is still counted against the old stock: one more dus, and one more piece, come from Y at their own price", () => {
+    const { k, r } = mulai();
+    const t = ketik(r, 1, 12_000);
+    const h = rapi({ ...t, baris: [...t.baris, garis("x-dus", TX, X, "1"), garis("x-pcs", TX, X, "2")] }, k.sumber);
+    expect(ringkas(h.keranjang.baris)).toEqual([["x-pcs", "7", 12_500], ["y-pcs", "3", 12_000], ["y-dus", "1", null], ["y-pcs", "2", null]]);
+    expect(asal(h.keranjang)).toEqual(["x-dus", "y-dus", null, null]);
+    expect(rapi(h.keranjang, k.sumber).keranjang).toBe(h.keranjang);
+  });
+
+  it("a number typed on the plain dus line makes only that pool again: the pair with the typed price stays whole", () => {
+    // 27 pieces of old stock, 3 dus: X 2 dus, then X 7 + Y 3
+    const k = katalogUji(dus(), { stokX: "27" });
+    const r = rapi(cart([garis("x-dus", TX, X, "3")]), k.sumber).keranjang;
+    expect(ringkas(r.baris)).toEqual([["x-dus", "2", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_800]]);
+    const t = ketik(r, 2, 12_000);
+    const h = rapi({ ...t, baris: t.baris.map((b, i) => (i === 0 ? { ...b, qty: "4" } : b)) }, k.sumber, 0);
+    expect(ringkas(h.keranjang.baris)).toEqual([["x-dus", "2", null], ["y-dus", "2", null], ["x-pcs", "7", 12_500], ["y-pcs", "3", 12_000]]);
+    expect(asal(h.keranjang)).toEqual([null, null, "x-dus", "y-dus"]);
+  });
+
+  it("a typed half that completes no dus any more keeps its price and names no dus; the half still at the dus price is a plain line", () => {
+    const { k, r } = mulai();
+    const t = ketik(r, 1, 12_000);
+    const sendiri = rapi({ ...t, baris: [t.baris[1]!] }, katalogUji(dus(), { stokX: "0" }).sumber);
+    expect([ringkas(sendiri.keranjang.baris), asal(sendiri.keranjang), sendiri.berubah]).toEqual([[["y-pcs", "3", 12_000]], [null], false]);
+    // the quantity of the other half typed: 7 -> 6
+    const ubah = rapi({ ...t, baris: t.baris.map((b, i) => (i === 0 ? { ...b, qty: "6" } : b)) }, k.sumber, 0);
+    expect([ringkas(ubah.keranjang.baris), asal(ubah.keranjang)]).toEqual([[["x-pcs", "6", null], ["y-pcs", "3", 12_000]], [null, null]]);
+  });
+
+  it("the big unit switched off in one store: no half names a dus, a typed price stays", () => {
+    const { r } = mulai();
+    const mati = katalogUji(dus().map((b) => (b.satuanJualId === "y-dus" ? { ...b, aktif: false } : b)), { stokX: "7" });
+    const dua = rapi(ketik(ketik(r, 0, 12_000), 1, 12_000), mati.sumber);
+    expect([ringkas(dua.keranjang.baris), asal(dua.keranjang)]).toEqual([[["x-pcs", "7", 12_000], ["y-pcs", "3", 12_000]], [null, null]]);
+  });
+
+  it("the old stock moved: only after the database's refusal is the half at the dus price split again; the typed one stays", () => {
+    const { r } = mulai();
+    const t = ketik(r, 1, 12_000);
+    const lima = katalogUji(dus(), { stokX: "5" });   // two of the 7 old pieces are gone
+    expect(rapi(t, lima.sumber).keranjang).toBe(t);
+    const h = rapikanKembaran(t, lima.sumber, { tingkat: standar, stokDitolak: true });
+    expect(h.berubah).toBe(true);
+    expect(ringkas(h.keranjang.baris)).toEqual([["x-pcs", "5", null], ["y-pcs", "2", null], ["y-pcs", "3", 12_000]]);
+    expect(asal(h.keranjang)).toEqual([null, null, null]);
+    // the typed half is the old stock's and more of it came back (9): the CV's 3 pieces go to X while they last
+    const x = ketik(r, 0, 12_000);
+    const naik = rapikanKembaran(x, katalogUji(dus(), { stokX: "9" }).sumber, { tingkat: standar, stokDitolak: true });
+    expect(ringkas(naik.keranjang.baris)).toEqual([["x-pcs", "7", 12_000], ["x-pcs", "2", null], ["y-pcs", "1", null]]);
+    // a refusal that leaving the pair would not end (the typed half takes more than there is): the pair stays
+    const tetap = rapikanKembaran(x, lima.sumber, { tingkat: standar, stokDitolak: true });
+    expect(tetap.keranjang).toBe(x);
+    // the pair is not in the way: it stays, whatever the refusal was about
+    expect(rapikanKembaran(t, katalogUji(dus(), { stokX: "7" }).sumber, { tingkat: standar, stokDitolak: true }).keranjang).toBe(t);
+  });
+
+  it("another tier: the half at the dus price follows it, the typed one does not", () => {
+    const rows = dus().map((b) => (b.satuanJualId === "x-dus" ? { ...b, hargaTukang: 120_000 } : b));
+    const k = katalogUji(rows, { stokX: "7" });
+    const t = ketik(rapi(cart([garis("x-dus", TX, X, "1")]), k.sumber).keranjang, 1, 12_100);
+    expect(ringkas(hargaiUlangBagi(t, k.sumber, () => "tukang").keranjang.baris)).toEqual([["x-pcs", "7", 12_000], ["y-pcs", "3", 12_100]]);
   });
 });
 

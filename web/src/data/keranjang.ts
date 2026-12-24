@@ -23,7 +23,15 @@ export interface BarisKeranjang {
    * when the tier or that price changes. [rev 3.56] Only `besar` is sent (`satuan_asal_id`): the commission of the line is measured against that unit.
    */
   hargaBagi?: { besar: string; tingkat: TingkatHarga; harga: number };
+  /**
+   * [rev 3.56] Only on a half of a unit "filled from both" whose price the cashier typed (`hargaBagi`, the split's own price, is gone then): the big
+   * unit it came from, still sent as `satuan_asal_id`. It goes when the unit or the quantity is changed by hand, and when the line is no half any more.
+   */
+  satuanAsal?: string;
 }
+
+/** [rev 3.56] The big unit a half of a unit filled from both came from, whatever its price is now; null for every other line. */
+export const asalBaris = (b: Pick<BarisKeranjang, "hargaBagi" | "satuanAsal">): string | null => b.hargaBagi?.besar ?? b.satuanAsal ?? null;
 
 export type Metode = "tunai" | "transfer" | "tempo";
 /**
@@ -288,7 +296,7 @@ export interface HasilKomisi {
  * tier in this store (Standar when the tier has no price, no difference when the unit has no price at all), as `hitungKomisi` works it
  * out. null when there is no recipient, no line, or the arithmetic refuses the cart (the total shows why).
  * [rev 3.56] A half of a unit filled from both stores is measured against his price of THAT unit x the line unit's isi / the big unit's isi,
- * half up, exactly as step 14 of the database does with `satuan_asal_id`.
+ * half up, exactly as step 14 of the database does with `satuan_asal_id`, also when the cashier typed the half's price (a negotiated dus).
  */
 export function komisiBagian(
   sub: Keranjang, h: Hitungan, satuan: (id: string) => BarisKatalog | null, tokoId: string, pajak: PajakKomisi | null,
@@ -303,9 +311,10 @@ export function komisiBagian(
     const baris = nota.baris.filter((x) => x.jenis_baris === "barang").map((x) => {
       const b = sub.baris[x.no_baris - 1]!;
       const s = satuan(b.satuanJualId);
-      const asal = b.hargaBagi ? satuan(b.hargaBagi.besar) : s;
+      const asalId = asalBaris(b);
+      const asal = asalId ? satuan(asalId) : s;
       const harga = asal ? hargaUntuk(asal, tingkat).harga : null;
-      if (!b.hargaBagi || !s || !asal || harga === null) return { jumlah: x.jumlah, qty: x.qty, harga_dasar: harga };
+      if (!asalId || !s || !asal || harga === null) return { jumlah: x.jumlah, qty: x.qty, harga_dasar: harga };
       return { jumlah: x.jumlah, qty: x.qty, harga_dasar: Number(bagiBulat(BigInt(harga) * qtyMilli(s.isi), qtyMilli(asal.isi))) };
     });
     const k = pajak ?? PAJAK_KOMISI_NETRAL;
@@ -351,7 +360,7 @@ export const jumlahKomisi = (hasil: readonly HasilKomisi[]): Record<string, numb
  * out again.
  */
 export const sidikKomisi = (k: Keranjang, harga: readonly number[], pajak: readonly (PajakKomisi | null)[]): string => JSON.stringify([
-  k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null, b.hargaBagi?.besar ?? null]),
+  k.baris.map((b) => [b.barangId, b.satuanJualId, b.tokoId, b.qty, b.hargaManual?.harga ?? null, asalBaris(b)]),
   k.pelanggan?.pelangganId ?? null, k.pelanggan?.tingkatHarga ?? null, k.tingkat, k.diskon, k.ongkir,
   Object.entries(k.bayarToko).sort(([a], [b]) => (a < b ? -1 : 1)).map(([t, b]) => [t, b.diskon, b.ongkir]),
   k.proyek?.id ?? null, k.komisiUntuk?.id ?? null, harga, pajak.map((x) => (x ? [x.kunci, x.gagal === true] : null)),
@@ -433,7 +442,7 @@ export function muatanNota(k: Keranjang, h: Hitungan, opsi: { mintaCetak: boolea
       barang_id: b.barangId, satuan_jual_id: b.satuanJualId, qty: b.qty,
       harga_manual: b.hargaManual ? { harga: b.hargaManual.harga } : null,
       // [rev 3.56] a half of a unit filled from both stores names that unit (it decides the commission only)
-      ...(b.hargaBagi ? { satuan_asal_id: b.hargaBagi.besar } : {}),
+      ...(asalBaris(b) ? { satuan_asal_id: asalBaris(b) } : {}),
     })),
     diskon_nota: k.diskon > 0 ? { jumlah: k.diskon, persetujuan_id: k.persetujuanDiskonId } : null,
     ongkir: k.ongkir,

@@ -20,7 +20,7 @@ export interface NotaRagu {
   /** the cart in short, for the message: its number of lines and its total */
   baris: number;
   total: number;
-  /** when it was first sent (ISO) */
+  /** when this request was first sent (ISO) */
   waktu: string;
 }
 
@@ -61,7 +61,7 @@ export function daftarRagu(uid: string): NotaRagu[] {
 export const adaRagu = (uid: string | null | undefined): boolean => !!uid && daftarRagu(uid).length > 0;
 
 const pendengar = new Set<() => void>();
-/** Tells when a record goes, here or in another tab. */
+/** Tells when a record goes, and when another tab writes or drops one. */
 export function dengarRagu(f: () => void): () => void {
   const lain = (e: StorageEvent) => { if (e.key === null || e.key.startsWith(AWALAN)) f(); };
   pendengar.add(f);
@@ -69,14 +69,31 @@ export function dengarRagu(f: () => void): () => void {
   return () => { pendengar.delete(f); window.removeEventListener("storage", lain); };
 }
 
-/** Writes the record of a send. One already there (an earlier send of this key is in doubt) is kept as it was sent first; true = it was there. */
+/** [rev 3.56] The record of one key, or null. */
+export function raguKunci(uid: string, kunci: string): NotaRagu | null {
+  try { return baca(localStorage.getItem(nama(uid, kunci))); } catch { return null; }
+}
+
+/**
+ * Writes the record of a send; true = one was there already (an earlier send of this key is in doubt). The same request stays as it
+ * was sent first. [rev 3.56] A cart changed after "Periksa nota ini" found nothing goes out under the same key while the record is still there:
+ * the record becomes the cart as sent last (that is what "Kirim ulang" must send), with every store the key went to.
+ */
 export function catatRagu(uid: string, r: NotaRagu): boolean {
   if (!uid) return false;
   try {
-    if (baca(localStorage.getItem(nama(uid, r.kunci)))) return true;
-    localStorage.setItem(nama(uid, r.kunci), JSON.stringify(r));
+    const lama = baca(localStorage.getItem(nama(uid, r.kunci)));
+    const sama = !!lama && lama.aksi === r.aksi && lama.toko === r.toko && JSON.stringify(lama.muatan) === JSON.stringify(r.muatan);
+    if (!sama) localStorage.setItem(nama(uid, r.kunci), JSON.stringify({ ...r, tokos: [...new Set([...(lama?.tokos ?? []), ...r.tokos])].sort() }));
+    return lama !== null;
   } catch { /* storage full or off: the sale itself goes on, as before */ }
   return false;
+}
+
+/** [rev 3.56] The request was refused on the device and never sent: the record is again what it was before the press (`lama`, from raguKunci). */
+export function kembalikanRagu(uid: string, kunci: string, lama: NotaRagu | null): void {
+  if (!lama) return hapusRagu(uid, kunci);
+  try { localStorage.setItem(nama(uid, kunci), JSON.stringify(lama)); } catch { /* as catatRagu */ }
 }
 
 /** The outcome of this key is known: its record goes. */

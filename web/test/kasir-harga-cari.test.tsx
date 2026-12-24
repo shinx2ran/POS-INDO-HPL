@@ -294,6 +294,86 @@ describe("the price of a search row is the customer's in the item's own store (8
   });
 });
 
+describe("[rev 3.56] a tier the cashier chose stays when the cart's first store changes", () => {
+  type Pel = { kode: string; syarat: Record<string, unknown> };
+  /** Pak Andi: Tukang in the CV, Langganan in Toko Dua; CAT-0005 of Toko Dua: 95.000 Standar, 90.000 Tukang, 80.000 Langganan. */
+  const siapkan = (langgananDiDua: boolean) => (a: AdapterPalsu) => {
+    if (langgananDiDua) (a as unknown as { pelanggan: Pel[] }).pelanggan.find((p) => p.kode === "P-001")!.syarat[TOKO2] = { tingkat: "langganan", tempoBoleh: false, limit: 0, hari: 0 };
+    Object.assign(barang(a, "CAT-0005").satuan[0]!.harga, { tukang: 90_000, langganan: 80_000 });
+  };
+  const RESET = "Tingkat harga kembali ke Sendiri. Periksa total.";
+  const tingkat = () => screen.getByLabelText("Tingkat harga") as HTMLSelectElement;
+  const harga = () => screen.getAllByTitle("Harga manual").map((x) => x.textContent);
+  /** the customer's terms of the store the cart is in now are on the screen */
+  const syarat = (t: string) => waitFor(() => expect(tingkat().options[0]!.textContent).toBe(`Sendiri (${t})`));
+
+  it("an empty cart, Standar chosen, an item of the other store: the row, the line and the nota all say 95.000", async () => {
+    const { u, a, daftar, ketik, pelanggan } = await mulai(siapkan(true));
+    await pelanggan("Pak Andi Tukang");
+    await syarat("tukang");
+    await u.selectOptions(tingkat(), "standar");
+    await ketik("CAT-0005", 1);
+    expect(daftar().getAllByRole("option")[0]!.textContent).toContain("95.000");
+    await u.keyboard("{Enter}");
+    await syarat("langganan");
+    expect([tingkat().value, harga()]).toEqual(["standar", ["95.000"]]);
+    await u.keyboard("{F9}");
+    await screen.findByTestId("nomor-nota");
+    expect(a.log.find((l) => l.aksi === "simpan_nota")!.muatan).toMatchObject({ total_tampil: 95_000, tingkat_harga: "standar" });
+  });
+
+  it("a two-store cart whose first store's line is deleted: the price of the line that stays does not move", async () => {
+    const { u, tambah, pelanggan } = await mulai(siapkan(true));
+    await tambah("HPL-0001", 1);
+    await pelanggan("Pak Andi Tukang");
+    await tambah("CAT-0005", 2);
+    await u.selectOptions(tingkat(), "standar");
+    await waitFor(() => expect(harga()).toEqual(["185.000", "95.000"]));
+    await u.click(screen.getByLabelText("Hapus baris 1"));
+    await syarat("langganan");
+    expect([tingkat().value, harga()]).toEqual(["standar", ["95.000"]]);
+  });
+
+  it("a chosen tier below his own in the new store needs an approval there, as if it had been chosen there", async () => {
+    const { u, tambah, pelanggan } = await mulai(siapkan(false));   // no terms in Toko Dua: his own tier there is Standar
+    await pelanggan("Pak Andi Tukang");
+    await u.selectOptions(tingkat(), "tukang");
+    expect(screen.queryByRole("button", { name: "Tingkat: perlu persetujuan" })).toBeNull();
+    await tambah("CAT-0005", 1);
+    await syarat("standar");
+    expect([tingkat().value, harga()]).toEqual(["tukang", ["90.000"]]);
+    expect(await screen.findByRole("button", { name: "Tingkat: perlu persetujuan" })).toBeTruthy();
+  });
+
+  it("another customer resets it, as before; so does a store that does not have him, and then the cashier is told", async () => {
+    const { u, a, tambah, pelanggan } = await mulai(siapkan(true));
+    await pelanggan("Pak Andi Tukang");
+    await u.selectOptions(tingkat(), "standar");
+    await pelanggan("CV Contoh Interior");
+    expect(tingkat().value).toBe("");
+    expect(screen.queryByText(new RegExp(RESET))).toBeNull();
+    const asli = a.pelangganById.bind(a);
+    a.pelangganById = async (t, id) => (t === TOKO2 ? null : asli(t, id));
+    await u.selectOptions(tingkat(), "tukang");
+    await tambah("CAT-0005", 1);
+    expect(await screen.findByText(`Pelanggan CV Contoh Interior tidak ada di toko ini; keranjang memakai Pelanggan umum. ${RESET}`)).toBeTruthy();
+    expect([tingkat().value, harga()]).toEqual(["", ["95.000"]]);
+  });
+
+  it("his terms of the new store cannot be read: the cart is Umum's, the tier goes and that is said", async () => {
+    const { u, a, tambah, pelanggan } = await mulai(siapkan(true));
+    await pelanggan("Pak Andi Tukang");
+    await syarat("tukang");
+    await u.selectOptions(tingkat(), "tukang");
+    const asli = a.pelangganById.bind(a);
+    a.pelangganById = async (t, id) => { if (t === TOKO2) throw new Error("putus"); return asli(t, id); };
+    await tambah("CAT-0005", 1);
+    expect(await screen.findByText(RESET)).toBeTruthy();
+    expect(screen.getByText("Pelanggan Pak Andi Tukang tidak bisa dimuat; pilih pelanggan lagi atau batal")).toBeTruthy();
+    expect([tingkat().value, harga()]).toEqual(["", ["95.000"]]);
+  });
+});
+
 describe("a customer whose usual nota is Faktur pajak", () => {
   const kotak = () => screen.getByLabelText("Faktur pajak") as HTMLInputElement;
   const NAMA = "CV Contoh Interior";

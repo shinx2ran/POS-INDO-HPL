@@ -45,7 +45,7 @@ it("fake backend: an ok answer binds the key for every store; a refusal binds no
   expect((await a.jawabanAksi(CV, kunci)).some((s) => (s.jawaban as { ok?: boolean }).ok)).toBe(true);
 });
 
-it("ordinary sale of store 1 whose answer was lost, then the cart moves to store 2 on the same key: KUNCI_SUDAH_DIPAKAI, the banner returns, Periksa finds nothing in store 2", async () => {
+it("ordinary sale of store 1 whose answer was lost, then the cart moves to store 2 on the same key: KUNCI_SUDAH_DIPAKAI, the banner returns, Periksa finds the nota in store 1", async () => {
   const u = userEvent.setup();
   const a = new AdapterPalsu({ sekarang: () => FEB });
   await a.masuk("kasir@contoh.test", "sandi123");
@@ -103,10 +103,12 @@ it("ordinary sale of store 1 whose answer was lost, then the cart moves to store
   expect(a.log.filter((l) => l.aksi === "simpan_nota").every((l) => l.kunci === kunci)).toBe(true);
   await screen.findByText(/Hasil simpan belum diketahui/);   // the way to the earlier send stays open
 
-  // 5. Periksa reads store 2 (the cart's store): nothing there, and the screen says where to look
+  // 5. [rev 3.56] Periksa reads every store this key was ever sent to: the nota of store 1 is shown, and the till says the changed cart is not saved
   await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
-  await screen.findByText(/kuncinya sudah dipakai\. Periksa Riwayat/);
-  expect((screen.getByRole("button", { name: "Kosongkan" }) as HTMLButtonElement).disabled).toBe(false);
+  const nomor = (await a.notaByKunci(CV, kunci))[0]!.nomor;
+  expect((await screen.findByTestId("nomor-nota")).textContent).toContain(nomor);
+  await u.click(screen.getByRole("link", { name: /^Kasir/ }));
+  expect(await screen.findByText(new RegExp(`^Yang tersimpan adalah keranjang sebelum diubah: ${nomor} Rp `))).toBeTruthy();
 
   // exactly one nota exists, in store 1
   expect(await a.notaByKunci(CV, kunci)).toHaveLength(1);

@@ -1691,6 +1691,12 @@ export class AdapterPalsu implements Adapter {
         }
         const tampilKoreksi = Number(((r.pengganti ?? null) as M | null)?.total_tampil ?? 0);
         if (m.jenis_aksi === "koreksi" && !(tampilKoreksi >= 1)) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pengganti.total_tampil" });
+        // [rev 3.56] As the database: a Koreksi is asked for the replacement's customer (null = Umum; no key = the old nota's own)
+        if (m.jenis_aksi === "koreksi") {
+          const pel = (r.pengganti as M).pelanggan_id;
+          if (pel !== undefined && pel !== null && (typeof pel !== "string" || !UUID.test(pel))) throw new Tolak("MUATAN_TIDAK_VALID", { kolom: "rincian.pengganti.pelanggan_id" });
+          r.pelanggan_id = pel === undefined ? nota!.pelanggan_id : (pel?.toLowerCase() ?? PELANGGAN_UMUM_ID);
+        }
         // As the database (4.5 minta_persetujuan): Koreksi the larger of the old and new totals, Batalkan the nota
         // total, kas_keluar the amount, the cart kinds the cart's total_tampil (4.5 "The senior limit").
         const nilai = m.jenis_aksi === "koreksi" ? Math.max(nota!.total, tampilKoreksi) : m.jenis_aksi === "batalkan" ? nota!.total
@@ -1878,7 +1884,7 @@ export class AdapterPalsu implements Adapter {
     const baru = hasil.nota;
     this.cekKembaranJual([baru], lama);
     const t = baru.total;
-    this.pakai(c, String(m.persetujuan_id), "koreksi", Math.max(lama.total, t), { nota_id: lama.id, total_baru: t, uang_kembali: Math.max(0, p - t) });
+    this.pakai(c, String(m.persetujuan_id), "koreksi", Math.max(lama.total, t), { nota_id: lama.id, total_baru: t, uang_kembali: Math.max(0, p - t), pelanggan_id: baru.pelanggan_id });
     let selisih: { arah: string; jumlah: number; pembayaran_id: string | null };
     if (p > t) {
       const idK = this.idBaru("bb");
@@ -2247,11 +2253,17 @@ export class AdapterPalsu implements Adapter {
         { ...baru, nomor_kertas: kertas.nomor, tanggal_kertas: kertas.tanggal });
     }
     // 15. stock in blokir mode: more than the stock on hand of an item (all its lines together) is refused, nothing is written;
-    // [rev 3.56] not for a paper nota, whose sale already happened (saved with STOK_MINUS)
-    if (toko.stokMinus === "blokir" && !kertas) {
+    // [rev 3.56] a paper nota, whose sale already happened, is saved with STOK_MINUS, but only on an approval the pemilik of this store decided
+    if (toko.stokMinus === "blokir") {
       const butuh = new Map<string, { br: BarangPalsu; q: bigint }>();
       for (const b of baris) butuh.set(b.br.id, { br: b.br, q: (butuh.get(b.br.id)?.q ?? 0n) + b.dasar / 1000n });
-      const kurang = [...butuh.values()].filter((x) => x.q > (x.br.stokMilli > 0n ? x.br.stokMilli : 0n))
+      const pendek = [...butuh.values()].filter((x) => x.q > (x.br.stokMilli > 0n ? x.br.stokMilli : 0n));
+      const pemutus = kertas ? this.minta.find((x) => x.id === kertas.persetujuanId)?.putusan?.oleh : undefined;
+      if (kertas && pendek.length && this.pengguna.find((u) => u.uid === pemutus)?.peran[c.toko] !== "pemilik") {
+        throw new Tolak("PERSETUJUAN_SENDIRI_DILARANG", { persetujuan_id: kertas.persetujuanId, jenis_aksi: "nota_kertas", diputuskan_oleh: pemutus, sebab: "stok_kurang",
+          baris: pendek.sort((a, z) => (a.br.kode < z.br.kode ? -1 : 1)).map((x) => ({ barang_id: x.br.id, kode: x.br.kode, kurang: teks3(x.q - (x.br.stokMilli > 0n ? x.br.stokMilli : 0n)) })) });
+      }
+      const kurang = (kertas ? [] : pendek)
         .sort((a, z) => (a.br.id < z.br.id ? -1 : 1))
         .map((x) => ({ barang_id: x.br.id, kode: x.br.kode, butuh: teks3(x.q), ada: teks3(x.br.stokMilli > 0n ? x.br.stokMilli : 0n) }));
       if (kurang.length) throw new Tolak("STOK_TIDAK_CUKUP", { baris: kurang });

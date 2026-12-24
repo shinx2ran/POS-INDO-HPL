@@ -13,6 +13,7 @@ import { kunciBaru } from "../src/data/kirim.ts";
 import { hitungKeranjang, keranjangKosong, muatanNotaKertas, sidikNotaKertas } from "../src/data/keranjang.ts";
 import { skemaMuatan } from "../src/data/muatan.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { pesanKertasKurang } from "../src/hal/Kasir.tsx";
 import { PESAN_KODE } from "@pos/kontrak";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, TOKO2, hargaManual, muatanTunai, satuanDari } from "./bantu.ts";
@@ -58,7 +59,7 @@ async function jawab(a: AdapterPalsu, toko: string, l: { kunci: string }) {
 // ---------------------------------------------------------------- the data layer, no screen
 
 /** A paper nota through the fake's API as the screen does it: the total, the approval asked and decided, then the save. */
-async function kertasApi(a: AdapterPalsu, toko: string, nomor: string, tanggal: string, o: { qty?: string; kode?: string; kunci?: string; pelanggan?: string | null } = {}) {
+async function kertasApi(a: AdapterPalsu, toko: string, nomor: string, tanggal: string, o: { qty?: string; kode?: string; kunci?: string; pelanggan?: string | null; pemilik?: boolean } = {}) {
   const s = await satuanDari(a, toko, o.kode ?? "LEM-0001");
   const qty = o.qty ?? "1";
   const kunci = o.kunci ?? kunciBaru();
@@ -67,11 +68,20 @@ async function kertasApi(a: AdapterPalsu, toko: string, nomor: string, tanggal: 
     rincian: { total_tampil: total, nomor_kertas: nomor, tanggal_kertas: tanggal, kunci_perangkat: kunci, pelanggan_id: o.pelanggan ?? null } });
   expect(minta.ok, JSON.stringify([minta.kode, minta.rincian])).toBe(true);
   const pid = (minta.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
-  const putus = await a.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, penyetuju_uid: "uid-senior-1", pin: "111111" });
+  const putus = await a.putuskanPersetujuan({ toko, kunci: kunciBaru(), permintaan_id: pid, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null, ...(o.pemilik ? { penyetuju_uid: "uid-pemilik-1", pin: "222222" } : { penyetuju_uid: "uid-senior-1", pin: "111111" }) });
   expect(putus.ok, JSON.stringify(putus)).toBe(true);
   const { versi: _v, ...nota } = muatanTunai(s, qty, total, o.pelanggan ? { pelanggan_id: o.pelanggan } : {});
   const muat = (persetujuan: string) => ({ versi: 1, nomor_kertas: nomor, tanggal_kertas: tanggal, persetujuan_id: persetujuan, nota });
   return { kunci, total, pid, kirim: (persetujuan = pid, kunciKirim = kunci) => a.aksiSekali("simpan_nota_kertas", toko, kunciKirim, muat(persetujuan)) };
+}
+
+/** The owner sets "Stok minus" of the CV; the cashier is signed in again after it. */
+async function aturStok(a: AdapterPalsu, stokMinus: "blokir" | "peringatan") {
+  await a.keluar();
+  await a.masuk("pemilik@contoh.test", "sandi123");
+  expect(await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, stok_minus: stokMinus })).toMatchObject({ ok: true });
+  await a.keluar();
+  await a.masuk("kasir@contoh.test", "sandi123");
 }
 
 describe("simpan_nota_kertas in the fake backend (the same checks and codes as the database)", () => {
@@ -147,19 +157,36 @@ describe("simpan_nota_kertas in the fake backend (the same checks and codes as t
       .toMatchObject({ ok: false, kode: "PERSETUJUAN_TIDAK_DITEMUKAN" });
   });
 
-  it("[rev 3.56] under Stok minus 'blokir' a paper nota short of stock is saved with STOK_MINUS; a till sale is still refused", async () => {
+  it("[rev 3.56] under Stok minus 'blokir' a paper nota short of stock is saved with STOK_MINUS on the owner's approval; a till sale is still refused", async () => {
     const a = await siap();
-    await a.keluar();
-    await a.masuk("pemilik@contoh.test", "sandi123");
-    expect(await a.aksiSekali("simpan_toko", CV, kunciBaru(), { versi: 1, stok_minus: "blokir" })).toMatchObject({ ok: true });
-    await a.keluar();
-    await a.masuk("kasir@contoh.test", "sandi123");
-    const x = await kertasApi(a, CV, "PK-31", "2026-12-04", { kode: "SKR-0430", qty: "2" });   // the book holds 0
+    await aturStok(a, "blokir");
+    const x = await kertasApi(a, CV, "PK-31", "2026-12-04", { kode: "SKR-0430", qty: "2", pemilik: true });   // the book holds 0
     const j = await x.kirim();
     expect(j, JSON.stringify([j.kode, j.rincian])).toMatchObject({ ok: true, peringatan: [{ kode: "STOK_MINUS" }] });
     const s = await satuanDari(a, CV, "SKR-0430");
     expect(Number(s.stokDasar)).toBe(-2);
     expect(await a.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(s, "1", 15_000))).toMatchObject({ ok: false, kode: "STOK_TIDAK_CUKUP" });
+    // the book is below zero already: all of the next one is short
+    expect(await (await kertasApi(a, CV, "PK-32", "2026-12-04", { kode: "SKR-0430", qty: "1" })).kirim())
+      .toMatchObject({ kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { baris: [{ kurang: "1.000" }] } });
+  });
+
+  it("[rev 3.56] under 'blokir' a senior's approval does not enter a paper nota that is short: PERSETUJUAN_SENDIRI_DILARANG {sebab: 'stok_kurang', baris}, nothing written", async () => {
+    const a = await siap();
+    const lem = async () => Number((await satuanDari(a, CV, "LEM-0001")).stokDasar);
+    const ada = await lem();
+    await aturStok(a, "blokir");
+    const x = await kertasApi(a, CV, "PK-41", "2026-12-04", { qty: String(ada + 17) });
+    const s = await satuanDari(a, CV, "LEM-0001");
+    const j = await x.kirim();
+    expect(j).toMatchObject({ ok: false, kode: "PERSETUJUAN_SENDIRI_DILARANG" });
+    expect(j.rincian).toEqual({ persetujuan_id: x.pid, jenis_aksi: "nota_kertas", diputuskan_oleh: "uid-senior-1", sebab: "stok_kurang",
+      baris: [{ barang_id: s.barangId, kode: "LEM-0001", kurang: "17.000" }] });
+    expect([await lem(), await a.notaByNomor(CV, "PK-41")]).toEqual([ada, null]);
+    // exactly the stock is not short, and a store on Peringatan keeps its rule
+    expect((await (await kertasApi(a, CV, "PK-42", "2026-12-04", { qty: String(ada) })).kirim()).ok).toBe(true);
+    await aturStok(a, "peringatan");
+    expect(await (await kertasApi(a, CV, "PK-43", "2026-12-04", { qty: "4" })).kirim()).toMatchObject({ ok: true, peringatan: [{ kode: "STOK_MINUS" }] });
   });
 });
 
@@ -252,6 +279,42 @@ const sudahTersimpan = (nomor: string) => screen.findByText(`Nota kertas ${nomor
 const idPersetujuan = async (a: AdapterPalsu, l: { kunci: string }) => ((await jawab(a, CV, l))[0]!.data as { permintaan_persetujuan: { id: string } }).permintaan_persetujuan.id;
 
 describe("the paper mode of the till", () => {
+  it("[rev 3.56] Blokir and short of stock: a senior's approval is refused with the reason and what is short; Proses asks again and the owner's approval saves", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await aturStok(a, "blokir");
+    pasang(a);
+    await tambah(u, "SKR-0430", /Sekrup/);
+    await ubahQty(u, "2");
+    await nyalakan(u);
+    await isiKertas(u, "PK-51", "2026-12-03");
+    await simpanKertas(u);
+    await setujui(u);
+    const alarm = await screen.findByRole("alert");
+    expect(within(alarm).getByText("Stok tidak cukup untuk nota kertas ini (SKR-0430 kurang 2) dan toko ini memakai Blokir. "
+      + "Nota kertas seperti ini hanya boleh disetujui Pemilik. Tekan Proses untuk minta persetujuan Pemilik.")).toBeTruthy();
+    expect(alarm.textContent).not.toContain(PESAN_KODE.PERSETUJUAN_SENDIRI_DILARANG);
+    expect(alarm.textContent).not.toContain("Persetujuan nota kertas tidak berlaku lagi");
+    expect(screen.queryByTestId("kertas-disetujui")).toBeNull();
+    await simpanKertas(u);
+    await setujui(u, "uid-pemilik-1", "222222");
+    await sudahTersimpan("PK-51");
+    expect(log(a, "minta_persetujuan")).toHaveLength(2);
+    expect(kunciUnik(a, "simpan_nota_kertas")).toBe(1);
+  });
+
+  it("[rev 3.56] that message: quantities as the till shows them, at most 3 items by code; another PERSETUJUAN_SENDIRI_DILARANG has none", () => {
+    const j = (n: number, o: M = {}) => ({ kode: "PERSETUJUAN_SENDIRI_DILARANG", rincian: { sebab: "stok_kurang", ...o,
+      baris: Array.from({ length: n }, (_, i) => ({ barang_id: `b${i}`, kode: `UJI-${i + 1}`, kurang: ["2.500", "17.000", "1.000", "4.000", "5.000"][i]! })) } });
+    const isi = (s: string) => `Stok tidak cukup untuk nota kertas ini (${s}) dan toko ini memakai Blokir. Nota kertas seperti ini hanya boleh disetujui Pemilik. Tekan Proses untuk minta persetujuan Pemilik.`;
+    expect(pesanKertasKurang(j(2))).toBe(isi("UJI-1 kurang 2,5, UJI-2 kurang 17"));
+    expect(pesanKertasKurang(j(3))).toBe(isi("UJI-1 kurang 2,5, UJI-2 kurang 17, UJI-3 kurang 1"));
+    expect(pesanKertasKurang(j(5))).toBe(isi("UJI-1 kurang 2,5, UJI-2 kurang 17, UJI-3 kurang 1 dan 2 barang lain"));
+    expect(pesanKertasKurang(j(1, { sebab: undefined }))).toBeNull();
+    expect(pesanKertasKurang({ ...j(1), kode: "STOK_TIDAK_CUKUP" })).toBeNull();
+    expect(pesanKertasKurang(null)).toBeNull();
+  });
+
   it("cash: the approval is asked with the entry's key, number, date and total; one simpan_nota_kertas on that key; nothing printed; the mode ends; the next sale is ordinary", async () => {
     const u = userEvent.setup();
     const a = await siap();
