@@ -1,14 +1,16 @@
 // [rev 3.56] When a row typed on the PC was counted (4.9 kirim_hitung_pc), on the fake backend whose clock and the device's move
 // together: an untouched prefilled row goes back with the count time it had, an edited one with how long before the press it was edited,
-// a resend sends the same body; and what the owner's review says of an uncertain time. Every name and number is invented.
-import { MUATAN, PESAN_KODE } from "@pos/kontrak";
+// a resend sends the same body; and what the owner's review says of an uncertain time. The sheet's two clocks are injected (`jamPc`): the
+// wall clock (Date, moved by `ke`, off by `geserPc`) and the monotonic one, which a correction of the wall clock does not move. Every name and
+// number is invented.
+import { MUATAN, PESAN_KODE, UMUR_HITUNG_PC_MAKS_MS } from "@pos/kontrak";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
-import { barisDenganWaktu, bacaDrafLengkap, drafDariKiriman, kunciDraf, tulisDraf } from "../src/data/hitung-pc.ts";
+import { barisDenganWaktu, bacaDrafLengkap, catatSuntingan, drafDariKiriman, hapusDraf, jamPc, kunciDraf, tulisDraf } from "../src/data/hitung-pc.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AKTIF_LAYAR } from "../src/data/kunciLayar.ts";
@@ -20,6 +22,7 @@ import { CV, SEKARANG, muatanTunai, satuanDari } from "./bantu.ts";
 
 const HPL = "HPL Putih Doff 0,8mm";   // opening stock 40
 const PLY = "Plywood 9 mm Meranti";
+const BAUT = "Baut Tertanam Kotak";   // counted in its selling units, a box each: dus (isi 10) and pak (isi 4)
 const WAKTU_BARIS = "Baris yang tidak diubah tetap memakai waktu hitungan sebelumnya. Baris yang diubah dianggap dihitung saat diubah.";
 const WAKTU_PC = "Waktu hitung tidak pasti (kiriman tertunda atau jam PC tidak cocok). Periksa barang yang terjual di antaranya.";
 const MENIT = 60_000;
@@ -29,12 +32,17 @@ type U = ReturnType<typeof userEvent.setup>;
 let jam = SEKARANG.getTime();
 let geserPc = 0;
 const pada = (menit: number) => new Date(SEKARANG.getTime() + menit * MENIT).toISOString();
+const monotonAsli = jamPc.monoton;
+/** The page is loaded again: what the sheet remembers of the monotonic clock is gone. */
+const muatUlang = () => jamPc.acuan.clear();
 const ke = (menit: number) => { jam = SEKARANG.getTime() + menit * MENIT; vi.setSystemTime(jam + geserPc); };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   geserPc = 0;
   ke(0);
+  jamPc.monoton = () => jam;
+  muatUlang();
   localStorage.clear();
   sessionStorage.clear();
   pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 };
@@ -43,6 +51,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  jamPc.monoton = monotonAsli;
 });
 
 const masuk = (a: AdapterPalsu, siapa: "kasir" | "senior" | "pemilik") => a.masuk(`${siapa}@contoh.test`, "sandi123");
@@ -130,6 +139,7 @@ describe("the count time of a row typed on the PC", () => {
     ke(5);
     await jual(a, "3");
     ke(10);
+    muatUlang();
     await lembar(a, id);   // the draft and its times come back from the device
     await waitFor(() => expect(nilai(HPL)).toBe("40"));
     await kirim(u);
@@ -138,6 +148,117 @@ describe("the count time of a row typed on the PC", () => {
     const t = await setujui(a, id);
     expect(t.find((r) => r.kode === "HPL-0001")).toMatchObject({ waktuAcuan: pada(0), selisih: "0.000", waktuDisesuaikan: false });
     expect(await stokHpl(a)).toBe(37);
+  });
+
+  it("a draft of 30 hours (kO-3): 40 counted at minute 0, 3 sold at 60, sent at 1800: counted at 0, not marked, the stock ends at 37", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    await lembar(a, id);
+    await isi(u, HPL, "40");
+    ke(60);
+    await jual(a, "3");
+    ke(1800);
+    muatUlang();
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("40"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris[0]!.umur_ms).toBe(1800 * MENIT);
+    expect(MUATAN.kirim_hitung_pc!.safeParse(muatan(a)[0]).success).toBe(true);
+    expect((await setujui(a, id)).find((r) => r.kode === "HPL-0001")).toMatchObject({ waktuAcuan: pada(0), qtySistemSaatItu: "40.000", selisih: "0.000", waktuDisesuaikan: false });
+    expect(await stokHpl(a)).toBe(37);
+  });
+
+  it("a draft older than 7 days goes at the limit, and the review marks it", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    await lembar(a, id);
+    await isi(u, HPL, "40");
+    ke(8 * 24 * 60);
+    muatUlang();
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("40"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris[0]!.umur_ms).toBe(UMUR_HITUNG_PC_MAKS_MS);
+    await masuk(a, "pemilik");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "HPL-0001")).toMatchObject({ waktuAcuan: pada(24 * 60), waktuDisesuaikan: true });
+  });
+
+  it("a slow PC clock corrected by 3 hours while the sheet is open (kO-5): the row typed before it is marked, also after leaving the sheet, one typed after it is not", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    ke(120);
+    await jual(a, "3");
+    geserPc = -180 * MENIT;
+    ke(240);
+    await lembar(a, id);
+    await isi(u, HPL, "37");
+    geserPc = 0;
+    ke(242);
+    await lembar(a, id);   // left and opened again, the page not loaded again
+    await waitFor(() => expect(nilai(HPL)).toBe("37"));
+    await isi(u, PLY, "4");
+    ke(245);
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    const hpl = (await satuanDari(a, CV, "HPL-0001")).barangId, ply = (await satuanDari(a, CV, "PLY-0009")).barangId;
+    expect(muatan(a)[0]!.baris).toEqual([
+      { barang_id: hpl, qty: "37", area: "Gudang", umur_ms: 185 * MENIT, waktu_ragu: true }, { barang_id: ply, qty: "4", area: "Gudang", umur_ms: 3 * MENIT }]);
+    expect(MUATAN.kirim_hitung_pc!.safeParse(muatan(a)[0]).success).toBe(true);
+    await masuk(a, "pemilik");
+    const t = await a.tinjauOpname(CV, id);
+    expect(["HPL-0001", "PLY-0009"].map((k) => t.find((r) => r.kode === k)!).map((r) => [r.waktuAcuan, r.waktuDisesuaikan])).toEqual([[pada(60), true], [pada(242), false]]);
+    tampil(a, `/opname/${id}`);
+    const baris = (await within(await screen.findByRole("region", { name: "Hasil hitungan" })).findByText("HPL-0001")).closest("tr")!;
+    expect(await within(baris).findByText(WAKTU_PC)).toBeTruthy();
+  });
+
+  it("the same after the page was loaded again: no monotonic clock to compare with, judged by the wall clock alone", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    geserPc = -180 * MENIT;
+    ke(240);
+    await lembar(a, id);
+    await isi(u, HPL, "37");
+    geserPc = 0;
+    ke(245);
+    muatUlang();
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("37"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris[0]).toMatchObject({ umur_ms: 185 * MENIT });
+    expect(muatan(a)[0]!.baris[0]).not.toHaveProperty("waktu_ragu");
+  });
+
+  it("an item with a box per unit (kO-6): only the dus box corrected, the pak box keeps the time it was counted, also in a third send", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    const waktu = (n: number) => muatan(a)[n]!.baris.map((r) => [r.qty, r.umur_ms, r.diketik_pada]);
+    ke(10);
+    await lembar(a, id);
+    await isi(u, `${BAUT} dus`, "1");
+    ke(14);
+    await isi(u, `${BAUT} pak`, "5");
+    ke(15);
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(waktu(0)).toEqual([["1", 5 * MENIT, undefined], ["5", MENIT, undefined]]);
+    ke(60);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(`${BAUT} pak`)).toBe("5"));
+    await isi(u, `${BAUT} dus`, "2");
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(2));
+    expect(waktu(1)).toEqual([["2", 0, undefined], ["5", undefined, pada(14)]]);
+    ke(90);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(`${BAUT} dus`)).toBe("2"));
+    await isi(u, PLY, "4");
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(3));
+    expect(waktu(2).sort()).toEqual([["2", undefined, pada(60)], ["4", 0, undefined], ["5", undefined, pada(14)]]);
   });
 
   it("a send that never left, sent again 30 minutes later: the same body, and the review says the time is not certain", async () => {
@@ -193,20 +314,65 @@ describe("the count time of a row typed on the PC", () => {
 });
 
 describe("the helpers", () => {
-  it("barisDenganWaktu: a clock set back gives 0, a draft of more than 24 hours 24 hours, a draft without times nothing", () => {
+  it("barisDenganWaktu: a clock set back gives 0, a draft older than the limit of 7 days the limit, a draft without times nothing", () => {
     const b = (id: string) => ({ barang_id: id, qty: "1", area: "Gudang" });
-    const d = (x: object) => ({ jumlah: { "": "1" }, catatan: "", ...x });
-    expect(barisDenganWaktu(["a", "b", "c", "d", "e"].map(b), { a: d({ diubah: 900 }), b: d({ diubah: 5000 }), c: d({ diubah: 1000 - 86_400_001 }), d: d({ asal: "2026-12-07T03:00:00.123456Z" }), e: d({}) }, 1000))
-      .toEqual([{ ...b("a"), umur_ms: 100 }, { ...b("b"), umur_ms: 0 }, { ...b("c"), umur_ms: 86_400_000 }, { ...b("d"), diketik_pada: "2026-12-07T03:00:00.123456Z" }, b("e")]);
+    const d = (waktu?: number | string) => ({ jumlah: { "": "1" }, catatan: "", ...(waktu === undefined ? {} : { waktu: { "": waktu } }) });
+    expect(UMUR_HITUNG_PC_MAKS_MS).toBe(7 * 24 * 60 * MENIT);
+    expect(barisDenganWaktu(["a", "b", "c", "d", "e", "f"].map(b), { a: d(900), b: d(5000), c: d(1000 - UMUR_HITUNG_PC_MAKS_MS - 1), d: d("2026-12-07T03:00:00.123456Z"), e: d(), f: d(1000 - 30 * 60 * MENIT) }, 1000, "k"))
+      .toEqual([{ ...b("a"), umur_ms: 100 }, { ...b("b"), umur_ms: 0 }, { ...b("c"), umur_ms: UMUR_HITUNG_PC_MAKS_MS }, { ...b("d"), diketik_pada: "2026-12-07T03:00:00.123456Z" }, b("e"),
+        { ...b("f"), umur_ms: 30 * 60 * MENIT }]);
+  });
+
+  it("barisDenganWaktu: each box of an item goes with its own time", () => {
+    const b = (su: string) => ({ barang_id: "x", satuan_jual_id: su, qty: "1", area: "Gudang" });
+    expect(barisDenganWaktu([b("dus"), b("pak")], { x: { jumlah: { dus: "1", pak: "1" }, catatan: "", waktu: { dus: 400, pak: "2026-12-07T03:00:00Z" } } }, 1000, "k"))
+      .toEqual([{ ...b("dus"), umur_ms: 600 }, { ...b("pak"), diketik_pada: "2026-12-07T03:00:00Z" }]);
+  });
+
+  it("the two clocks apart by more than 2 minutes since a box's last edit, either way, mark that row; a sent draft is forgotten", () => {
+    let dinding = 0, monoton = 0;
+    const asli = jamPc.dinding;
+    jamPc.dinding = () => dinding;
+    jamPc.monoton = () => monoton;
+    try {
+      const k = kunciDraf("u", "t", "o", "Gudang");
+      const b = { barang_id: "x", qty: "1", area: "Gudang" };
+      const ragu = (geser: number, sela = 600_000) => {
+        dinding = 10_000_000; monoton = 5_000;
+        const draf = { x: { jumlah: { "": "1" }, catatan: "", waktu: { "": catatSuntingan(k, "x", "") } } };
+        dinding += sela + geser; monoton += sela;
+        return barisDenganWaktu([b], draf, dinding, k)[0]!;
+      };
+      expect(ragu(0)).toEqual({ ...b, umur_ms: 600_000 });
+      expect(ragu(120_000)).toEqual({ ...b, umur_ms: 720_000 });
+      expect(ragu(-120_000)).toEqual({ ...b, umur_ms: 480_000 });
+      expect(ragu(120_001)).toEqual({ ...b, umur_ms: 720_001, waktu_ragu: true });
+      expect(ragu(-120_001)).toEqual({ ...b, umur_ms: 479_999, waktu_ragu: true });
+      expect(ragu(-3_600_000)).toEqual({ ...b, umur_ms: 0, waktu_ragu: true });
+      // the remembered clock belongs to that one edit: another edit time (another tab wrote the draft), another item or a removed draft has none
+      ragu(3_600_000);
+      const isian = (waktu: number) => ({ jumlah: { "": "1" }, catatan: "", waktu: { "": waktu } });
+      expect(barisDenganWaktu([b], { x: isian(10_000_001) }, dinding, k)[0]).not.toHaveProperty("waktu_ragu");
+      expect(barisDenganWaktu([{ ...b, barang_id: "y" }], { y: isian(10_000_000) }, dinding, k)[0]).not.toHaveProperty("waktu_ragu");
+      expect(barisDenganWaktu([b], { x: isian(10_000_000) }, dinding, k)[0]).toHaveProperty("waktu_ragu", true);
+      hapusDraf(k);
+      expect(barisDenganWaktu([b], { x: isian(10_000_000) }, dinding, k)[0]).not.toHaveProperty("waktu_ragu");
+    } finally { jamPc.dinding = asli; }
+  });
+
+  it("a draft stored with one time per item (before the time per box) gives that time to each of its boxes", () => {
+    const k = kunciDraf("u", "t", "o", "Gudang");
+    localStorage.setItem(k, JSON.stringify({ versi: 1, isian: { a: { jumlah: { dus: "1", pak: "2" }, catatan: "", diubah: 1234 }, b: { jumlah: { "": "2" }, catatan: "", asal: "2026-12-07T03:00:00Z" } } }));
+    expect(bacaDrafLengkap(k).draf).toEqual({ a: { jumlah: { dus: "1", pak: "2" }, catatan: "", waktu: { dus: 1234, pak: 1234 } }, b: { jumlah: { "": "2" }, catatan: "", waktu: { "": "2026-12-07T03:00:00Z" } } });
   });
 
   it("drafDariKiriman: an item keeps the latest time of its rows, exactly as read; the stored draft gives the times back", () => {
     const r = (noBaris: number, barangId: string, diketikPada: string | null): BarisKirimanPc => ({ noBaris, barangId, satuanJualId: null, satuan: null, isi: null, qty: null,
       area: "Gudang", qtyDasar: "2.000", catatan: null, diketikPada });
     const { draf } = drafDariKiriman([r(1, "a", "2026-12-07T03:00:00.123456Z"), r(2, "a", "2026-12-07T03:00:00.123457Z"), r(3, "a", "2026-12-07T02:59:00.9Z"), r(4, "b", null)], "Gudang");
-    expect(draf).toEqual({ a: { jumlah: { "": "6" }, catatan: "", asal: "2026-12-07T03:00:00.123457Z" }, b: { jumlah: { "": "2" }, catatan: "" } });
+    expect(draf).toEqual({ a: { jumlah: { "": "6" }, catatan: "", waktu: { "": "2026-12-07T03:00:00.123457Z" } }, b: { jumlah: { "": "2" }, catatan: "" } });
     const k = kunciDraf("u", "t", "o", "Gudang");
-    const semua = { ...draf, c: { jumlah: { "": "1" }, catatan: "", diubah: 1234 } };
+    const semua = { ...draf, c: { jumlah: { "": "1" }, catatan: "", waktu: { "": 1234 } } };
     tulisDraf(k, semua);
     expect(bacaDrafLengkap(k).draf).toEqual(semua);
   });
@@ -223,9 +389,10 @@ it("the fake refuses what the database refuses: a bad or double time, a bad pres
   const hpl = (await satuanDari(a, CV, "HPL-0001")).barangId;
   const coba = (x: object, m: object = {}) => a.aksiSekali("kirim_hitung_pc", CV, kunciBaru(), { versi: 1, stok_opname_id: id, baris: [{ barang_id: hpl, qty: "1", area: "Gudang", ...x }], ...m });
   ke(60);
-  for (const x of [{ umur_ms: -1 }, { umur_ms: 1.5 }, { umur_ms: "5" }, { umur_ms: 86_400_001 }, { umur_ms: 0, diketik_pada: pada(1) }]) {
+  for (const x of [{ umur_ms: -1 }, { umur_ms: 1.5 }, { umur_ms: "5" }, { umur_ms: UMUR_HITUNG_PC_MAKS_MS + 1 }, { umur_ms: 0, diketik_pada: pada(1) }]) {
     expect(await coba(x)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].umur_ms" } });
   }
+  for (const x of ["true", 1]) expect(await coba({ waktu_ragu: x })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].waktu_ragu" } });
   expect(await coba({ diketik_pada: "kemarin" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "baris[1].diketik_pada" } });
   expect(await coba({}, { waktu_kirim_pc: "10:00" })).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom: "waktu_kirim_pc" } });
   const waktu = async (x: object, m: object = {}) => {
@@ -241,4 +408,10 @@ it("the fake refuses what the database refuses: a bad or double time, a bad pres
   expect(await waktu({ diketik_pada: pada(61) })).toEqual([60, true]);
   expect(await waktu({ diketik_pada: pada(-3) }, { waktu_kirim_pc: pada(50) })).toEqual([-3, false]);
   expect(await waktu({ umur_ms: MENIT }, { waktu_kirim_pc: pada(50) })).toEqual([59, true]);
+  expect(await waktu({ umur_ms: MENIT, waktu_ragu: true })).toEqual([59, true]);
+  expect(await waktu({ umur_ms: MENIT, waktu_ragu: false })).toEqual([59, false]);
+  expect(await waktu({ umur_ms: MENIT, waktu_ragu: null })).toEqual([59, false]);
+  ke(UMUR_HITUNG_PC_MAKS_MS / MENIT + 5);   // the count's start is far enough back: only the limit itself marks
+  expect(await waktu({ umur_ms: UMUR_HITUNG_PC_MAKS_MS })).toEqual([5, true]);
+  expect(await waktu({ umur_ms: UMUR_HITUNG_PC_MAKS_MS - 1 })).toEqual([5, false]);
 });

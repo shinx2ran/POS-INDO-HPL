@@ -3,12 +3,13 @@
 // prefilled sheet: the count time it already had) or umur_ms (a row typed on the sheet: how long before the press); with
 // neither (an older page) its time is the call's. Both are kept inside [the count's start - 5 minutes, the call], a moved
 // row is waktu_disesuaikan, and a press more than 2 minutes away from the call (waktu_kirim_pc) marks the umur_ms rows.
+// A row may be up to 7 days old; one at that limit, or one the page says it cannot date (waktu_ragu), is marked too.
 // Every name and figure is invented.
-import { MUATAN } from "@pos/kontrak";
+import { MUATAN, UMUR_HITUNG_PC_MAKS_MS } from "@pos/kontrak";
 import type pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type DbUji, galatDari } from "./hitung-bantu.ts";
-import { CV, KASIR, type Jawaban, SENIOR, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
+import { BRG, CV, KASIR, type Jawaban, SENIOR, SJ, aksi, aksiOk, isiUji, kunciBaru } from "./isi-uji.ts";
 import { isiStok, muatanNota, simpanNota } from "./jual-bantu.ts";
 import { barangBaru } from "./beli-bantu.ts";
 import { bacaView, mintaSetuju, muatOk, muatanStok } from "./saldo-bantu.ts";
@@ -166,16 +167,27 @@ describe("what a PC row's time may be", () => {
     expect([a, b].map((y) => t.find((x) => x.barang_id === y.id)!.waktu_disesuaikan)).toEqual([false, true]);
   });
 
+  it("waktu_ragu marks its own row only and leaves the time as it is; false, null and absent mark nothing", async () => {
+    const m = { waktu_kirim_pc: WIB("15:30") };
+    expect(await catat([baris(a, "1", { umur_ms: MENIT, waktu_ragu: true }), baris(b, "1", { umur_ms: MENIT })], m)).toEqual([[WIB("15:29"), true], [WIB("15:29"), false]]);
+    expect(await catat([baris(a, "1", { umur_ms: MENIT, waktu_ragu: false }), baris(b, "1", { umur_ms: MENIT, waktu_ragu: null })], m)).toEqual([[WIB("15:29"), false], [WIB("15:29"), false]]);
+    expect(await catat([baris(a, "1", { diketik_pada: WIB("15:10"), waktu_ragu: true }), baris(b, "1", { waktu_ragu: true })], m)).toEqual([[WIB("15:10"), true], [WIB("15:30"), true]]);
+    for (const x of [true, false, null]) {
+      expect(MUATAN.kirim_hitung_pc!.safeParse({ versi: 1, stok_opname_id: op, baris: [baris(a, "1", { umur_ms: 0, waktu_ragu: x })] }).success).toBe(true);
+    }
+  });
+
   it("a wrong field is MUATAN_TIDAK_VALID naming it, both fields on one row too; nothing written; kontrak refuses the same", async () => {
     const sebelum = await jejakOpname(k);
     const salah = async (rows: unknown[], kolom: string, m: Record<string, unknown> = {}) => {
       expect(await pc(op, rows, "15:40", m)).toMatchObject({ ok: false, kode: "MUATAN_TIDAK_VALID", rincian: { kolom } });
       expect(MUATAN.kirim_hitung_pc!.safeParse({ versi: 1, stok_opname_id: op, baris: rows, ...m }).success).toBe(false);
     };
-    for (const x of [-1, 86_400_001, 1.5, "60000", true]) await salah([baris(a, "1", { umur_ms: x })], "baris[1].umur_ms");
+    for (const x of [-1, UMUR_HITUNG_PC_MAKS_MS + 1, 1.5, "60000", true]) await salah([baris(a, "1", { umur_ms: x })], "baris[1].umur_ms");
     for (const x of ["kemarin", "2027-01-05", 5, "2027-02-30T01:00:00Z"]) await salah([baris(a, "1"), baris(b, "1", { diketik_pada: x })], "baris[2].diketik_pada");
     await salah([baris(a, "1", { umur_ms: 0, diketik_pada: WIB("15:10") })], "baris[1].umur_ms");
     for (const x of ["15:30", 5]) await salah([baris(a, "1", { umur_ms: 0 })], "waktu_kirim_pc", { waktu_kirim_pc: x });
+    for (const x of ["true", 1, {}]) await salah([baris(a, "1"), baris(b, "1", { umur_ms: 0, waktu_ragu: x })], "baris[2].waktu_ragu");
     expect(await jejakOpname(k)).toEqual(sebelum);
   });
 
@@ -237,5 +249,58 @@ describe("a paper nota entered after the count (h08-4)", () => {
     const h = await selesaikan(op, [a], "09:00", "09:10", "2027-01-06");
     expect(balik(h.peringatan)).toEqual([]);
     expect(h.hasil[0]).toMatchObject({ selisih: "0.000", stok: "7.000" });
+  });
+});
+
+describe("a draft sent days after it was typed, and a PC clock corrected in between (kO-3, kO-5)", () => {
+  afterEach(async () => {
+    const r = await k.query("SELECT o.id FROM stok_opname o WHERE NOT EXISTS (SELECT 1 FROM kejadian_opname e WHERE e.opname_akhir = o.id)");
+    for (const x of r.rows) await batalkan(k, CV, x.id, pada("23:00", "2027-01-15"));
+  });
+  const kirimPada = async (op: string, rows: unknown[], jam: string, tgl: string): Promise<string> => {
+    const muatan = { versi: 1, stok_opname_id: op, baris: rows, waktu_kirim_pc: WIB(jam, tgl), berlaku_sebelum: { R1: null } };
+    expect(MUATAN.kirim_hitung_pc!.safeParse(muatan).success).toBe(true);
+    const j = await aksi(k, KASIR, CV, "kirim_hitung_pc", muatan, pada(jam, tgl));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    return j.data.tautan_hitung_id as string;
+  };
+
+  it("10 typed at 09:00, 3 sold at 10:00, sent 30 hours after the typing: counted at 09:00, no difference, stock 7, not marked", async () => {
+    const a = await barang("10");
+    const op = await mulaiOk(k, CV, { area: ["R1"] }, pada("08:00", "2027-01-06"));
+    await jual(a, "3", "10:00", "2027-01-06");
+    await kirimPada(op, [baris(a, "10", { umur_ms: 30 * 60 * MENIT })], "15:00", "2027-01-07");
+    expect((await selesaikan(op, [a], "15:10", "15:20", "2027-01-07")).hasil)
+      .toEqual([{ waktu: WIB("09:00", "2027-01-06"), sistem: "10.000", selisih: "0.000", disesuaikan: false, stok: "7.000" }]);
+  });
+
+  it("7 days old is the limit: a row at it may be older and is marked, one millisecond less is not", async () => {
+    expect(UMUR_HITUNG_PC_MAKS_MS).toBe(7 * 24 * 60 * MENIT);
+    const a = await barang("10"), b = await barang("5");
+    const op = await mulaiOk(k, CV, { area: ["R1"] }, pada("08:00", "2027-01-06"));
+    const t = await kirimPada(op, [baris(a, "10", { umur_ms: UMUR_HITUNG_PC_MAKS_MS }), baris(b, "5", { umur_ms: UMUR_HITUNG_PC_MAKS_MS - 1 })], "09:00", "2027-01-13");
+    expect((await terima(t)).map((x) => [iso(x.ketik), x.ragu])).toEqual([[WIB("09:00", "2027-01-06"), true], [WIB("09:00", "2027-01-06").replace(".000Z", ".001Z"), false]]);
+  });
+
+  it("7 counted at 13:00 after 3 were sold, the slow PC clock corrected by 3 hours at 13:02: dated 10:00 as the PC says, and marked for the owner", async () => {
+    const a = await barang("10"), b = await barang("5");
+    const op = await mulaiOk(k, CV, { area: ["R1"] }, pada("09:00", "2027-01-06"));
+    await jual(a, "3", "11:00", "2027-01-06");
+    await kirimPada(op, [baris(a, "7", { umur_ms: 185 * MENIT, waktu_ragu: true }), baris(b, "5", { umur_ms: 0 })], "13:05", "2027-01-06");
+    expect((await tutup(k, CV, op, pada("13:10", "2027-01-06"))).ok).toBe(true);
+    const t = await bacaView(k, "VTinjauOpname", "stok_opname_id = $1", [op]);
+    expect([a, b].map((x) => t.find((y) => y.barang_id === x.id)!).map((x) => [iso(x.waktu_acuan as string), x.selisih, x.waktu_disesuaikan]))
+      .toEqual([[WIB("10:00", "2027-01-06"), "-3.000", true], [WIB("13:05", "2027-01-06"), "0.000", false]]);
+  });
+
+  it("one unit box of an item corrected later (kO-6): the other box keeps its own time, so the review says 3 were sold in between", async () => {
+    const op = await mulaiOk(k, CV, { area: ["R1"] }, pada("12:00", "2027-01-06"));
+    await jual({ id: BRG.trip, sj: SJ.trip_lembar }, "3", "12:30", "2027-01-06");
+    // books 20; 5 loose sheets counted at 12:10, 3 sold at 12:30 (books 17), the bundle box (isi 10) corrected to 1 at 13:00: 15 against 17
+    await kirimPada(op, [{ barang_id: BRG.trip, satuan_jual_id: SJ.trip_lembar, qty: "5", area: "R1", diketik_pada: WIB("12:10", "2027-01-06") },
+      { barang_id: BRG.trip, satuan_jual_id: SJ.trip_ikat, qty: "1", area: "R1", umur_ms: 0 }], "13:00", "2027-01-06");
+    const t = (await bacaView(k, "VTinjauOpname", "stok_opname_id = $1", [op])).find((x) => x.barang_id === BRG.trip)!;
+    expect(t).toMatchObject({ qty_hitung: "15.000", qty_sistem_saat_itu: "17.000", selisih: "-2.000", terjual_di_antara: "3.000", waktu_disesuaikan: false });
+    expect(iso(t.waktu_acuan as string)).toBe(WIB("13:00", "2027-01-06"));
   });
 });

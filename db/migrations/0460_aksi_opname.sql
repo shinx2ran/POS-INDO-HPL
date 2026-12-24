@@ -430,7 +430,7 @@ BEGIN
 END $$;
 
 -- kirim_hitung_pc (4.9) [rev 3.21] (decision 291): {stok_opname_id, baris: [{barang_id, satuan_jual_id, qty, area, catatan}],
--- berlaku_sebelum}, J, jalur D. [rev 3.56] also per row diketik_pada or umur_ms, and waktu_kirim_pc (below).
+-- berlaku_sebelum}, J, jalur D. [rev 3.56] also per row diketik_pada or umur_ms, waktu_ragu, and waktu_kirim_pc (below).
 -- A signed-in member of the store (kasir, kasir_senior or pemilik) types counts on the PC. Each call is recorded as one
 -- internal count link of the count, made and used in this call: tautan_hitung with penghitung_uid = dibuat_oleh =
 -- ctx.uid, hitung_ulang false, no code holder and no device. Its rows are then ordinary count rows: they reach
@@ -479,12 +479,17 @@ END $$;
 -- since their count would come back as a plus. A row states at most one of (both: MUATAN_TIDAK_VALID {kolom:
 -- 'baris[i].umur_ms'}; null = absent):
 --   * diketik_pada (ISO instant): an untouched prefilled row, the count time of the earlier row as the database gave it;
---   * umur_ms (whole number 0..86,400,000): a row typed on the sheet, how long before the press of "Kirim" it was last
---     edited, both read on the PC's clock, so that clock's error drops out: the count time is ctx.waktu - umur_ms;
+--   * umur_ms (whole number 0..604,800,000, 7 days: a count can run over days with the draft waiting on the PC): a row typed
+--     on the sheet, how long before the press of "Kirim" it was last edited, both read on the PC's clock, so that clock's
+--     error drops out: the count time is ctx.waktu - umur_ms. The page sends an older row at the limit, so a row at it has
+--     no known age: it is waktu_disesuaikan;
 --   * neither (a page of an earlier version): ctx.waktu, as before.
 -- Kept inside [the count's start - 5 minutes, ctx.waktu]; a row moved by that is waktu_disesuaikan. waktu_kirim_pc
 -- (optional, the PC's clock at the press): more than 120 s from ctx.waktu means a late resend or a wrong PC clock, which
--- cannot be told apart, so every umur_ms row is waktu_disesuaikan (its time may be late by the delay).
+-- cannot be told apart, so every umur_ms row is waktu_disesuaikan (its time may be late by the delay). waktu_ragu (optional
+-- boolean per row, absent or null = false; another type MUATAN_TIDAK_VALID {kolom: 'baris[i].waktu_ragu'}): the PC's clock
+-- was corrected between the row's last edit and the press, so umur_ms is off by that correction: the count time is computed
+-- as above and that row alone is waktu_disesuaikan.
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -493,6 +498,7 @@ DECLARE
   v_opname uuid; v_n int; v_o jsonb; v_l text; v_galat jsonb; v_jumlah int; v_status text; v_op stok_opname;
   v_area jsonb; v_nama text; v_id uuid := gen_random_uuid(); v_sebelum jsonb; v_k text; v_lain record;
   v_kirim timestamptz; v_bawah timestamptz; v_ragu boolean;
+  v_umur_maks CONSTANT int := 604800000;                                                   -- [rev 3.56] 7 days in ms
 BEGIN
   PERFORM _cek_pemanggil(ctx);                                                             -- 1
   PERFORM _m_versi(m, 1);                                                                  -- 2
@@ -514,10 +520,11 @@ BEGIN
     PERFORM _m_teks(v_o, 'catatan', false, v_l || '.catatan', 80);
     PERFORM _m_uuid(v_o, 'satuan_jual_id', false, v_l || '.satuan_jual_id');            -- [rev 3.22] optional
     PERFORM _m_waktu(v_o, 'diketik_pada', false, v_l || '.diketik_pada');                  -- [rev 3.56] at most one of the two
-    PERFORM _m_int(v_o, 'umur_ms', false, v_l || '.umur_ms', 0, 86400000);
+    PERFORM _m_int(v_o, 'umur_ms', false, v_l || '.umur_ms', 0, v_umur_maks);
     IF _m_jenis(v_o, 'diketik_pada') IS NOT NULL AND _m_jenis(v_o, 'umur_ms') IS NOT NULL THEN
       PERFORM _tolak('MUATAN_TIDAK_VALID', jsonb_build_object('kolom', v_l || '.umur_ms'));
     END IF;
+    PERFORM _m_bool(v_o, 'waktu_ragu', v_l || '.waktu_ragu', false);                       -- [rev 3.56] optional
   END LOOP;
   -- [rev 3.22] (decision 292) berlaku_sebelum, when the key is present: an object whose keys are exactly the call's areas
   -- (the rows' trimmed areas) and whose values are a link id or null; checked in the payload's order, no clock, no table
@@ -605,7 +612,8 @@ BEGIN
   SELECT gen_random_uuid(), b.id, s.id, v_opname, v_id, v_toko, btrim(e.v ->> 'area'),
          CASE WHEN jsonb_typeof(e.v -> 'catatan') = 'string' THEN nullif(btrim(e.v ->> 'catatan'), '') END, v_waktu,
          greatest(least(w.hitung, v_waktu), v_bawah), v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan,
-         ((v_ragu AND w.umur IS NOT NULL) OR w.hitung > v_waktu OR w.hitung < v_bawah)
+         ((w.umur IS NOT NULL AND (v_ragu OR w.umur = v_umur_maks)) OR coalesce((e.v ->> 'waktu_ragu')::boolean, false)
+          OR w.hitung > v_waktu OR w.hitung < v_bawah)
     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
     JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
     JOIN satuan_jual s ON s.barang_id = b.id

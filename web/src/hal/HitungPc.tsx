@@ -11,7 +11,7 @@ import { bacaQty, type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
-  BATAS_CATATAN_PC, type DrafPc, type IsianPc, type PerluPc, bacaDrafLengkap, bacaKotak, cocokBarangPc, drafDariKiriman, hapusDraf, jumlahBarangPc, kirimanBerlaku, kotakBarang, kunciDraf,
+  BATAS_CATATAN_PC, type DrafPc, type IsianPc, type PerluPc, bacaDrafLengkap, bacaKotak, catatSuntingan, cocokBarangPc, denganWaktu, drafDariKiriman, hapusDraf, jamPc, jumlahBarangPc, kirimanBerlaku, kotakBarang, kunciDraf,
   barisDenganWaktu, perluBelum, susunBarisPc, tidakDihitung, totalDasarPc, tulisDraf, type BarisPc,
 } from "../data/hitung-pc.ts";
 import { pesanTerlaluBanyak } from "../data/hitung.ts";
@@ -181,8 +181,8 @@ function HitungPc({ toko }: { toko: string }) {
     const t: Tampil = { opname: r.opname, area: r.area, jumlah: jumlahBarangPc(r.ajuan.baris) };
     // `berlaku_sebelum`: the count this send replaces, as the user accepted it; the database refuses the send when the area has another count by then
     // [rev 3.56] when each row was counted, measured at this press and frozen with the key: a resend sends the same body
-    const kini = Date.now();
-    const muatan = { versi: 1, stok_opname_id: r.opname, baris: barisDenganWaktu(r.ajuan.baris, r.ajuan.draf, kini), berlaku_sebelum: { [r.area]: r.kiriman?.id ?? null },
+    const kini = jamPc.dinding();
+    const muatan = { versi: 1, stok_opname_id: r.opname, baris: barisDenganWaktu(r.ajuan.baris, r.ajuan.draf, kini, kunciDraf(uid, toko, r.opname, r.area)), berlaku_sebelum: { [r.area]: r.kiriman?.id ?? null },
       waktu_kirim_pc: new Date(kini).toISOString() };
     const h = await niat.tulis(nama(r.opname, r.area), "kirim_hitung_pc", muatan, t);
     if (h.jenis === "tolak" && h.jawaban.kode === "TAUTAN_AREA_BENTROK") { await bentrokDariDatabase(r, h.jawaban); return; }
@@ -356,9 +356,11 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
   const ubahJumlah = useCallback((id: string, kotak: string, nilai: string) => {
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
     const jumlah = { ...lama.jumlah };
-    if (nilai === "") delete jumlah[kotak]; else jumlah[kotak] = nilai;
-    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan, diubah: Date.now() }), perluRef.current);   // [rev 3.56] counted now
-  }, [simpan]);
+    const waktu = { ...lama.waktu };
+    // [rev 3.56] this box is counted now; the item's other boxes keep their own time
+    if (nilai === "") { delete jumlah[kotak]; delete waktu[kotak]; } else { jumlah[kotak] = nilai; waktu[kotak] = catatSuntingan(kunci, id, kotak); }
+    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan, ...denganWaktu(waktu) }), perluRef.current);
+  }, [simpan, kunci]);
   const ubahCatatan = useCallback((id: string, nilai: string) => {
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
     simpan(taruh(drafRef.current, id, { ...lama, catatan: nilai }), perluRef.current);

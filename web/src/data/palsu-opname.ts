@@ -379,6 +379,7 @@ export class OpnamePalsu implements TautanDinamis {
       if (!kosong(umur) && (typeof umur !== "number" || !Number.isInteger(umur) || umur < 0 || umur > UMUR_HITUNG_PC_MAKS_MS || !kosong(r.diketik_pada))) {
         throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].umur_ms` });
       }
+      if (!kosong(r.waktu_ragu) && typeof r.waktu_ragu !== "boolean") throw new Tolak("MUATAN_TIDAK_VALID", { kolom: `baris[${i + 1}].waktu_ragu` });
     });
     // [rev 3.22] berlaku_sebelum (optional; an absent key is no check): an object, a link id or null per key, keys exactly the call's areas (the rows' trimmed areas)
     const sebelum = m.berlaku_sebelum === undefined ? null : m.berlaku_sebelum;
@@ -437,13 +438,15 @@ export class OpnamePalsu implements TautanDinamis {
       }
     }
     const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
-    // [rev 3.56] step 6: the count time of a row, kept inside [the count's start - 5 minutes, the call]
+    // [rev 3.56] step 6: the count time of a row, kept inside [the count's start - 5 minutes, the call]; marked when moved by that, when the press was
+    // over 2 minutes from the call or its age is at the limit (umur_ms rows), or when the page says so (waktu_ragu)
     const kini = Date.parse(c.waktu);
     const bawah = Date.parse(o.dimulaiPada) - 5 * 60_000;
     const ragu = !kosong(m.waktu_kirim_pc) && Math.abs(kini - Date.parse(String(m.waktu_kirim_pc))) > 120_000;
     const waktuBaris = (r: M) => {
       const hitung = !kosong(r.diketik_pada) ? Date.parse(String(r.diketik_pada)) : !kosong(r.umur_ms) ? kini - Number(r.umur_ms) : kini;
-      return { diketik_pada: new Date(Math.max(Math.min(hitung, kini), bawah)).toISOString(), disesuaikan: (ragu && !kosong(r.umur_ms)) || hitung > kini || hitung < bawah };
+      return { diketik_pada: new Date(Math.max(Math.min(hitung, kini), bawah)).toISOString(),
+        disesuaikan: (!kosong(r.umur_ms) && (ragu || r.umur_ms === UMUR_HITUNG_PC_MAKS_MS)) || r.waktu_ragu === true || hitung > kini || hitung < bawah };
     };
     const t: TautanRow = {
       id: this.o.idBaru("7d"), kode: `pc:${c.kunci}`, tokoId: c.toko, opnameId: o.id, nama: c.nama.slice(0, 40), area, hitungUlang: false, ikatPonsel: false,

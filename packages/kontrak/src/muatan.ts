@@ -847,14 +847,17 @@ export const MuatanKirimHitung = z.object({
  *  characters (blank or null = none). 1..1,500 rows. */
 /** [rev 3.21] (decision 291) The longest note of a row counted on the PC (kirim_hitung_pc), in characters after trimming. */
 export const CATATAN_HITUNG_PC_MAKS = 80;
-/** [rev 3.56] The largest umur_ms: 24 hours. */
-export const UMUR_HITUNG_PC_MAKS_MS = 86_400_000;
+/** [rev 3.56] The largest umur_ms: 7 days. A row at it may be older, so the database marks its time as uncertain. */
+export const UMUR_HITUNG_PC_MAKS_MS = 604_800_000;
 /** [rev 3.56] The count time of a row, at most one of: diketik_pada, an untouched prefilled row's earlier count time as read;
- *  umur_ms, how long before the press of "Kirim" the row was last edited. Neither (an older page) = the call's time. */
+ *  umur_ms, how long before the press of "Kirim" the row was last edited. Neither (an older page) = the call's time.
+ *  waktu_ragu (absent or null = false): the PC cannot say when the row was counted (its clock was corrected after the edit):
+ *  the time stays as computed and the row is marked waktu_disesuaikan. */
 export const BarisHitungPcMuatan = z.object({
   barang_id: Id, satuan_jual_id: IdAtauNull.optional(), qty: QtyHitung, area: TeksIsi(200),
   catatan: z.union([z.string().refine((s) => [...s.trim()].length <= CATATAN_HITUNG_PC_MAKS), z.null()]).optional(),
   diketik_pada: Waktu.nullable().optional(), umur_ms: z.number().int().min(0).max(UMUR_HITUNG_PC_MAKS_MS).nullable().optional(),
+  waktu_ragu: z.boolean().nullable().optional(),
 }).refine((r) => (r.diketik_pada ?? null) === null || (r.umur_ms ?? null) === null, { path: ["umur_ms"] });
 /** [rev 3.56] waktu_kirim_pc (optional): the PC's clock at the press; over 2 minutes from the call marks the umur_ms rows.
  *  [rev 3.22] (decision 292) berlaku_sebelum (optional): per area of the call, the link whose rows counted for it when the
