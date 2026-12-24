@@ -451,15 +451,15 @@ describe("[rev 3.56] a unit written in the count file", () => {
     assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 10, "SAP-B": 2, "SAP-D": 45 }], h.laporan);
   });
 
-  it("a unit in the heading of Qty stops the run; Qty and Qty (satuan dasar) do not", async () => {
-    for (const [judul, stop] of [["Qty (dus)", true], ["QTY [dus]", true], ["Qty", false], ["Qty (Satuan  Dasar)", false]]) {
+  it("a unit, or any other word, in brackets behind Qty stops the run, with a sentence that is also true when the numbers are right; Qty, Qty (satuan dasar) and Qty (satuan terkecil) do not", async () => {
+    for (const [judul, stop] of [["Qty (dus)", true], ["QTY [dus]", true], ["Qty (hasil hitung)", true], ["Qty", false], ["Qty (Satuan  Dasar)", false], ["Qty (satuan terkecil)", false]]) {
       const h = await wadah(mentah(["Kode barang", "Nama barang", judul, "Jam"], ["SAP-D", null, 3, "15:00"]), jual(LAIN));
       if (!stop) {
         assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-D": 3 }], h.laporan);
         continue;
       }
       berhenti(h);
-      assert.ok(h.laporan.includes(`\n  Hitung!1: Judul kolom Qty menyebut satuan ("${judul}"). Qty harus dalam satuan dasar tiap barang: ubah angkanya, lalu ganti judul menjadi Qty\n`), h.laporan);
+      assert.ok(h.laporan.includes(`\n  Hitung!1: Judul kolom Qty memuat tulisan dalam kurung ("${judul}"). Qty harus dalam satuan dasar (terkecil) tiap barang. Bila angkanya sudah begitu, cukup ganti judulnya menjadi Qty; bila belum, ubah dulu angkanya (misalnya 3 dus isi 15 menjadi 45)\n`), h.laporan);
     }
   });
 
@@ -571,6 +571,32 @@ describe("[rev 3.56] one item on two lines of a nota at two prices is no pasted 
     const h = await wadah(H(), jualHarga(...TIGA, ...TIGA));
     berhenti(h);
     assert.match(h.laporan, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
+  });
+
+  // (n1L-1) 3 notas of 1 piece were sold after the count: 7 are on the shelf. A copy of the export that is not cell for cell
+  // the same must not take them out twice (10 - 6 = 4)
+  const JP = [...JUDUL, "Harga Jual", "Net Price", "Faktur Pajak"];
+  const asli = (n) => ["I-2", "I-3", "I-4"].slice(0, n).map((inv, i) => [...jl(H1, `15:${30 + 10 * i}`, inv, "Plafon Sap Uji", 1), 10000, 33333.3333, null]);
+  const SALIN = {
+    "its dates and amounts as text, as shown on the screen": (r) => [`26/11/2026 ${String(r[0]).slice(11)}`, "26/11/2026", ...r.slice(2, 6), "10.000", "33.333,33", null],
+    "a net price shown with two decimals": (r) => [...r.slice(0, 7), 33333.33, null],
+    "a Faktur Pajak filled in after the first export": (r) => [...r.slice(0, 8), "sudah"],
+  };
+  const tempel = (n, salin) => buku([{ nama: "Sheet1", baris: [JP, [...LAIN, 5000, 5000, null], ...asli(n), ...asli(n).map(salin)] }]);
+  for (const [nama, salin] of Object.entries(SALIN)) {
+    it(`[rev 3.56] (n1L-1) a pasted copy with ${nama}: three notas stop the load; two are listed and not taken out`, async () => {
+      const tiga = await wadah(H(), tempel(3, salin));
+      berhenti(tiga);
+      assert.match(tiga.laporan, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
+      const dua = await wadah(H(), tempel(2, salin));
+      assert.deepEqual([dua.kode, dua.buku], [0, { batch: 1, "SAP-A": 10, "SAP-B": 7 }], dua.laporan);
+      assert.ok(dua.publik.includes("\nSales rows taken out of the count: 0\nSales rows NOT taken out: 4. Read the report.\n"), dua.publik);
+    });
+  }
+
+  it("[rev 3.56] (n1L-1) the export once, with those same columns: its three sales are taken out once, 10 - 3 = 7", async () => {
+    const h = await wadah(H(), buku([{ nama: "Sheet1", baris: [JP, [...LAIN, 5000, 5000, null], ...asli(3)] }]));
+    assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 7, "SAP-B": 7 }], h.laporan);
   });
 });
 

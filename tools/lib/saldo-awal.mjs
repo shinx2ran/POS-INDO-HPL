@@ -335,10 +335,11 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
     if (kKode < 0 || kQty < 0) {
       throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
-    // [rev 3.56] a unit in the file is never passed over: 3 "dus" of 15 would be loaded as 3
-    if ([...judul[kQty].matchAll(/[([]([^)\]]*)/g)].some(([, t]) => !["", "satuandasar"].includes(kunciJudul(t)))) {
+    // [rev 3.56] a unit in the file is never passed over: 3 "dus" of 15 would be loaded as 3. (n1L-2) What stands in the
+    // brackets may be no unit at all ("hasil hitung"), so the sentence does not say that the numbers are wrong
+    if ([...judul[kQty].matchAll(/[([]([^)\]]*)/g)].some(([, t]) => !["", "satuandasar", "satuanterkecil"].includes(kunciJudul(t)))) {
       masalah.push({ kode: "judul_qty_satuan", lembar: nama, baris: 1, skip: false,
-        pesan: `Judul kolom Qty menyebut satuan ("${teks(rows[0][kQty])}"). Qty harus dalam satuan dasar tiap barang: ubah angkanya, lalu ganti judul menjadi Qty` });
+        pesan: `Judul kolom Qty memuat tulisan dalam kurung ("${teks(rows[0][kQty])}"). Qty harus dalam satuan dasar (terkecil) tiap barang. Bila angkanya sudah begitu, cukup ganti judulnya menjadi Qty; bila belum, ubah dulu angkanya (misalnya 3 dus isi 15 menjadi 45)` });
     }
     const kolomSatuan = [...kunci.keys()].filter((c) => kunci[c] === "satuan" || kunci[c] === "unit");
     const dibaca = new Set([kKode, kQty, kJam, ...kolomTanggal, ...kolomLain, ...kolomSatuan]);

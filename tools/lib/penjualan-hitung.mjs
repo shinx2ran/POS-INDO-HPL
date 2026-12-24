@@ -93,6 +93,28 @@ function bukaLaporan(berkas, wajib, jenisLaporan) {
   throw new Error(`${path.basename(berkas)}: bukan ${jenisLaporan} Toqoo: tidak ada baris judul dengan kolom ${wajib.map((w) => `"${w}"`).join(", ")} (huruf besar/kecil tidak dibedakan). Apakah ini berkas yang benar?`);
 }
 
+/**
+ * [rev 3.56] (n1L-1) The money of one line, where the export has these columns (the per-line ones of KOLOM_UANG in
+ * tools/lib/putar-ulang.mjs). Two lines with the same nota, dates, product and quantity are one line twice unless one of
+ * these differs: one item at two prices is two lines, a pasted copy is not, whatever its other columns hold.
+ */
+const KOLOM_UANG_BARIS = ["harga jual", "gross price", "total diskon/sku"];
+/**
+ * A money cell by its value, in whole rupiah: 10000, "10000", "10.000", "Rp 10.000" and 10000.4 are the same amount, and a
+ * blank cell or "-" is 0 (a copy pasted as shown writes amounts so). A text that is no amount stays as written.
+ */
+function nilaiUang(sel) {
+  if (typeof sel === "number") return Number.isFinite(sel) ? String(Math.round(sel)) : "";
+  const t = teks(sel).replace(/^rp\.?/i, "").replace(/\s+/g, "");
+  if (t === "" || t === "-") return "0";
+  let angka;
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) angka = t.replace(/\./g, "").replace(",", "."); // 10.000 or 10.000,50
+  else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) angka = t.replace(/,/g, ""); // 10,000 or 10,000.50
+  else if (/^-?\d+([.,]\d+)?$/.test(t)) angka = t.replace(",", "."); // 10000, 10000,5 or 10000.5
+  else return t.toLowerCase();
+  return String(Math.round(Number(angka)));
+}
+
 /** [rev 3.56] A total row's own label, which is no invoice number and no date (as LABEL_TOTAL in tools/lib/putar-ulang.mjs). */
 const LABEL_TOTAL = /^((sub|grand)[ -]?)?(total|jumlah)\b/i;
 const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
@@ -103,8 +125,10 @@ const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
  * [rev 3.56] The replay tool uses `baris` and `masalah` too, so what was added stands beside them: `tanpaNama`, the rows with a
  * QTY and a No Invoice or a date but no Nama SKU (`trx` or `input` null when it cannot be read), and `notaBerulang`, the
  * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so), and
- * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell of it, a blank No Invoice too)
- * -> how many times. A row above the headings with a date and a Nama SKU or a QTY is a sale that is not read: a problem.
+ * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell read of it and its money,
+ * KOLOM_UANG_BARIS by value; a blank No Invoice too) -> how many times. A column that is neither says nothing: a copy of a
+ * line stays a copy when its Faktur Pajak was filled in later or its amounts were pasted as text.
+ * A row above the headings with a date and a Nama SKU or a QTY is a sale that is not read: a problem.
  * @param {string} berkas
  */
 export function bacaPenjualan(berkas) {
@@ -113,7 +137,8 @@ export function bacaPenjualan(berkas) {
   const baris = [];
   const masalah = [];
   const tanpaNama = [];
-  /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell of its row -> how many times */
+  const kUang = KOLOM_UANG_BARIS.map((n) => j.kol(n)).filter((c) => c >= 0);
+  /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell read of it and its money -> how many times */
   const garisNota = new Map();
   /** @type {Map<string, number[]>} a No Invoice (or none) and such a line -> its Excel rows */
   const garisSama = new Map();
@@ -132,11 +157,10 @@ export function bacaPenjualan(berkas) {
     const trx = waktuToqoo(r[k.trx], buku.date1904);
     const input = waktuToqoo(r[k.input], buku.date1904);
     const invoice = teks(r[k.inv]);
-    // [rev 3.56] the whole row, also the columns that are not read: one item on two lines at two prices is no repeat
-    const sel = Array.from(r, teks);
-    Object.assign(sel, { [k.trx]: trx.ok ? trx.tampil : teks(r[k.trx]), [k.input]: input.ok ? input.tampil : teks(r[k.input]), [k.nama]: normNama(r[k.nama]) });
-    while (sel.length > 0 && !sel.at(-1)) sel.pop(); // blank cells at the end, which the file may or may not hold
-    const garis = JSON.stringify(sel);
+    // [rev 3.56] (n1L-1) what is read, and the line's money by value: one item on two lines at two prices is no repeat, and a
+    // pasted copy is one whatever its other columns hold
+    const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur]),
+      ...kUang.map((c) => nilaiUang(r[c]))]);
     const kunciGaris = JSON.stringify([invoice, garis]);
     garisSama.set(kunciGaris, [...(garisSama.get(kunciGaris) ?? []), i + 1]);
     if (invoice) {
