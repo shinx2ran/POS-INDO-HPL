@@ -19,12 +19,14 @@
 // told once when it is again (`KabarTertunda`), and what was said about one store's decisions is never shown on another store's page.
 // [rev 3.56] What is said about decisions (`Hasil`) is cleared only by the press that starts a new one, and then only what was on the page
 // before its confirmation opened: an answer that lands adds or replaces its own line and takes no other away.
+// [rev 3.56] A Koreksi always says whom the replacement nota is for, the walk-in customer too, and the old nota's customer when it is another
+// one (the old nota is read by id for that).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { type Jawaban, PESAN_KODE } from "@pos/kontrak";
 import { type Adapter, GalatTransport } from "../data/adapter.ts";
 import type { SlipGaji } from "../data/gaji.ts";
-import type { Persetujuan as P } from "../data/jenis.ts";
+import { PELANGGAN_UMUM_ID, type Persetujuan as P } from "../data/jenis.ts";
 import type { Katalog } from "../data/katalog.ts";
 import type { PoRingkas } from "../data/po.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -87,27 +89,42 @@ function RincianGaji({ p, slip }: { p: P; slip: Record<string, SlipGaji | null> 
 interface AngkaMinta { label: string; nilai: string; inti: boolean; kalimat?: string }
 
 /** [rev 3.56] A customer or supplier read by id: the name and, of a customer, the debt, what of it is overdue and the tempo limit in force
- *  in this store (null: this customer may not buy on tempo here). Null: the read failed (asked again at the next refresh); not there: still
- *  being read. */
-type Pihak = Record<string, { nama: string; saldo: number; lewat: number; limit: number | null } | null>;
+ *  in this store (null: this customer may not buy on tempo here); of the old nota of a Koreksi, its customer's id and name. Null: the read
+ *  failed (asked again at the next refresh); not there: still being read. */
+type Pihak = Record<string, { id: string; nama: string; saldo: number; lewat: number; limit: number | null } | null>;
 
-/** [rev 3.56] Whom a request is about, when it carries the id, and its key in `Pihak`: a customer per request (the overdue amount is as of that
- *  request), a supplier once. */
-function pihakPermintaan(p: P): { jenis: "pelanggan" | "supplier"; id: string; kunci: string } | null {
+/** [rev 3.56] Something a request names by id that this page reads, and its key in `Pihak`. */
+interface DibacaMinta { jenis: "pelanggan" | "supplier" | "nota lama"; id: string; kunci: string }
+
+/** [rev 3.56] Whom the replacement nota of a Koreksi is for: the customer the database stored with the request and compares at the save (Umum for
+ *  a walk-in). A request from before that: the till's, null meaning Umum; undefined when it does not say (the old nota's own customer). */
+function idPengganti(p: P): string | undefined {
+  const r = (p.rincian ?? {}) as Record<string, unknown>;
+  const id = r.pelanggan_id ?? ((r.pengganti ?? {}) as Record<string, unknown>).pelanggan_id;
+  return id === null ? PELANGGAN_UMUM_ID : typeof id === "string" && id ? id.toLowerCase() : undefined;
+}
+
+/** [rev 3.56] Whom a request is about, when it carries the id: a customer per request (the overdue amount is as of that request), a supplier
+ *  once. Null for the walk-in customer of a Koreksi, who is not read. */
+function pihakPermintaan(p: P): DibacaMinta | null {
   const r = (p.rincian ?? {}) as Record<string, unknown>;
   const pg = (r.pengganti ?? {}) as Record<string, unknown>;
-  const pelanggan = p.jenisAksi === "tempo_lewat" ? r.pelanggan_id : p.jenisAksi === "koreksi" ? pg.pelanggan_id : null;
+  const pelanggan = p.jenisAksi === "tempo_lewat" ? r.pelanggan_id : p.jenisAksi === "koreksi" ? idPengganti(p) : null;
+  if (p.jenisAksi === "koreksi" && pelanggan === PELANGGAN_UMUM_ID) return null;
   if (typeof pelanggan === "string" && pelanggan) return { jenis: "pelanggan", id: pelanggan, kunci: `pelanggan ${p.id}` };
   const supplier = ["bayar_supplier", "pembelian", "pembagian_ongkir"].includes(p.jenisAksi) ? r.supplier_id : p.jenisAksi === "koreksi_pembelian" ? pg.supplier_id : null;
   if (typeof supplier === "string" && supplier) return { jenis: "supplier", id: supplier.toLowerCase(), kunci: `supplier ${supplier.toLowerCase()}` };
   return null;
 }
 
-/** [rev 3.56] Whom the request is about is still being read: its decision is not sent before the read answers or fails. */
-const pihakDibaca = (p: P, pihak: Pihak): boolean => {
-  const x = pihakPermintaan(p);
-  return !!x && pihak[x.kunci] === undefined;
-};
+/** [rev 3.56] The nota a Koreksi replaces, read for its customer. */
+const notaLama = (p: P): DibacaMinta | null => (p.jenisAksi === "koreksi" && p.notaId ? { jenis: "nota lama", id: p.notaId, kunci: `nota ${p.notaId}` } : null);
+
+/** [rev 3.56] Everything the page reads to say whom a request is about. */
+const bacaanPermintaan = (p: P): DibacaMinta[] => [pihakPermintaan(p), notaLama(p)].filter((x) => x !== null);
+
+/** [rev 3.56] What of it is still being read (null: nothing): the request's decision is not sent before those reads answer or fail. */
+const pihakDibaca = (p: P, pihak: Pihak): DibacaMinta | null => bacaanPermintaan(p).find((x) => pihak[x.kunci] === undefined) ?? null;
 
 const NAMA_BARANG_KOSONG = "Nama barang belum terbaca di perangkat ini";
 const ANGKA_KASIR = "Utang dan limit dari kasir, belum diperiksa";
@@ -185,14 +202,24 @@ function angkaPermintaan(p: P, katalog: Katalog, pihak: Pihak): AngkaMinta[] | n
   const hasil: AngkaMinta[] = [];
   const isi = (label: string, nilai: string | null, inti = false) => { if (nilai !== null) hasil.push({ label, nilai, inti }); };
   const barang = (nama: string | null) => hasil.push(nama === null ? { label: "Barang", nilai: NAMA_BARANG_KOSONG, inti: true, kalimat: NAMA_BARANG_KOSONG } : { label: "Barang", nilai: nama, inti: true });
+  const namaDari = (x: Pihak[string] | undefined) => (x === undefined ? "Memuat nama…" : x?.nama ?? "Nama belum terbaca");
   /** [rev 3.56] whom the request is about, also while the name is being read or when it could not be */
   const siapa = () => {
     const x = pihakPermintaan(p);
-    if (!x) return;
-    const siap = pihak[x.kunci];
-    const label = x.jenis === "pelanggan" ? "Pelanggan" : "Supplier";
-    const nama = siap === undefined ? "Memuat nama…" : siap?.nama ?? "Nama belum terbaca";
-    hasil.push({ label, nilai: nama, inti: true, kalimat: `${label}: ${nama}` });
+    const siap = x ? pihak[x.kunci] : null;
+    if (p.jenisAksi === "koreksi") {
+      // always said; the old nota's customer beside it unless it is known to be the same one
+      const label = "Pelanggan nota pengganti";
+      const baru = idPengganti(p);
+      const nota = notaLama(p);
+      const lama = nota && pihak[nota.kunci];
+      const nama = baru === PELANGGAN_UMUM_ID ? "Umum" : namaDari(baru === undefined ? lama : siap);
+      const nilai = nota && baru !== undefined && lama?.id !== baru ? `${nama} (nota lama: ${namaDari(lama)})` : nama;
+      hasil.push({ label, nilai, inti: true, kalimat: `${label}: ${nilai}` });
+    } else if (x) {
+      const label = x.jenis === "pelanggan" ? "Pelanggan" : "Supplier";
+      hasil.push({ label, nilai: namaDari(siap), inti: true, kalimat: `${label}: ${namaDari(siap)}` });
+    }
     if (siap && siap.lewat > 0) hasil.push({ label: "Tagihan lewat tempo", nilai: rupiah(siap.lewat), inti: true, kalimat: `Tagihan lewat tempo: ${rupiah(siap.lewat)}` });
   };
   const rp = (label: string, v: unknown, inti = false) => { const n = uang(v); if (n !== null) isi(label, rupiah(n), inti); };
@@ -444,8 +471,8 @@ export function HalPersetujuan() {
     setPoMenunggu(null);
     setGalatBaca(null);
     setSusulan([]);
-    // a PO result that waited for this store's page was put here by its KeputusanPo just before this effect: it stays
-    setHasil((x) => x.filter((y) => y.toko === toko && !y.tolak));
+    // a PO result or refusal that waited for this store's page was put here by its KeputusanPo just before this effect: it stays
+    setHasil((x) => x.filter((y) => y.toko === toko));
   }, [toko, bukaTanya]);
 
   const terapkan = useCallback((baru: P[]) => {
@@ -555,7 +582,7 @@ export function HalPersetujuan() {
   // [rev 3.56] whom each request is about: side reads, never cancelled by the next refresh; a failed one is asked again then
   useEffect(() => {
     if (!toko || tokoDaftar.current !== toko) return;
-    const baru = new Map((daftar ?? []).flatMap((p) => pihakPermintaan(p) ?? []).filter((x) => !pihakDiminta.current.has(x.kunci)).map((x) => [x.kunci, x]));
+    const baru = new Map((daftar ?? []).flatMap(bacaanPermintaan).filter((x) => !pihakDiminta.current.has(x.kunci)).map((x) => [x.kunci, x]));
     if (!baru.size) return;
     for (const kunci of baru.keys()) pihakDiminta.current.add(kunci);
     const catat = (kunci: string, isi: Pihak[string]) => {
@@ -564,11 +591,15 @@ export function HalPersetujuan() {
     };
     const supplier = [...baru.values()].filter((x) => x.jenis === "supplier");
     for (const x of baru.values()) {
-      if (x.jenis === "pelanggan") adapter.pelangganById(toko, x.id).then((o) => catat(x.kunci, o && { nama: o.nama, saldo: o.saldoTempo, lewat: o.saldoLewat, limit: o.tempoAktif && o.lamaTempoHari !== null ? o.limitTempo : null }), () => catat(x.kunci, null));
+      if (x.jenis === "pelanggan") adapter.pelangganById(toko, x.id).then((o) => catat(x.kunci, o && { id: x.id, nama: o.nama, saldo: o.saldoTempo, lewat: o.saldoLewat, limit: o.tempoAktif && o.lamaTempoHari !== null ? o.limitTempo : null }), () => catat(x.kunci, null));
+      if (x.jenis === "nota lama") {
+        adapter.notaById(toko, x.id).then((n) => catat(x.kunci, n && { id: n.pelanggan_id, nama: n.pelanggan_id === PELANGGAN_UMUM_ID ? "Umum" : n.pembeli.nama, saldo: 0, lewat: 0, limit: null }),
+          () => catat(x.kunci, null));
+      }
     }
     if (supplier.length) {
       adapter.daftarSupplier(toko, "", 1000, 0).then(
-        (semua) => { for (const x of supplier) { const s = semua.find((y) => y.id === x.id); catat(x.kunci, s ? { nama: s.nama, saldo: 0, lewat: 0, limit: null } : null); } },
+        (semua) => { for (const x of supplier) { const s = semua.find((y) => y.id === x.id); catat(x.kunci, s ? { id: x.id, nama: s.nama, saldo: 0, lewat: 0, limit: null } : null); } },
         () => { for (const x of supplier) catat(x.kunci, null); },
       );
     }
@@ -727,9 +758,9 @@ export function HalPersetujuan() {
               <div className="mt-2">
                 {/* [rev 3.56] as the phone decision: not sent for a request that is gone, or while whom it is about is still being read */}
                 {hilang ? <p className="text-sm font-semibold text-amber-900">{TEKS_HILANG}</p>
-                  : dibaca && pin?.id === p.id ? <p className="text-sm font-semibold text-amber-900">Tunggu: data {pihakPermintaan(p)?.jenis} permintaan ini masih dibaca.</p> : null}
+                  : dibaca && pin?.id === p.id ? <p className="text-sm font-semibold text-amber-900">Tunggu: data {dibaca.jenis} permintaan ini masih dibaca.</p> : null}
                 {pin?.id === p.id ? (
-                  <fieldset disabled={hilang || dibaca}>
+                  <fieldset disabled={hilang || !!dibaca}>
                     <FormPin toko={toko} permintaanId={p.id} jenisAksi={p.jenisAksi} onSelesai={(keputusan) => { setPin((x) => (x?.id === p.id ? null : x)); hitungUlang(); tercatat({ p, keputusan, dilihat: pin.dilihat }); }} />
                   </fieldset>
                 ) : <Tombol varian="kedua" disabled={hilang} onClick={() => setPin({ id: p.id, dilihat: tampak })}>Putuskan dengan PIN</Tombol>}
@@ -741,7 +772,7 @@ export function HalPersetujuan() {
       </ul>
       {tanya ? (
         <Konfirmasi judul={tanya.keputusan === "disetujui" ? "Setujui permintaan ini?" : "Tolak permintaan ini?"} ya={tanya.keputusan === "disetujui" ? "Ya, setujui" : "Ya, tolak"}
-          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id) || pihakDibaca(tanya.p, pihak)} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
+          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id) || !!pihakDibaca(tanya.p, pihak)} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
           <p>{ringkasPermintaan(tanya.p, angkaDari(tanya.p))}</p>
           {catatan[tanya.p.id]?.trim() ? <p>Catatan: {catatan[tanya.p.id]!.trim()}</p> : null}
           {/* while the decision is on its way the request may leave the list because of this very decision */}
