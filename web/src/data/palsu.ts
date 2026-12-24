@@ -527,12 +527,12 @@ export class AdapterPalsu implements Adapter {
       .sort((a, b) => a.barangId.localeCompare(b.barangId)).slice(lewati, lewati + batas);
   }
   /** test helper: change an item's price as the owner would (ubah_harga), so the device copy is stale */
-  ubahHarga(kode: string, harga: number, sejak: Date = this.sekarang()): void {
+  ubahHarga(kode: string, harga: number, sejak: Date = this.sekarang(), tingkat: "standar" | "tukang" | "langganan" = "standar"): void {
     const b = this.barang.find((x) => x.kode === kode)!;
     const sj = b.satuan[0]!;
     // the price history (what a paper nota is priced from, 4.5): the old price holds until `sejak`
     sj.riwayatHarga ??= [{ sejak: Number.NEGATIVE_INFINITY, harga: { ...sj.harga } }];
-    sj.harga.standar = harga;
+    sj.harga[tingkat] = harga;
     sj.riwayatHarga.push({ sejak: sejak.getTime(), harga: { ...sj.harga } });
     b.diubah = this.waktu();
   }

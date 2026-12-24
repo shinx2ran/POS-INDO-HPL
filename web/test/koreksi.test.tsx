@@ -5,13 +5,14 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { keranjangDariNota } from "../src/data/keranjang.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
+import { rupiah } from "../src/data/waktu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, muatanTunai, satuanDari } from "./bantu.ts";
 
@@ -26,8 +27,12 @@ function pasang(a: AdapterPalsu, awal = "/riwayat") {
   );
 }
 
+/** How far the database's clock has moved on (a price change reaches the till only when it is newer than the till's copy). */
+let geser = 0;
+afterEach(() => { geser = 0; });
+
 async function masukDanBuka(email = "kasir@contoh.test") {
-  const a = new AdapterPalsu({ sekarang: () => SEKARANG });
+  const a = new AdapterPalsu({ sekarang: () => new Date(SEKARANG.getTime() + geser) });
   await a.masuk(email, "sandi123");
   await a.aksiSekali("buka_sesi_kas", CV, kunciBaru(), { versi: 1, modal_awal: 500_000 });
   localStorage.setItem("pos:perangkat", "PC kasir");
@@ -508,6 +513,140 @@ describe("[rev 3.56] a cart approval inside a Koreksi that no longer fits", () =
 
 // A Koreksi whose answer is lost locks the entry (Periksa banner) until its outcome is settled. A definite refusal of the resend
 // settles it (the cart is editable again), except KUNCI_SUDAH_DIPAKAI: an earlier send of the key did land, so Periksa stays.
+// [rev 3.56] Re-check 5, k6D-1. The approval dialog can stay open for minutes (a phone approval), and the cart behind it follows the price
+// list all the while (the 60-second read, a window focus). What is sent when the approval lands is the replacement that was approved (its
+// `sidik`), so how its difference is paid has to be of the same press. Read from the cart as it was priced later, an empty "Uang diterima"
+// became the later difference (a change nobody owed was saved and printed), a cart that showed no difference sent none, and the database's
+// answer about the money was counted from a total that was never sent.
+describe("[rev 3.56] the difference of a Koreksi is paid as it stood at the press that asked the approval", () => {
+  const jamAsli = Date.now;
+  let maju = 0;
+  beforeEach(() => { maju = 0; });
+  afterEach(() => { Date.now = jamAsli; });
+
+  const selisihLayar = () => screen.getByTestId("selisih-koreksi").textContent ?? "";
+  /** Proses koreksi, the approval asked, the senior chosen and the PIN typed: only Setujui is left to press. */
+  async function sampaiPin(u: U) {
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    await u.click(within(d).getByRole("button", { name: "Minta persetujuan" }));
+    const pilih = await within(d).findByRole("combobox", { name: "Penyetuju" });
+    await waitFor(() => expect(within(pilih).getAllByRole("option").length).toBeGreaterThan(1));
+    await u.selectOptions(pilih, "uid-senior-1");
+    await u.type(within(d).getByLabelText("PIN penyetuju"), "111111");
+    return d;
+  }
+  /** The owner changes the list price at the database (a minute later, so that the till's copy is older). */
+  const ubahHarga = (a: AdapterPalsu, harga: number, tingkat: "standar" | "tukang" = "standar") => {
+    geser += 60_000;
+    a.ubahHarga("LEM-0001", harga, undefined, tingkat);
+  };
+  /** The cart reads the price list, also behind an open dialog: half a minute on, the window gets the focus. */
+  async function bacaDaftar() {
+    const sebelum = selisihLayar();
+    maju += 30_000;
+    Date.now = () => jamAsli() + maju;
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(selisihLayar()).not.toBe(sebelum), { timeout: 4000 });
+  }
+  const setujui = async (u: U, a: AdapterPalsu, d: HTMLElement) => {
+    await u.click(within(d).getByRole("button", { name: "Setujui" }));
+    await waitFor(() => expect(a.log.filter((x) => x.aksi === "koreksi_nota").length).toBe(1));
+    return a.log.find((x) => x.aksi === "koreksi_nota")!.muatan as { selisih: M | null; pengganti: M };
+  };
+  /** The cash rows of the replacement as the books have them: [jumlah, uang diterima, kembalian]. */
+  const tunaiPengganti = async (a: AdapterPalsu, nomorLama: string) =>
+    (await a.notaByNomor(CV, `${nomorLama}-K`))!.pembayaran.filter((p) => p.metode === "tunai").map((p) => [p.jumlah, p.uang_diterima, p.kembalian]);
+
+  /** A cash nota of 1 LEM-0001 (Rp 52.000) corrected to 2, Tunai: Kurang bayar Rp 52.000. */
+  async function tunaiSatuJadiDua(u: U) {
+    const a = await masukDanBuka();
+    const lama = await jual(a, "1");
+    expect(lama.total).toBe(52_000);
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await ubahQty(u, "2");
+    await waitFor(() => expect(selisihLayar()).toBe(`Kurang bayar ${rupiah(52_000)}`));
+    return { a, lama };
+  }
+
+  it("'Uang diterima' left empty, the list price mistyped by 10.000 and put right while the approver decides: Rp 52.000 is booked as received, and no change is printed", async () => {
+    const u = userEvent.setup();
+    const { a, lama } = await tunaiSatuJadiDua(u);
+    const d = await sampaiPin(u);
+    expect(d.textContent).toContain(`Cara bayar: Tunai ${rupiah(52_000)}`);
+    ubahHarga(a, 62_000);
+    await bacaDaftar();
+    expect(selisihLayar()).toBe(`Kurang bayar ${rupiah(72_000)}`);      // behind the dialog: 2 x 62.000 less the 52.000 paid
+    ubahHarga(a, 52_000);                                                // put right; the cart has not read that yet
+    const m = await setujui(u, a, d);
+    expect(m.pengganti.total_tampil).toBe(104_000);
+    expect(m.selisih).toEqual({ metode: "tunai", uang_diterima: 52_000, referensi: null });
+    await screen.findByTestId("kertas-nota");
+    expect(screen.getByTestId("kembali-cetak").textContent).toBe(`Kembali ${rupiah(0)}`);   // it said Kembali Rp 20.000
+    expect(await tunaiPengganti(a, lama.nomor)).toEqual([[52_000, 52_000, 0]]);
+  });
+
+  it("the cart behind the dialog is priced so that it shows no difference at all: the approved replacement is still sent with its difference, and saved", async () => {
+    const u = userEvent.setup();
+    const { a, lama } = await tunaiSatuJadiDua(u);
+    const d = await sampaiPin(u);
+    ubahHarga(a, 26_000);                                                // 2 x 26.000 is what was paid
+    await bacaDaftar();
+    expect(selisihLayar()).toBe("Tidak ada selisih");
+    ubahHarga(a, 52_000);
+    const m = await setujui(u, a, d);
+    expect(m.selisih).toEqual({ metode: "tunai", uang_diterima: 52_000, referensi: null });
+    await screen.findByTestId("kertas-nota");
+    expect(await tunaiPengganti(a, lama.nomor)).toEqual([[52_000, 52_000, 0]]);
+  });
+
+  it("control: money typed before the press is sent as typed, whatever the list did meanwhile: Rp 60.000 for Rp 52.000 prints Kembali Rp 8.000", async () => {
+    const u = userEvent.setup();
+    const { a, lama } = await tunaiSatuJadiDua(u);
+    await u.type(screen.getByLabelText("Uang diterima"), "60000");
+    const d = await sampaiPin(u);
+    ubahHarga(a, 62_000);
+    await bacaDaftar();
+    ubahHarga(a, 52_000);
+    const m = await setujui(u, a, d);
+    expect(m.selisih).toEqual({ metode: "tunai", uang_diterima: 60_000, referensi: null });
+    await screen.findByTestId("kertas-nota");
+    expect(screen.getByTestId("kembali-cetak").textContent).toBe(`Kembali ${rupiah(8_000)}`);
+    expect(await tunaiPengganti(a, lama.nomor)).toEqual([[52_000, 60_000, 8_000]]);
+  });
+
+  it("the database answers that money goes back instead: what was paid is counted from the replacement that was sent, not from the cart as it is priced now", async () => {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const andi = (await a.daftarPelanggan(CV, "Andi", 10, 0))[0]!;          // a tukang: Rp 50.000 a kaleng
+    const lama = await jual(a, "2", { pelanggan_id: andi.pelangganId, pembayaran: [{ metode: "tempo", jumlah: 0, uang_diterima: null, referensi: null }] });
+    expect(lama.total).toBe(100_000);
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe(andi.nama));
+    await ubahQty(u, "1");
+    await waitFor(() => expect(selisihLayar()).toBe(`Kurang bayar ${rupiah(50_000)}`));   // nothing paid yet; it stays on Tempo
+    const d = await sampaiPin(u);
+    ubahHarga(a, 51_000, "tukang");
+    await bacaDaftar();
+    expect(selisihLayar()).toBe(`Kurang bayar ${rupiah(51_000)}`);
+    ubahHarga(a, 50_000, "tukang");
+    // meanwhile the customer pays the whole old bill by transfer at another till
+    const b = await a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), { versi: 1, nota_id: lama.id, metode: "transfer", jumlah: lama.total,
+      uang_diterima: null, referensi: "TRF-UJI-5", minta_cetak: false, perangkat: "PC kasir" });
+    expect(b.ok).toBe(true);
+    const m = await setujui(u, a, d);
+    expect(m.pengganti.total_tampil).toBe(50_000);
+    expect((await screen.findByRole("alert")).textContent).toContain("KOREKSI_SELISIH_TIDAK_VALID");
+    // Rp 100.000 was paid and the replacement is Rp 50.000: once the cart has read the list again, Rp 50.000 goes back (it said Rp 51.000)
+    await waitFor(() => expect(selisihLayar()).toMatch(/Uang kembali/));
+    await bacaDaftar();
+    expect(selisihLayar()).toBe(`Uang kembali ${rupiah(50_000)}`);
+  });
+});
+
 describe("Koreksi whose answer is lost", () => {
   afterEach(() => { vi.restoreAllMocks(); });
 

@@ -179,7 +179,10 @@ type Dialog =
   /** `tokoId`: a two-store cart's tempo approval is asked in that store (an approval belongs to its own store) */
   | { jenis: "diskon" | "ongkir" | "tingkat_murah" | "tempo_lewat"; rincian: Record<string, unknown>; ket: string; tokoId?: string }
   | { jenis: "nota_kertas"; rincian: Record<string, unknown>; ket: string; sidik: string }
-  | { jenis: "koreksi"; rincian: Record<string, unknown>; ket: string; sidik: string; kembali: number; metode: MetodeKasir | null };
+  | { jenis: "koreksi"; rincian: Record<string, unknown>; ket: string; sidik: string; kembali: number; metode: MetodeKasir | null; selisih: SelisihKoreksi | null };
+
+/** koreksi_nota's `selisih`: how the difference of a Koreksi is paid (or given back); null when there is none. */
+type SelisihKoreksi = { metode: MetodeKasir; uang_diterima: number | null; referensi: string | null };
 
 /**
  * [rev 3.7] Koreksi of a nota from Riwayat (4.5 koreksi_nota): the cart starts from the old nota, the
@@ -1083,18 +1086,20 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     return m;
   };
 
-  const kirimKoreksi = async (persetujuanId: string, sidik: string, kembali: number, metode: MetodeKasir | null) => {
+  /**
+   * [rev 3.56] What is sent is the replacement of the press of Proses koreksi (`sidik`), so `selisih`, how its difference is paid, is of
+   * that press too, and the database's answer about the money is counted from the total that was sent. Neither is read from the cart on
+   * the screen: behind an open approval dialog the price list is still followed, and the cart may be priced differently by now.
+   */
+  const kirimKoreksi = async (persetujuanId: string, sidik: string, kembali: number, metode: MetodeKasir | null, selisih: SelisihKoreksi | null) => {
     if (!koreksi || !anggotaCart) return;
     setSetujuKoreksi({ id: persetujuanId, sidik, kembali, metode });
     if (simpanTertahan()) return;
     setSibuk(true);
-    const selisih = arah === "nol" ? null : {
-      metode: k.metode,
-      uang_diterima: arah === "tambah" && k.metode === "tunai" ? (k.uangDiterima ?? selisihJumlah) : null,
-      referensi: k.metode === "transfer" ? (k.referensi.trim() || null) : null,
-    };
+    const pengganti = JSON.parse(sidik) as Record<string, unknown>;
+    const totalKirim = typeof pengganti.total_tampil === "number" ? pengganti.total_tampil : h.total;
     const hsl = await kirimDicatat<{ nota_baru: NotaLengkap }>("koreksi_nota", anggotaCart.toko.id, {
-      versi: 1, nota_id: koreksi.nota.id, alasan: alasanKoreksi.trim(), persetujuan_id: persetujuanId, pengganti: JSON.parse(sidik), selisih,
+      versi: 1, nota_id: koreksi.nota.id, alasan: alasanKoreksi.trim(), persetujuan_id: persetujuanId, pengganti, selisih,
     });
     setSibuk(false);
     if (hsl.jenis !== "jawaban") return setPeriksa(true);
@@ -1110,7 +1115,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       // the database's own reading of what was paid: the cashier sees the same direction and amount, then saves again
       const r = (j.rincian ?? {}) as { arah?: string; jumlah?: number };
       const jumlah = Number(r.jumlah ?? 0);
-      const dibayar = r.arah === "tambah" ? h.total - jumlah : r.arah === "kembali" ? h.total + jumlah : h.total;
+      const dibayar = r.arah === "tambah" ? totalKirim - jumlah : r.arah === "kembali" ? totalKirim + jumlah : totalKirim;
       setKoreksi({ ...koreksi, dibayar });   // [rev 3.56] Tempo on money back is not turned into Tunai here: the cashier chooses (pilihMetode)
       // [rev 3.7] more money back than the approver saw needs a new approval (decision 189)
       if ((r.arah === "kembali" ? jumlah : 0) > kembali) setSetujuKoreksi(null);
@@ -1122,7 +1127,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       // itself or a refusal without an id, which would drop good ones.
       if (typeof r.persetujuan_id === "string" && r.persetujuan_id !== persetujuanId) lepasPersetujuan(j);
       if (j.kode === "PERSETUJUAN_TIDAK_COCOK" && r.kolom === "uang_kembali" && typeof r.nilai === "number") {
-        setKoreksi({ ...koreksi, dibayar: h.total + r.nilai });
+        setKoreksi({ ...koreksi, dibayar: totalKirim + r.nilai });
       }
     }
     else if (j.kode === "HARGA_BERUBAH") {
@@ -1142,16 +1147,23 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const sidik = JSON.stringify(penggantiKoreksi());
     // every Koreksi carries an approval (4.5 "Approval use"); the same replacement reuses the one already decided
     const kembali = arah === "kembali" ? selisihJumlah : 0;
+    // [rev 3.56] how the difference is paid is read here, with the replacement it belongs to (kirimKoreksi). An empty Uang diterima is
+    // exact money: the difference this press shows, which is what the cashier took.
+    const selisih: SelisihKoreksi | null = metode === null ? null : {
+      metode,
+      uang_diterima: arah === "tambah" && metode === "tunai" ? (k.uangDiterima ?? selisihJumlah) : null,
+      referensi: metode === "transfer" ? (k.referensi.trim() || null) : null,
+    };
     // [rev 3.56] the approver is told how the difference is paid (a debt, or cash in the drawer); another method is asked again
     if (setujuKoreksi && setujuKoreksi.sidik === sidik && kembali <= setujuKoreksi.kembali && (metode === null || metode === setujuKoreksi.metode)) {
-      return kirimKoreksi(setujuKoreksi.id, sidik, setujuKoreksi.kembali, setujuKoreksi.metode);
+      return kirimKoreksi(setujuKoreksi.id, sidik, setujuKoreksi.kembali, setujuKoreksi.metode, selisih);
     }
     const bayar = metode === null ? "Tidak ada selisih" : `${arah === "kembali" ? "Uang kembali" : "Cara bayar"}: ${namaMetode(metode)} ${rupiah(selisihJumlah)}`;
     // [rev 3.56] the approval is bound to the replacement's customer: he is named in the words of the approval page (hal/Persetujuan.tsx, `siapa`)
     const lama = koreksi.nota;
     const namaLama = lama.pelanggan_id === PELANGGAN_UMUM_ID ? "Umum" : lama.pembeli.nama;
     const untuk = `${k.pelanggan?.nama ?? "Umum"}${(k.pelanggan?.pelangganId ?? PELANGGAN_UMUM_ID) === lama.pelanggan_id ? "" : ` (nota lama: ${namaLama})`}`;
-    setDialog({ jenis: "koreksi", rincian: { pengganti: JSON.parse(sidik) }, sidik, kembali, metode,
+    setDialog({ jenis: "koreksi", rincian: { pengganti: JSON.parse(sidik) }, sidik, kembali, metode, selisih,
       ket: `Koreksi ${lama.nomor}: ${rupiah(lama.total)} menjadi ${rupiah(h.total)}. ${bayar}. Pelanggan nota pengganti: ${untuk}` });
   };
 
@@ -1952,7 +1964,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const d = dialog!;
     if (d.jenis === "koreksi") {
       setDialog(null);
-      void kirimKoreksi(id, d.sidik, d.kembali, d.metode);
+      void kirimKoreksi(id, d.sidik, d.kembali, d.metode, d.selisih);
       return;
     }
     if (d.jenis === "nota_kertas") {
