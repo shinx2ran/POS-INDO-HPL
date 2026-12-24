@@ -976,6 +976,98 @@ describe("[rev 3.56] Utang supplier shows only the chosen supplier's bills and p
     expect(screen.queryByText(/PEMBAYARAN_SUDAH_DIPINDAH/)).toBeNull();
   });
 
+  /** LAMINASI with payments of Rp 100.000 and Rp 70.000. The cancellation of the first is approved and refused PEMBAYARAN_SUDAH_DIPINDAH (the
+   *  next ones go to the fake backend), and the read of the bills for its tarik form is held back until `lepas`. */
+  async function batalTertahan(u: U) {
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
+      const b = await beliTempo(x, "INV-LAM-464");
+      await beliTempo(x, "INV-BGN-465", "5", 40_000, BANGUNAN, false);
+      for (const jumlah of [100_000, 70_000]) {
+        const j = await x.aksiSekali("bayar_supplier", CV, kunciBaru(), { versi: 1, supplier_id: LAMINASI, tempat: "rekening", jumlah, alokasi: [{ pembelian_id: b.id, jumlah }] });
+        expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+      }
+    });
+    const idBayar = new Map((await a.daftarPembayaranSupplier(CV, "2026-01-01")).map((p) => [p.jumlah, p.id]));
+    const kirim: { bayar: unknown; alasan: unknown }[] = [];
+    const asliAksi = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "batalkan_pembayaran_supplier") return asliAksi(ak, toko, kunci, muatan);
+      kirim.push({ bayar: muatan.pembayaran_supplier_id, alasan: muatan.alasan });
+      if (kirim.length > 1) return asliAksi(ak, toko, kunci, muatan);
+      return { ok: false, kode: "PEMBAYARAN_SUDAH_DIPINDAH", pesan: "", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: { tagihan: [] }, peringatan: [] };
+    });
+    const asli = a.tagihanSupplierSemua.bind(a);
+    let buka!: () => void;
+    const tahan = new Promise<void>((r) => { buka = r; });
+    let mulai = false;
+    let terjawab = false;
+    vi.spyOn(a, "tagihanSupplierSemua").mockImplementation(async (t: string, s: string) => {
+      const h = await asli(t, s);
+      mulai = true;
+      await tahan;
+      terjawab = true;
+      return h;
+    });
+    const tekan = async (jumlah: string) => {
+      const baris = (await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findAllByRole("row")).find((r) => r.textContent?.includes(jumlah))!;
+      const tombol = within(baris).getByRole("button", { name: "Batalkan" }) as HTMLButtonElement;
+      await waitFor(() => expect(tombol.matches(":disabled")).toBe(false));
+      await u.click(tombol);
+    };
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findAllByRole("button", { name: "Batalkan" });
+    await tekan("Rp 100.000");
+    await u.type(screen.getByLabelText("Alasan batal pembayaran"), "salah transfer");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembayaran" }));
+    await setujuiPemilik(u);
+    await waitFor(() => expect(mulai).toBe(true));
+    const lepas = async () => {
+      await act(async () => { buka(); await new Promise((r) => setTimeout(r, 50)); });
+      expect(terjawab).toBe(true);
+    };
+    return { kirim, tekan, lepas, idBayar };
+  }
+
+  for (const [siapa, teks, jumlah] of [["another payment", "Rp 70.000", 70_000], ["the same payment, pressed again", "Rp 100.000", 100_000]] as const)
+    it(`a late read of the bills does not replace the cancellation form opened meanwhile for ${siapa}`, async () => {
+      const u = userEvent.setup();
+      const { kirim, tekan, lepas, idBayar } = await batalTertahan(u);
+      await tekan(teks);
+      await u.type(screen.getByLabelText("Alasan batal pembayaran"), "dobel bayar");
+      await lepas();
+      expect(screen.queryByRole("region", { name: "Tarik pembayaran" })).toBeNull();
+      expect(screen.queryByText(/PEMBAYARAN_SUDAH_DIPINDAH/)).toBeNull();
+      const form = screen.getByRole("region", { name: "Batalkan pembayaran" });
+      expect(form.textContent).toContain(`Alasan membatalkan pembayaran ${teks}`);
+      expect((within(form).getByLabelText("Alasan batal pembayaran") as HTMLInputElement).value).toBe("dobel bayar");
+      // what the owner confirms is the payment of the form that was last asked for
+      await u.click(within(form).getByRole("button", { name: "Batalkan pembayaran" }));
+      expect((await screen.findByRole("dialog", { name: "Persetujuan" })).textContent).toContain(`Pembayaran ${teks}`);
+      await setujuiPemilik(u);
+      expect(await screen.findByText(`Pembayaran ${teks} dibatalkan`)).toBeTruthy();
+      expect(kirim).toEqual([{ bayar: idBayar.get(100_000), alasan: "salah transfer" }, { bayar: idBayar.get(jumlah), alasan: "dobel bayar" }]);
+    });
+
+  it("a late read of the bills opens no tarik form after another supplier was opened and this one again", async () => {
+    const u = userEvent.setup();
+    const { lepas } = await batalTertahan(u);
+    const buka = screen.getByRole("button", { name: "Buka Toko Contoh Bangunan" }) as HTMLButtonElement;
+    await waitFor(() => expect(buka.disabled).toBe(false));
+    await u.click(buka);
+    await screen.findByTestId("sisa-INV-BGN-465");
+    await u.click(screen.getByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await screen.findByTestId("sisa-INV-LAM-464");
+    await lepas();
+    expect(screen.queryByRole("region", { name: "Tarik pembayaran" })).toBeNull();
+  });
+
+  it("the tarik form still opens when nothing else was pressed while the bills were being read, and names its payment", async () => {
+    const u = userEvent.setup();
+    const { lepas } = await batalTertahan(u);
+    await lepas();
+    expect((await screen.findByRole("region", { name: "Tarik pembayaran" })).textContent).toContain("Tentukan dari tagihan mana Rp 100.000 ditarik kembali");
+  });
+
   it("a senior's unreadable amount is refused before the owner is asked: what is approved is what the box says", async () => {
     const u = userEvent.setup();
     const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
@@ -1197,6 +1289,25 @@ describe("[rev 3.56] Pembelian baru: an unreadable amount is never replaced by t
       await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
       await screen.findByText(/Pembelian INV-LAM-494 disimpan/);
       expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 165_000, [kolom]: 100_000 });
+    });
+
+  for (const label of ["DPP faktur", "PPN faktur"] as const)
+    it(`${label} reports the typing through its callback, whatever the id of the box is`, async () => {
+      const u = userEvent.setup();
+      const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+      await isiPembelian(u, "INV-LAM-497", "1", "1000000");
+      await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+      await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000497");
+      // the box and its label renamed together, as a change of the ids in the code would do
+      const kotak = screen.getByLabelText(label) as HTMLInputElement;
+      kotak.labels![0]!.htmlFor = "id-lain";
+      kotak.id = "id-lain";
+      await tempel(u, label, "100.000,50");
+      await tambahBarang(u, "LEM-0001", 2, "500000");
+      expect([isian(label), merah(label)]).toEqual(["100.000,50", true]);
+      await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+      await screen.findByText(/MUATAN_TIDAK_VALID/);
+      expect(jumlahSimpan(a, "simpan_pembelian")).toBe(0);
     });
 
   it("a senior's unreadable amount is refused before the owner is asked: what is approved is what the box says", async () => {

@@ -240,11 +240,10 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
 
   const ubah = (p: Partial<FormBeli>) => { setF((x) => ({ ...x, ...p })); setTolak(null); };
   /** [rev 3.56] The user changed DPP or PPN of the faktur, readable or not: that figure stops following the lines, as it is shown now. A readable
-   *  text was already taken by IsianFaktur's `ubah`; this is for the text it does not hand up. */
-  const ketikFaktur = (idKotak: string) => {
-    const k = idKotak === "dpp-faktur" ? "dpp" : idKotak === "ppn-faktur" ? "ppn" : null;
+   *  text is then taken by IsianFaktur's `ubah`; this is for the text it does not hand up. */
+  const ketikFaktur = (k: "dpp" | "ppn") => {
     const kini = fKini.faktur;
-    if (!k || !kini) return;
+    if (!kini) return;
     setF((x) => (x.faktur && !x.faktur[`${k}Diketik`] ? { ...x, faktur: { ...x.faktur, [k]: kini[k], [`${k}Diketik`]: true } } : x));
   };
   const pilihSupplier = (idS: string) => {
@@ -531,7 +530,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
               // [rev 3.56] DPP and PPN follow the lines until typed (ikutHitungan); the NPWP is only what is typed from the faktur (decision 332)
               onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: 0, ppn: 0, npwp: "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
-            {fKini.faktur ? <div onChange={(e) => ketikFaktur((e.target as HTMLElement).id)}><IsianFaktur nilai={fKini.faktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /></div> : null}
+            {fKini.faktur ? <IsianFaktur nilai={fKini.faktur} ketik={ketikFaktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /> : null}
           </section>
         ) : null}
 

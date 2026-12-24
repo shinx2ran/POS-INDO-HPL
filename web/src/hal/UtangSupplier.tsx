@@ -118,6 +118,9 @@ function IsiUtang() {
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
   const [batal, setBatal] = useState<Batal | null>(null);
+  /** [rev 3.56] counts the presses that start or drop a cancellation (Batalkan on a payment, another supplier opened): a read for the tarik form
+   *  that comes back after a newer press is dropped, so it never replaces the form that was last asked for */
+  const tekanBatal = useRef(0);
   /** The request whose outcome is unknown, if any: while there is one the form and the supplier list are locked and nothing else may be sent. */
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
@@ -193,9 +196,11 @@ function IsiUtang() {
     if (jawaban.kode === "PEMBAYARAN_SUDAH_DIPINDAH" && b) {
       const pid = String(niat.tertahan("batal")?.muatan.persetujuan_id ?? "");
       const dipindah = ((jawaban.rincian?.tagihan ?? []) as { id: string; dipindah_ke: string[] }[]);
+      const ke = tekanBatal.current;
       const s = await baca(() => adapter.tagihanSupplierSemua(toko, b.p.supplierId));
-      // [rev 3.56] another supplier was opened while the bills were being read: this form does not belong under that supplier's heading
-      if (b.p.supplierId !== dipilih.current) return;
+      // [rev 3.56] another supplier was opened while the bills were being read (this form does not belong under that supplier's heading), or
+      // Batalkan was pressed again, for this payment or another
+      if (ke !== tekanBatal.current || b.p.supplierId !== dipilih.current) return;
       const semua = s.ok ? s.nilai : tagihan;
       if (!s.ok) setPesan(s.pesan);
       setBatal({ ...b, tahap: "tarik", pid, tarik: usulTarik(b.p, dipindah, semua), semua });
@@ -320,6 +325,7 @@ function IsiUtang() {
                   setKredit(KREDIT_KOSONG);
                   setTagihan([]);
                   setBayarList([]);
+                  tekanBatal.current++;
                   setBatal(null);
                   setMuat("memuat");
                   setPilih(s.supplierId);
@@ -402,7 +408,7 @@ function IsiUtang() {
                     <td className="text-right">{rupiah(p.jumlah)}</td>
                     <td>{p.referensi ?? ""}</td>
                     <td className="text-xs">{p.alokasi.map((a) => `${tagihan.find((t) => t.tagihanId === (a.pembelianId ?? a.pembagianOngkirId))?.nomor ?? "?"}: ${rupiah(a.jumlah)}`).join("; ")}</td>
-                    <td>{pemilik && p.jenis === "bayar" && !dibalikIds.has(p.id) ? <Tombol varian="bahaya" onClick={() => { setTolak(null); setHasil(null); setBatal({ p, alasan: "", tahap: "alasan", pid: null, tarik: [], semua: [] }); }}>Batalkan</Tombol> : dibalikIds.has(p.id) ? "Dibatalkan" : null}</td>
+                    <td>{pemilik && p.jenis === "bayar" && !dibalikIds.has(p.id) ? <Tombol varian="bahaya" onClick={() => { tekanBatal.current++; setTolak(null); setHasil(null); setBatal({ p, alasan: "", tahap: "alasan", pid: null, tarik: [], semua: [] }); }}>Batalkan</Tombol> : dibalikIds.has(p.id) ? "Dibatalkan" : null}</td>
                   </tr>
                 ))}
               </tbody>
