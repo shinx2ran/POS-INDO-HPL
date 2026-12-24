@@ -21,6 +21,8 @@ type AksiSimpan = "simpan_nota" | "simpan_keranjang" | "simpan_nota_kertas" | "k
 const FEB = new Date("2027-02-02T03:00:00Z");   // both stores sell
 const UID = "uid-kasir-1";
 const SIMPAN: readonly string[] = ["simpan_nota", "simpan_keranjang", "simpan_nota_kertas", "koreksi_nota"];
+const UMUM = "00000000-0000-0000-0000-000000000001";
+const ANDI = "0c0f0000-0000-4000-8000-c00000000001";   // tier tukang and a tempo limit in the CV only
 const DUA_TOKO = "Nota ini dikirim untuk dua toko. Periksa Riwayat toko lain juga.";
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -429,6 +431,165 @@ describe("the cart was changed after 'not found' and then the first send landed"
     expect(layar()).not.toMatch(/Yang tersimpan adalah|dikirim untuk dua toko/);
     expect(catatan()).toEqual([]);
   }, 30_000);
+
+  // [rev 3.56] (k7K-1) store, total and lines are equal, but how it was paid or who bought it was changed after "not found"
+  const BAYAR_LAIN = (daftar: string) => `Yang tersimpan adalah nota sebelum diubah: ${daftar}. Cara bayar atau pelanggan yang diubah sesudahnya BELUM tersimpan. Periksa nota yang tercetak. Bila salah, batalkan nota itu dari Riwayat, lalu masukkan lagi.`;
+  const andi = async (u: U) => {
+    await u.click(screen.getByRole("button", { name: "Ganti" }));
+    await u.type(screen.getByLabelText("Cari pelanggan"), "Andi");
+    await u.click(await screen.findByRole("button", { name: /Pak Andi Tukang/ }));
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang"));
+  };
+  const tekan = (u: U, nama: string) => u.click(screen.getByRole("button", { name: nama }));
+  const transfer = async (u: U) => { await tekan(u, "Transfer"); await u.type(screen.getByLabelText("Referensi transfer"), "TRF-UJI-1"); };
+  /** `buku`: what the books hold afterwards, `total`: of the cart, before and after the change */
+  const bayarLain: Record<string, { daftar: string; buku: string; awal: (u: U) => Promise<void>; ubah: (u: U) => Promise<void> }> = {
+    "Tunai changed to Transfer": { daftar: "TK2-270202-001 Rp 95.000", buku: "Umum: tunai 95000",
+      awal: (u) => tambah(u), ubah: transfer },
+    "Tempo changed to Tunai": { daftar: "INV-270202-001 Rp 178.000", buku: "Pak Andi Tukang: tempo 178000",
+      awal: async (u) => { await tambah(u, "HPL-0001"); await andi(u); await tekan(u, "Tempo"); }, ubah: (u) => tekan(u, "Tunai") },
+    "Umum changed to Pak Andi": { daftar: "TK2-270202-001 Rp 95.000", buku: "Umum: tunai 95000",
+      awal: (u) => tambah(u), ubah: andi },
+    "Tunai + Transfer with another cash part": { daftar: "INV-270202-001 Rp 185.000", buku: "Umum: tunai 50000, transfer 135000",
+      awal: (u) => campur(u, "50000"), ubah: async (u) => { const t = screen.getByLabelText(/^Tunai/); await u.clear(t); await u.type(t, "60000"); await u.tab(); } },
+    "two stores, one of them changed to Transfer": { daftar: "INV-270202-001 Rp 185.000 dan TK2-270202-001 Rp 95.000", buku: "Umum: tunai 185000 | Umum: tunai 95000",
+      awal: async (u) => { await tambah(u, "HPL-0001"); await tambah(u, "CAT-0005", 2); },
+      ubah: async (u) => { await tekan(u, "Transfer Toko Contoh Dua"); await u.type(screen.getByLabelText("Referensi transfer Toko Contoh Dua"), "TRF-UJI-2"); } },
+  };
+  async function campur(u: U, tunai: string) {
+    await tambah(u, "HPL-0001");
+    await tekan(u, "Tunai + Transfer");
+    await u.type(screen.getByLabelText(/^Tunai/), tunai);
+    await u.type(screen.getByLabelText("Referensi transfer"), "TRF-UJI-1");
+    await u.tab();
+  }
+  const siapBayar = () => siap({ buka: async (x) => { x.ubahHarga("CAT-0005", 95_000, undefined, "tukang"); x.aturBayarCampur(CV, true); } });
+  const diBuku = async (a: AdapterPalsu, kunci: string) => (await Promise.all([CV, TOKO2].map((t) => a.notaByKunci(t, kunci)))).flat()
+    .map((n) => `${n.pelanggan_id === UMUM ? "Umum" : n.pembeli.nama}: ${n.pembayaran.map((p) => `${p.metode} ${p.jumlah}`).join(", ")}`).join(" | ");
+
+  it.each(Object.keys(bayarLain).flatMap((x) => [[x, "in the page"], [x, "after a reload"]] as const))("%s, found %s: told that the change is not saved, though store, total and lines are equal", async (apa, di) => {
+    const c = bayarLain[apa]!;
+    const { u, a, s, tiba } = await siapBayar();
+    await c.awal(u);
+    const total = screen.getByTestId("total").textContent;
+    await waitFor(() => expect(mati(tombolProses())).toBe(false));
+    await ragukan(u);
+    await online();
+    await tidakAda(u);
+    await c.ubah(u);
+    expect(screen.getByTestId("total").textContent).toBe(total);
+    await waitFor(() => expect(mati(tombolProses())).toBe(false));
+    if (di === "after a reload") {
+      await ragukan(u);
+      await tiba();
+      await muatUlang(a);
+      await terblokir();
+    } else {
+      await tiba();
+      s.cara = "biasa";
+      await dipakai(u);
+    }
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    await keKasir(u);
+    expect(await diBuku(a, s.kirim[0]!.kunci)).toBe(c.buku);
+    expect(screen.getByText(BAYAR_LAIN(c.daftar))).toBeTruthy();
+    expect(layar()).not.toContain("keranjang sebelum diubah");
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("the quantity AND the payment changed: only the words about the cart, not both", async () => {
+    const { u, tiba } = await siapBayar();
+    await tambah(u);
+    await ragukan(u); await online(); await tidakAda(u);
+    await qty(u, 1, "2");
+    await transfer(u);
+    await tiba();
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    await keKasir(u);
+    expect(layar()).toContain("Yang tersimpan adalah keranjang sebelum diubah: TK2-270202-001 Rp 95.000.");
+    expect(layar()).not.toContain("nota sebelum diubah");
+  }, 30_000);
+
+  it("a Koreksi whose customer was changed: told", async () => {
+    const { u, tiba } = await raguDengan("koreksi_nota");
+    await tidakAda(u);
+    await andi(u);
+    await u.selectOptions(screen.getByLabelText("Tingkat harga"), "standar");
+    await tiba();
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    await keKasir(u);
+    expect(layar()).toContain("Yang tersimpan adalah nota sebelum diubah: TK2-270202-001-K Rp 190.000. Cara bayar atau pelanggan");
+  }, 30_000);
+
+  /** Nothing was changed: Periksa says nothing, whatever way it was paid. (Tunai, two stores, a paper nota and a Koreksi of an ordinary sale: the test above.) */
+  const samaSaja: Record<string, (u: U) => Promise<void>> = {
+    "Tunai with more money than the total": async (u) => { await tambah(u); await u.type(screen.getByLabelText(/^Uang diterima/), "100000"); await u.tab(); },
+    "Transfer with a reference": async (u) => { await tambah(u); await transfer(u); },
+    "Tempo of Pak Andi": bayarLain["Tempo changed to Tunai"]!.awal,
+    "Tunai + Transfer": (u) => campur(u, "50000"),
+    "two stores, Pak Andi, Tempo and Transfer": async (u) => {
+      await tambah(u, "HPL-0001"); await tambah(u, "CAT-0005", 2);
+      await andi(u);
+      await tekan(u, "Tempo CV Contoh Jaya");
+      await tekan(u, "Transfer Toko Contoh Dua");
+      await u.type(screen.getByLabelText("Referensi transfer Toko Contoh Dua"), "TRF-UJI-2");
+    },
+    "a paper nota of Pak Andi on Tempo": async (u) => {
+      await bayarLain["Tempo changed to Tunai"]!.awal(u);
+      await tekan(u, "Nota kertas");
+      await u.type(screen.getByLabelText("Nomor nota kertas"), "PK-502");
+      await u.type(screen.getByLabelText("Tanggal nota kertas"), "2027-02-02");
+    },
+  };
+  it.each(Object.keys(samaSaja).flatMap((x) => [[x, "in the page"], [x, "after a reload"]] as const))("%s, unchanged and found %s: nothing is said", async (apa, di) => {
+    const { u, a, s, tiba } = await siapBayar();
+    await samaSaja[apa]!(u);
+    await waitFor(() => expect(mati(tombolProses())).toBe(false));
+    await u.click(tombolProses());
+    if (apa.startsWith("a paper nota")) await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    await tiba();
+    // a tempo nota paid in part by the time it is found: that row is not a payment of the sale
+    const asli = a.notaByKunci.bind(a);
+    vi.spyOn(a, "notaByKunci").mockImplementation(async (t, k) => (await asli(t, k)).map((n) => (n.pembayaran.some((p) => p.metode === "tempo")
+      ? { ...n, pembayaran: [{ ...n.pembayaran[0]!, id: kunciBaru(), jenis: "pelunasan" as const, metode: "tunai" as const, jumlah: 20_000 }, ...n.pembayaran] } : n)));
+    if (di === "after a reload") await muatUlang(a);
+    else act(() => { window.dispatchEvent(new Event("online")); });
+    await u.click(tombolPeriksa());
+    if (apa.startsWith("a paper nota")) await screen.findByText("Nota kertas PK-502 tersimpan");
+    else { await screen.findByTestId("nomor-nota"); await keKasir(u); }
+    expect(await diBuku(a, s.kirim[0]!.kunci)).not.toBe("");
+    expect(layar()).not.toMatch(/Yang tersimpan adalah|dikirim untuk dua toko/);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it.each(["in the page", "after a reload"])("a Koreksi of a transfer of Pak Andi, the difference paid in cash, unchanged and found %s: nothing is said (its payment is only the difference)", async (di) => {
+    let nomor = "";
+    const { u, a, tiba } = await siap({ awal: "/riwayat", buka: async (x) => {
+      const j = await x.aksiSekali("simpan_nota", CV, kunciBaru(), muatanTunai(await satuanDari(x, CV, "HPL-0001"), "1", 178_000, { pelanggan_id: ANDI, pembayaran: [{ metode: "transfer", jumlah: 178_000, uang_diterima: null, referensi: "TRF-UJI-3" }] }));
+      expect(j.ok, j.kode).toBe(true);
+      nomor = (j.data as { nota: { nomor: string } }).nota.nomor;
+    } });
+    await u.click(await within(await screen.findByRole("table", { name: "Daftar nota" })).findByText(nomor));
+    await u.click(await within(await screen.findByRole("dialog", { name: "Detail nota" })).findByRole("button", { name: "Koreksi nota" }));
+    await waitFor(() => expect(screen.getByTestId("pelanggan").textContent).toBe("Pak Andi Tukang"));
+    await qty(u, 1, "2");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah qty");
+    await tekan(u, "Tunai");
+    await u.click(tombolProses());
+    await setujui(u);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    await tiba();
+    if (di === "after a reload") await muatUlang(a);
+    else await online();
+    await u.click(tombolPeriksa());
+    expect((await screen.findByTestId("nomor-nota")).textContent).toContain(`${nomor}-K`);
+    await keKasir(u);
+    expect(layar()).not.toContain("Yang tersimpan adalah");
+  }, 30_000);
 });
 
 describe("a two-store save that commits between the two reads of Periksa", () => {
@@ -679,6 +840,130 @@ let lepasOpsi: () => void = () => undefined;
 afterEach(() => { lepasOpsi(); });
 const keluarMasukLagi = async (u: U, a: AdapterPalsu) => { await keluarSaja(u); await masuk(a, "kasir"); await cari(); await terblokir(); };
 
+const TUNGGU = "Tunggu sampai nota ini pasti tersimpan atau tidak (tekan Periksa nota ini).";
+const tombolTahan = () => screen.getByRole("button", { name: "Tahan" }) as HTMLButtonElement;
+
+describe("Tahan while the cart's own save is in doubt (k7K-2)", () => {
+  it("after 'not found' it is off and says why; Proses, Periksa and Kosongkan stay on; the cart is sold once, on the same key", async () => {
+    const { u, a, s } = await siap();
+    await tambah(u);
+    expect([mati(tombolTahan()), tombolTahan().title]).toEqual([false, ""]);
+    await ragukan(u); await online(); await tidakAda(u);
+    expect([mati(tombolTahan()), tombolTahan().title]).toEqual([true, TUNGGU]);
+    expect([tombolProses(), tombolPeriksa(), screen.getByRole("button", { name: "Kosongkan" })].map(mati)).toEqual([false, false, false]);
+    await u.click(tombolTahan());
+    expect(screen.queryByRole("dialog", { name: "Nama nota ditahan" })).toBeNull();
+    s.cara = "biasa";
+    await u.click(tombolProses());
+    await screen.findByTestId("nomor-nota");
+    expect(new Set(s.kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(await buku(a)).toEqual([95_000]);
+    await u.click(screen.getByRole("link", { name: /^Kasir/ }));
+    await tambah(u);
+    expect(mati(tombolTahan())).toBe(false);
+  }, 30_000);
+
+  it("the doubt ends with a refusal: the cart can be held again", async () => {
+    const { u, a, s } = await siap();
+    await tambah(u);
+    await ragukan(u); await online(); await tidakAda(u);
+    a.ubahHarga("CAT-0005", 99_000);
+    s.cara = "biasa";
+    await u.click(tombolProses());
+    await waitFor(() => expect(layar()).toMatch(/HARGA_BERUBAH/));
+    expect(catatan()).toEqual([]);
+    await waitFor(() => expect(mati(tombolTahan())).toBe(false));
+    await u.click(tombolTahan());
+    expect(await screen.findByRole("dialog", { name: "Nama nota ditahan" })).toBeTruthy();
+  }, 30_000);
+});
+
+describe("the resend of a Koreksi in doubt is refused, or the Koreksi is given up (k7K-3)", () => {
+  const tolakKirimUlang = async (u: U, a: AdapterPalsu, aksi: AksiSimpan) => {
+    const lama = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, t, kunci, m) => (ak === aksi
+      ? { ok: false, kode: "PERSETUJUAN_KEDALUWARSA", pesan: "", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: {}, peringatan: [] } : lama(ak, t, kunci, m)));
+    await waitFor(() => expect(mati(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(layar()).toContain("PERSETUJUAN_KEDALUWARSA"));
+  };
+  it("a Koreksi: the old nota still stands, and nothing says to enter the sale again", async () => {
+    const { u, a } = await raguDengan("koreksi_nota");
+    await muatUlang(a);
+    await terblokir();
+    await tolakKirimUlang(u, a, "koreksi_nota");
+    expect(screen.getByText("Koreksi tadi ditolak, jadi belum tersimpan. Nota lama tetap berlaku. Ulangi koreksinya dari Riwayat.")).toBeTruthy();
+    expect(layar()).not.toContain("Masukkan lagi penjualannya");
+    expect(await buku(a)).toEqual([95_000]);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("a Koreksi that Periksa does not find: its own words and 'Tidak jadi koreksi', which frees the till", async () => {
+    const { u, a } = await raguDengan("koreksi_nota");
+    await muatUlang(a);
+    await terblokir();
+    expect(screen.queryByRole("button", { name: "Tidak jadi koreksi" })).toBeNull();
+    await u.click(tombolPeriksa());
+    await screen.findByText("Koreksi itu belum tersimpan; nota lama tetap berlaku. Kirim ulang, atau ulangi koreksinya dari Riwayat.");
+    expect(tombolAwal()).toBeNull();
+    expect(layar()).not.toContain("masukkan dari awal");
+    await u.click(screen.getByRole("button", { name: "Tidak jadi koreksi" }));
+    await waitFor(() => expect(catatan()).toEqual([]));
+    expect(mati(await cari())).toBe(false);
+    expect(await buku(a)).toEqual([95_000]);
+  }, 30_000);
+
+  it.each(["simpan_nota", "simpan_keranjang", "simpan_nota_kertas"] as const)("%s keeps today's words", async (aksi) => {
+    const { u, a } = await raguDengan(aksi);
+    await muatUlang(a);
+    await terblokir();
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    expect(tombolAwal()).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Tidak jadi koreksi" })).toBeNull();
+    await tolakKirimUlang(u, a, aksi);
+    expect(screen.getByText("Nota tadi ditolak, jadi belum tersimpan. Masukkan lagi penjualannya.")).toBeTruthy();
+  }, 30_000);
+});
+
+describe("Periksa when the record of the cart is gone (k7K-4)", () => {
+  const LEPAS = "Catatan nota ini sudah dilepas di tab lain. Lihat Riwayat sebelum menekan Proses lagi.";
+  it.each(["before any Periksa", "after a Periksa that found nothing"])("released in another tab and entered again there, %s: told to look in Riwayat, not to press Proses", async (kapan) => {
+    const { u, a, s } = await siap();
+    await tambah(u);
+    await ragukan(u); await online();
+    if (kapan === "before any Periksa") lepasDiTabLain(s.kirim[0]!.kunci);
+    else {
+      // the storage event has not reached this tab yet: the record goes while its books are read
+      await tidakAda(u);
+      const asli = a.notaByKunci.bind(a);
+      vi.spyOn(a, "notaByKunci").mockImplementationOnce(async (t, k) => { const n = await asli(t, k); localStorage.removeItem(`pos:ragu:${UID}:${s.kirim[0]!.kunci}`); return n; });
+    }
+    s.cara = "biasa";
+    const j = await a.aksiSekali("simpan_nota", TOKO2, kunciBaru(), s.kirim[0]!.muatan);
+    expect(j.ok, j.kode).toBe(true);
+    await u.click(tombolPeriksa());
+    await screen.findByText(LEPAS);
+    expect(layar()).not.toContain("Tekan Proses lagi (kunci yang sama)");
+    expect(await buku(a)).toEqual([95_000]);
+    expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+  }, 30_000);
+
+  it("the browser never kept a record (storage full): nothing was released elsewhere, so today's words", async () => {
+    const asli = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith("pos:ragu:")) throw new DOMException("full", "QuotaExceededError");
+      asli.call(this, k, v);
+    });
+    const { u } = await siap();
+    await tambah(u);
+    await ragukan(u); await online();
+    expect(catatan()).toEqual([]);
+    await tidakAda(u);
+    expect(layar()).not.toContain(LEPAS);
+  }, 30_000);
+});
+
 describe("a send that outlives its page or its record (K7-1)", () => {
   it("the cashier signs out and in during a send: the page that was left sends nothing more, and the sale typed again is the only one in the books", async () => {
     const { u, a, x, putuskan } = await kirimMenggantung();
@@ -705,7 +990,8 @@ describe("a send that outlives its page or its record (K7-1)", () => {
     expect(catatan()).toEqual([]);
     expect(await buku(a)).toEqual([]);
     await screen.findByText(/Hasil simpan belum diketahui/);
-    await tidakAda(u);
+    await u.click(tombolPeriksa());
+    await screen.findByText("Catatan nota ini sudah dilepas di tab lain. Lihat Riwayat sebelum menekan Proses lagi.");   // [rev 3.56] (k7K-4)
     await u.click(tombolProses());
     await screen.findByTestId("nomor-nota");
     expect(await buku(a)).toEqual([95_000]);

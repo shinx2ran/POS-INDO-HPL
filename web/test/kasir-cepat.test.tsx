@@ -755,7 +755,8 @@ describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () 
     // [rev 3.56] the request may still land: Periksa stays on offer while its record is there, on a cart that is free again
     expect((screen.getByRole("button", { name: "Periksa nota ini" }) as HTMLButtonElement).disabled).toBe(false);
     await waitFor(() => expect(kos().disabled).toBe(false));
-    expect(tah().disabled).toBe(false);
+    // [rev 3.56] (k7K-2) Tahan is not: a held copy would outlive the sale when that request lands, and be sold again
+    expect([tah().disabled, tah().title]).toEqual([true, CATATAN_TUNGGU]);
     await u.click(kos());
     await waitFor(() => expect(screen.queryAllByTestId("baris-keranjang")).toHaveLength(0));
     expect(saves(a)).toHaveLength(0);
