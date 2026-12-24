@@ -97,21 +97,23 @@ function bukaLaporan(berkas, wajib, jenisLaporan) {
  * [rev 3.56] (n1L-1) The money of one line, where the export has these columns (the per-line ones of KOLOM_UANG in
  * tools/lib/putar-ulang.mjs). Two lines with the same nota, dates, product and quantity are one line twice unless one of
  * these differs: one item at two prices is two lines, a pasted copy is not, whatever its other columns hold.
+ * (n2L-1) Money tells such lines apart only when every one of them has it and it can be read: beside a line whose amount is
+ * no amount to this tool ("Rp 10.000,-"), or whose money cells are all empty, they are one line as often as they stand there.
  */
 const KOLOM_UANG_BARIS = ["harga jual", "gross price", "total diskon/sku"];
 /**
  * A money cell by its value, in whole rupiah: 10000, "10000", "10.000", "Rp 10.000" and 10000.4 are the same amount, and a
- * blank cell or "-" is 0 (a copy pasted as shown writes amounts so). A text that is no amount stays as written.
+ * blank cell or "-" is 0 (a copy pasted as shown writes amounts so). Null for a text that is no amount: it says nothing.
  */
 function nilaiUang(sel) {
-  if (typeof sel === "number") return Number.isFinite(sel) ? String(Math.round(sel)) : "";
+  if (typeof sel === "number") return Number.isFinite(sel) ? String(Math.round(sel)) : null;
   const t = teks(sel).replace(/^rp\.?/i, "").replace(/\s+/g, "");
   if (t === "" || t === "-") return "0";
   let angka;
   if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) angka = t.replace(/\./g, "").replace(",", "."); // 10.000 or 10.000,50
   else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) angka = t.replace(/,/g, ""); // 10,000 or 10,000.50
   else if (/^-?\d+([.,]\d+)?$/.test(t)) angka = t.replace(",", "."); // 10000, 10000,5 or 10000.5
-  else return t.toLowerCase();
+  else return null;
   return String(Math.round(Number(angka)));
 }
 
@@ -127,7 +129,7 @@ const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
  * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so), and
  * `barisBerulang`, the Excel row of every line that is in the file more than once (every cell read of it and its money,
  * KOLOM_UANG_BARIS by value; a blank No Invoice too) -> how many times. A column that is neither says nothing: a copy of a
- * line stays a copy when its Faktur Pajak was filled in later or its amounts were pasted as text.
+ * line stays a copy when its Faktur Pajak was filled in later or its amounts were pasted as text, in a form that is read or not.
  * A row above the headings with a date and a Nama SKU or a QTY is a sale that is not read: a problem.
  * @param {string} berkas
  */
@@ -142,6 +144,8 @@ export function bacaPenjualan(berkas) {
   const garisNota = new Map();
   /** @type {Map<string, number[]>} a No Invoice (or none) and such a line -> its Excel rows */
   const garisSama = new Map();
+  /** @type {{ n: number, invoice: string, dasar: string, uang: string[] | null }[]} every sale row: what is read of it, and its money (null: it says nothing) */
+  const garisBaris = [];
   for (let i = 0; i < j.i; i++) {
     const r = rows[i] ?? [];
     if (![r[k.trx], r[k.input]].some((sel) => waktuToqoo(sel, buku.date1904).ok) || (kosong(r[k.nama]) && kosong(r[k.qty]))) continue;
@@ -159,14 +163,9 @@ export function bacaPenjualan(berkas) {
     const invoice = teks(r[k.inv]);
     // [rev 3.56] (n1L-1) what is read, and the line's money by value: one item on two lines at two prices is no repeat, and a
     // pasted copy is one whatever its other columns hold
-    const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur]),
-      ...kUang.map((c) => nilaiUang(r[c]))]);
-    const kunciGaris = JSON.stringify([invoice, garis]);
-    garisSama.set(kunciGaris, [...(garisSama.get(kunciGaris) ?? []), i + 1]);
-    if (invoice) {
-      const per = garisNota.get(invoice) ?? new Map();
-      garisNota.set(invoice, per.set(garis, (per.get(garis) ?? 0) + 1));
-    }
+    const uang = kUang.map((c) => nilaiUang(r[c]));
+    garisBaris.push({ n: i + 1, invoice, uang: kUang.some((c) => !kosong(r[c])) && !uang.includes(null) ? /** @type {string[]} */ (uang) : null,
+      dasar: JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur])]) });
     if (tanpa) {
       tanpaNama.push({ ...lok, trx: trx.ok ? trx : null, input: input.ok ? input : null, invoice, nama: "", qtyMentah: r[k.qty], retur: teks(r[k.retur]) });
       continue;
@@ -180,6 +179,18 @@ export function bacaPenjualan(berkas) {
       continue;
     }
     baris.push({ ...lok, trx, input, invoice, nama: teks(r[k.nama]), kunci: normNama(r[k.nama]), qtyMentah: r[k.qty] ?? null, retur: teks(r[k.retur]) });
+  }
+  // [rev 3.56] (n2L-1) lines that are the same in what is read: their money tells them apart only when every one of them has
+  // it. A copy pasted without its amounts, or with amounts in a form that is not read, is a copy still
+  const diam = new Set(garisBaris.filter((g) => g.uang === null).map((g) => JSON.stringify([g.invoice, g.dasar])));
+  for (const g of garisBaris) {
+    const garis = g.uang === null || diam.has(JSON.stringify([g.invoice, g.dasar])) ? g.dasar : JSON.stringify([g.dasar, ...g.uang]);
+    const kunciGaris = JSON.stringify([g.invoice, garis]);
+    garisSama.set(kunciGaris, [...(garisSama.get(kunciGaris) ?? []), g.n]);
+    if (g.invoice) {
+      const per = garisNota.get(g.invoice) ?? new Map();
+      garisNota.set(g.invoice, per.set(garis, (per.get(garis) ?? 0) + 1));
+    }
   }
   // Kode Retur/Inv is a nota column: one filled cell marks every line of that No Invoice
   const notaRetur = new Map();

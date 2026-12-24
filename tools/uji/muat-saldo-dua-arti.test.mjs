@@ -581,10 +581,13 @@ describe("[rev 3.56] one item on two lines of a nota at two prices is no pasted 
     "its dates and amounts as text, as shown on the screen": (r) => [`26/11/2026 ${String(r[0]).slice(11)}`, "26/11/2026", ...r.slice(2, 6), "10.000", "33.333,33", null],
     "a net price shown with two decimals": (r) => [...r.slice(0, 7), 33333.33, null],
     "a Faktur Pajak filled in after the first export": (r) => [...r.slice(0, 8), "sudah"],
+    // (n2L-1) an amount in a form this tool does not read, and a copy without its amounts: neither says "another price"
+    "its amounts written Rp 10.000,-": (r) => [...r.slice(0, 6), "Rp 10.000,-", r[7], null],
+    "no amounts at all (pasted without those columns)": (r) => r.slice(0, 6),
   };
   const tempel = (n, salin) => buku([{ nama: "Sheet1", baris: [JP, [...LAIN, 5000, 5000, null], ...asli(n), ...asli(n).map(salin)] }]);
   for (const [nama, salin] of Object.entries(SALIN)) {
-    it(`[rev 3.56] (n1L-1) a pasted copy with ${nama}: three notas stop the load; two are listed and not taken out`, async () => {
+    it(`[rev 3.56] (n1L-1, n2L-1) a pasted copy with ${nama}: three notas stop the load; two are listed and not taken out`, async () => {
       const tiga = await wadah(H(), tempel(3, salin));
       berhenti(tiga);
       assert.match(tiga.laporan, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
