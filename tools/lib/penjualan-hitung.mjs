@@ -1,5 +1,5 @@
 // Count-day sales (spec 4.9 "Count-day sales", decisions 137, 153, 154): reads Toqoo's Laporan Penjualan of
-// the count day (`--penjualan`) and Laporan Stok Aktual (`--stok-toqoo`, its Nama SKU and Satuan only), and
+// the count day (`--penjualan`) and Laporan Stok Aktual (`--stok-toqoo`, its Nama SKU, Satuan and ID/Kode SKU only), and
 // works out, per counted item, the base units sold after the item's reference time (waktu_acuan), so the
 // opening load can take them out. Every line that is not subtracted for a reason the owner must check is
 // listed with its Excel row (`Penjualan!57`); a line that cannot be read stops the run.
@@ -16,6 +16,13 @@ export const LABEL_STOK_TOQOO = "Stok Toqoo";
 
 /** Toqoo's short unit forms (decision 153), applied after the unit as written fails to match. */
 export const PETA_SATUAN = { kpg: "keping", btg: "batang", ktk: "kotak", perktk: "kotak", lbr: "lembar", rol: "roll", klg: "kaleng", klng: "kaleng", mtr: "meter", m: "meter" };
+
+/** [rev 3.56] What Toqoo's Kode Retur/Inv holds for "no return" (normalised): the same list as KATA_KOSONG in tools/lib/putar-ulang.mjs. */
+const RETUR_KOSONG = new Set(["", "-", "0", "n", "no", "false", "tidak", "tidak ada"]);
+/** [rev 3.56] This many notas whose every line is in the file more than once are a pasted file: the load stops. */
+const NOTA_BERULANG_MAKS = 3;
+/** [rev 3.56] The advice for a report that is not one whole export on one sheet. */
+const eksporLagi = (jenisLaporan) => `Ekspor lagi ${jenisLaporan} ${jenisLaporan === "Laporan Penjualan" ? "untuk seluruh periodenya " : ""}dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu`;
 
 /** Nama SKU normalised (decision 137): lower case, trimmed, inner runs of white space made one space. */
 export const normNama = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -68,21 +75,34 @@ function cariJudul(rows, wajib) {
   return null;
 }
 
-/** The first visible sheet that carries the headings; else a thrown reason naming the file and the headings. */
+/** The first visible sheet that carries the headings; else a thrown reason naming the file and the headings.
+ *  [rev 3.56] Any other sheet with a filled cell, visible or hidden, stops the run too: it would not be read. */
 function bukaLaporan(berkas, wajib, jenisLaporan) {
   const buku = bukaBuku(berkas);
   const sembunyi = new Set(buku.lembarTersembunyi());
   for (const nama of buku.namaLembar().filter((n) => !sembunyi.has(n))) {
     const rows = buku.bacaLembar(nama);
     const j = cariJudul(rows, wajib);
-    if (j) return { buku, rows, j };
+    if (!j) continue;
+    const lain = buku.namaLembar().filter((n) => n !== nama && buku.bacaLembar(n).some((r) => (r ?? []).some((sel) => !kosong(sel)))).length;
+    if (lain > 0) {
+      throw new Error(`${jenisLaporan}: berkasnya punya lembar lain yang berisi (${lain} lembar, terlihat atau tersembunyi), dan isinya tidak dibaca. ${eksporLagi(jenisLaporan)}. Tidak ada yang dimuat`);
+    }
+    return { buku, rows, j };
   }
   throw new Error(`${path.basename(berkas)}: bukan ${jenisLaporan} Toqoo: tidak ada baris judul dengan kolom ${wajib.map((w) => `"${w}"`).join(", ")} (huruf besar/kecil tidak dibedakan). Apakah ini berkas yang benar?`);
 }
 
+/** [rev 3.56] A total row's own label, which is no invoice number and no date (as LABEL_TOTAL in tools/lib/putar-ulang.mjs). */
+const LABEL_TOTAL = /^((sub|grand)[ -]?)?(total|jumlah)\b/i;
+const bagiBersama = (a, b) => (b === 0 ? a : bagiBersama(b, a % b));
+
 /**
  * Reads Laporan Penjualan: the lines with a Nama SKU. A line whose Tgl Transaksi or Tgl Input cannot be read stops
  * the run (a problem), since its day or time decides whether it is taken out.
+ * [rev 3.56] The replay tool uses `baris` and `masalah` too, so what was added stands beside them: `tanpaNama`, the rows with a
+ * QTY and a No Invoice or a date but no Nama SKU (`trx` or `input` null when it cannot be read), and `notaBerulang`, the
+ * No Invoice whose every line is in the file a multiple of k >= 2 times -> that k (a pasted nota, or really sold so).
  * @param {string} berkas
  */
 export function bacaPenjualan(berkas) {
@@ -90,12 +110,27 @@ export function bacaPenjualan(berkas) {
   const k = { input: j.kol("tgl input"), trx: j.kol("tgl transaksi"), inv: j.kol("no invoice"), nama: j.kol("nama sku"), qty: j.kol("qty"), retur: j.kol("kode retur/inv") };
   const baris = [];
   const masalah = [];
+  const tanpaNama = [];
+  /** @type {Map<string, Map<string, number>>} No Invoice -> a line, every cell read of it -> how many times */
+  const garisNota = new Map();
   for (let i = j.i + 1; i < rows.length; i++) {
     const r = rows[i] ?? [];
-    if (kosong(r[k.nama])) continue; // blank rows and a total row carry no product
+    const tanpa = kosong(r[k.nama]);
+    // blank rows and a total row carry no product and are no sale
+    if (tanpa && (kosong(r[k.qty]) || [r[k.inv], r[k.trx], r[k.input]].every((sel) => kosong(sel) || LABEL_TOTAL.test(teks(sel))))) continue;
     const lok = { lembar: LABEL_PENJUALAN, baris: i + 1 };
     const trx = waktuToqoo(r[k.trx], buku.date1904);
     const input = waktuToqoo(r[k.input], buku.date1904);
+    const invoice = teks(r[k.inv]);
+    if (invoice) {
+      const garis = JSON.stringify([trx.ok ? trx.tampil : teks(r[k.trx]), input.ok ? input.tampil : teks(r[k.input]), normNama(r[k.nama]), teks(r[k.qty]), teks(r[k.retur])]);
+      const per = garisNota.get(invoice) ?? new Map();
+      garisNota.set(invoice, per.set(garis, (per.get(garis) ?? 0) + 1));
+    }
+    if (tanpa) {
+      tanpaNama.push({ ...lok, trx: trx.ok ? trx : null, input: input.ok ? input : null, invoice, nama: "", qtyMentah: r[k.qty], retur: teks(r[k.retur]) });
+      continue;
+    }
     if (!trx.ok) {
       masalah.push({ kode: "tgl_transaksi_tidak_terbaca", ...lok, skip: false, pesan: `Tgl Transaksi "${teks(r[k.trx])}" tidak terbaca sebagai tanggal` });
       continue;
@@ -104,33 +139,38 @@ export function bacaPenjualan(berkas) {
       masalah.push({ kode: "tgl_input_tidak_terbaca", ...lok, skip: false, pesan: `Tgl Input "${teks(r[k.input])}" tidak terbaca sebagai tanggal dan jam` });
       continue;
     }
-    baris.push({ ...lok, trx, input, invoice: teks(r[k.inv]), nama: teks(r[k.nama]), kunci: normNama(r[k.nama]), qtyMentah: r[k.qty] ?? null, retur: teks(r[k.retur]) });
+    baris.push({ ...lok, trx, input, invoice, nama: teks(r[k.nama]), kunci: normNama(r[k.nama]), qtyMentah: r[k.qty] ?? null, retur: teks(r[k.retur]) });
   }
   // Kode Retur/Inv is a nota column: one filled cell marks every line of that No Invoice
   const notaRetur = new Map();
   for (const b of baris) if (b.retur && b.invoice) notaRetur.set(b.invoice, b.retur);
   for (const b of baris) if (!b.retur && b.invoice && notaRetur.has(b.invoice)) b.retur = notaRetur.get(b.invoice);
-  return { baris, masalah };
+  const notaBerulang = new Map([...garisNota].map(([inv, per]) => /** @type {const} */ ([inv, [...per.values()].reduce(bagiBersama)])).filter(([, kali]) => kali >= 2));
+  return { baris, masalah, tanpaNama, notaBerulang };
 }
 
 /**
- * Reads Laporan Stok Aktual for each product's Satuan, by normalised Nama SKU (ID/Kode SKU is not needed here).
+ * Reads Laporan Stok Aktual for each product's Satuan, by normalised Nama SKU. [rev 3.56] `idSku` of the map: the ID/Kode SKU
+ * values of each name (trimmed and lower case, as barang_toqoo.kode_kunci -> as written); empty when that column is missing.
  * @param {string} berkas
- * @returns {Map<string, Set<string>>} normalised Nama SKU -> the Satuan values written for it (trimmed, lower case)
+ * @returns {Map<string, Set<string>> & { idSku: Map<string, Map<string, string>> }} normalised Nama SKU -> the Satuan values written for it (trimmed, lower case)
  */
 export function bacaStokToqoo(berkas) {
   const { rows, j } = bukaLaporan(berkas, ["nama sku", "satuan"], "Laporan Stok Aktual");
   const kNama = j.kol("nama sku");
   const kSatuan = j.kol("satuan");
+  const kId = j.kol("id/kode sku");
   const peta = new Map();
+  const idSku = new Map();
   for (let i = j.i + 1; i < rows.length; i++) {
     const r = rows[i] ?? [];
     if (kosong(r[kNama])) continue;
     const n = normNama(r[kNama]);
     if (!peta.has(n)) peta.set(n, new Set());
     if (!kosong(r[kSatuan])) peta.get(n).add(normNama(r[kSatuan]));
+    if (kId >= 0 && !kosong(r[kId])) idSku.set(n, (idSku.get(n) ?? new Map()).set(teks(r[kId]).toLowerCase(), teks(r[kId])));
   }
-  return peta;
+  return Object.assign(peta, { idSku });
 }
 
 /** The WIB date of an instant in microseconds. */
@@ -153,10 +193,15 @@ const HARI_SUSULAN = 14;
  * latest time: listed ("sama detik/menit dengan jam hitung"); before the earliest: before; between the earliest and the
  * latest: listed ("antara dua jam hitung"); after the latest: taken out.
  * [rev 3.56] Two stores: a name that also belongs to an item of the other store (`namaLain`) that is not the twin is listed as
- * matching more than one item. In a twin pair (`kembaran`) the sale is taken out at the old stock only: for the other side a sale
- * not typed before its count is listed with the old stock's kode, never taken out.
+ * matching more than one item. In a twin pair (`kembaran`) the sale is taken out at the old stock only, and there only when it was
+ * typed after the old stock's count: for the other side every sale is listed with that condition, never taken out; the old
+ * stock's own load returns the pair's sales typed before its count in `kembarSebelum`. An item that goes by its twin's name
+ * (`pinjam`) takes QTY in its one unit only when the twin has that same one unit.
  * [rev 3.56] A late sheet of an item already loaded (`sudahDimuat`): its sales typed before this count, from HARI_SUSULAN days
- * before the first count day on, are listed as between two count times, as one combined file would list them.
+ * before the first count day on, are listed as between two count times, as one combined file would list them. An item without
+ * an opening layer may have been sold out in the earlier load: with `tambahan` its count-day sales typed before this count are listed too.
+ * [rev 3.56] Listed, never taken out: every row of a nota in `notaBerulang` (NOTA_BERULANG_MAKS of them stop the load), a row of
+ * `tanpaNama`, and a name that Laporan Stok Aktual gives an ID/Kode SKU that is not the item's own or its twin's (`kodeToqoo`).
  * @param {{
  *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string,
  *     presisi?: "detik" | "menit" } }>,  // counted items by barang id
@@ -166,7 +211,11 @@ const HARI_SUSULAN = 14;
  *   namaLain?: { barang_id: string, kode: string, toko: string, nama_toqoo: string }[],           // the other store's items' Toqoo names
  *   kembaran?: Map<string, { id: string, kode: string, toko: string, stokLama: boolean }>,        // barang id -> its twin; stokLama: the twin is the old stock
  *   sudahDimuat?: Set<string>,                                                                    // barang ids with an opening layer (a late sheet)
- *   penjualan: ReturnType<typeof bacaPenjualan>, stokToqoo: Map<string, Set<string>>,
+ *   tambahan?: boolean,                                                                           // a load on top of one that had rows
+ *   kodeToqoo?: Map<string, Set<string>>,                                                         // barang id (both stores) -> its Toqoo IDs (kode_kunci)
+ *   pinjam?: Map<string, unknown>,                                                                // the barang ids that go by their twin's names
+ *   penjualan: Pick<ReturnType<typeof bacaPenjualan>, "baris" | "masalah"> & Partial<ReturnType<typeof bacaPenjualan>>,
+ *   stokToqoo: Map<string, Set<string>> & { idSku?: Map<string, Map<string, string>> },
  * }} o
  */
 export function hitungPenjualan(o) {
@@ -200,6 +249,18 @@ export function hitungPenjualan(o) {
   /** @type {{ lembar: string, baris: number, nama: string, qty: string, invoice: string, sebab: string }[]} */
   const didaftar = [];
   const masalah = [...o.penjualan.masalah];
+  const berulang = o.penjualan.notaBerulang ?? new Map();
+  if (berulang.size >= NOTA_BERULANG_MAKS) {
+    masalah.push({ kode: "nota_berulang", lembar: LABEL_PENJUALAN, baris: null, skip: false,
+      pesan: `ada ${berulang.size} nota yang semua barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. ${eksporLagi("Laporan Penjualan")}` });
+  }
+  // [rev 3.56] a nota is returned when any of its lines holds a code; "-" and the like are none
+  const berkode = (b) => !RETUR_KOSONG.has(normNama(b.retur));
+  const tanpaNama = o.penjualan.tanpaNama ?? [];
+  const notaRetur = new Map([...o.penjualan.baris, ...tanpaNama].filter((b) => b.invoice && berkode(b)).map((b) => /** @type {const} */ ([b.invoice, b.retur])));
+  /** @type {{ lembar: string, baris: number, kode: string, kembar: { kode: string, toko: string } }[]} */
+  const kembarSebelum = [];
+  const isiSatuan = (unit) => [...unit].map(([s, isi]) => `${s} isi ${tampilQty(isi)}`).sort().join(", ") || "tidak ada";
   let sebelum = 0;
   let hariLain = 0;
   /** @type {{ lembar: string, baris: number }[]} */
@@ -216,8 +277,13 @@ export function hitungPenjualan(o) {
       continue;
     }
     if (b.trx.hari > terakhir) setelahHariTerakhir.push({ lembar: b.lembar, baris: b.baris });
-    if (b.retur) {
-      daftar(b, `nota dengan Kode Retur/Inv "${b.retur}"`);
+    const retur = berkode(b) ? b.retur : notaRetur.get(b.invoice);
+    if (retur) {
+      daftar(b, `nota dengan Kode Retur/Inv "${retur}"`);
+      continue;
+    }
+    if (berulang.has(b.invoice)) {
+      daftar(b, `semua baris nota ini ada ${berulang.get(b.invoice)} kali di Laporan Penjualan: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo`);
       continue;
     }
     if (tglInput !== b.trx.hari) {
@@ -246,11 +312,28 @@ export function hitungPenjualan(o) {
     const presisi = h?.acuan.presisi ?? "detik";
     const p = PRESISI[presisi];
     const kembar = o.kembaran?.get(id);
-    if (kembar?.stokLama && !(h && !susulan && masuk / p < (h.acuan.awalUs ?? h.acuan.us) / p)) {
-      // [rev 3.56] old stock first: only the old stock's own load takes this sale out (typed before this item's count: below)
-      daftar(b, keLain.get(b.kunci)?.has(kembar.id)
-        ? `penjualan ini dikurangi di muatan toko ${kembar.toko}, dari stok lama ${kembar.kode} (kembaran ${kode}), bukan di sini. Bila stok lama itu sudah habis terjual, betulkan ${kode} dengan tangan`
-        : `barang ${kode} punya stok lama ${kembar.kode} di toko ${kembar.toko} dengan nama Toqoo lain, jadi penjualan ini tidak dikurangi di toko mana pun. Stok lama dijual lebih dulu: betulkan ${kembar.kode} dengan tangan`);
+    // [rev 3.56] one name on two Toqoo products, one of them not linked to this item: which of the two was sold is not known
+    const idAsing = o.kodeToqoo ? [...(o.stokToqoo.idSku?.get(b.kunci) ?? [])].filter(([x]) => ![id, kembar?.id].some((y) => o.kodeToqoo?.get(y ?? "")?.has(x))) : [];
+    if (idAsing.length > 0) {
+      daftar(b, `Laporan Stok Aktual memuat nama ini dengan ID/Kode SKU yang bukan milik ${kode} (${idAsing.map(([, x]) => x).join(", ")}): mungkin produk lain yang namanya sama`);
+      continue;
+    }
+    const sebelumHitung = h !== undefined && masuk / p < (h.acuan.awalUs ?? h.acuan.us) / p;
+    if (kembar?.stokLama && !(sebelumHitung && susulan)) {
+      // [rev 3.56] old stock first: only the old stock's own load takes this sale out, and only when that item was counted
+      // before it. This load does not know that count's time, so it never says that the sale was taken out
+      const lama = `stok lama ${kembar.kode} di toko ${kembar.toko}`;
+      const samaNama = keLain.get(b.kunci)?.has(kembar.id) ?? false;
+      if (sebelumHitung) {
+        const sebelumnya = `diketik sebelum ${kode} dihitung (${h.acuan.awalTampil ?? h.acuan.tampil}), jadi tidak dikurangi di sini`;
+        daftar(b, samaNama
+          ? `${sebelumnya}. ${kode} punya ${lama}, dan muatan toko itu mengurangi penjualan ini bila ${kembar.kode} dihitung di sana sebelum penjualan ini. Itu benar hanya bila barangnya diambil dari rak stok lama; bila diambil dari rak ${kode}, penjualan ini terpotong dua kali: betulkan ${kembar.kode} dengan tangan`
+          : `${sebelumnya}. ${kode} punya ${lama} dengan nama Toqoo lain, jadi penjualan ini tidak dikurangi di toko mana pun. Itu benar hanya bila barangnya diambil dari rak ${kode}; bila diambil dari rak stok lama yang sudah dihitung, betulkan ${kembar.kode} dengan tangan`);
+      } else {
+        daftar(b, samaNama
+          ? `tidak dikurangi di sini: ${kode} punya ${lama}, dan penjualan ini dikurangi di muatan toko itu hanya bila ${kembar.kode} dihitung di sana sebelum penjualan ini. Bila ${kembar.kode} dihitung sesudahnya atau tidak dihitung, tidak ada muatan yang menguranginya: betulkan hitungannya dengan tangan. Bila ${kembar.kode} sudah habis terjual, betulkan ${kode} dengan tangan`
+          : `barang ${kode} punya ${lama} dengan nama Toqoo lain, jadi penjualan ini tidak dikurangi di toko mana pun. Stok lama dijual lebih dulu: betulkan ${kembar.kode} dengan tangan`);
+      }
       continue;
     }
     if (!h) {
@@ -265,9 +348,16 @@ export function hitungPenjualan(o) {
       daftar(b, `sama ${presisi} dengan jam hitung (${kenaJam[1]})`);
       continue;
     }
+    // [rev 3.56] the old stock's load: the other side of the pair may have been counted before this sale, on its own shelf
+    if (masuk < awal && kembar && !kembar.stokLama) kembarSebelum.push({ lembar: b.lembar, baris: b.baris, kode: /** @type {string} */ (kode), kembar: { kode: kembar.kode, toko: kembar.toko } });
     if (masuk < awal && susulan) {
       // [rev 3.56] after the first count: maybe taken out by that load, maybe sold from this shelf before it was counted
       daftar(b, `antara dua jam hitung (muatan yang sudah ada, jamnya tidak tercatat, dan hitungan susulan ini ${h.acuan.awalTampil ?? h.acuan.tampil})`);
+      continue;
+    }
+    if (masuk < awal && o.tambahan) {
+      // [rev 3.56] no opening layer does not say "never loaded": an earlier load may have sold this item out with this very sale
+      daftar(b, `diketik sebelum hitungan susulan ini (${h.acuan.awalTampil ?? h.acuan.tampil}): bila barang ini ada di muatan sebelumnya, penjualan ini antara dua jam hitung dan mungkin sudah dikurangi di sana`);
       continue;
     }
     if (masuk < awal) {
@@ -285,6 +375,12 @@ export function hitungPenjualan(o) {
     // [rev 3.11] (decision 153 amended) one selling unit: QTY is in that unit, converted by its isi (1 only for the base
     // unit), when Laporan Stok Aktual does not name the product; when it does, its one Satuan must be that unit
     const tertulis = o.stokToqoo.get(b.kunci);
+    const satuanKembar = kembar && o.pinjam?.has(id) ? (o.satuan.get(kembar.id) ?? new Map()) : null;
+    if (satuanKembar && (!tertulis || tertulis.size === 0) && unit.size === 1 && isiSatuan(satuanKembar) !== isiSatuan(unit)) {
+      // [rev 3.56] the name is the twin's, so QTY is in the unit the twin is sold in, which may be another one
+      daftar(b, `Laporan Stok Aktual tidak memberi Satuan untuk nama ini, jadi satuannya tidak diketahui: namanya milik kembarannya ${kembar.kode}, yang satuan jualnya (${isiSatuan(satuanKembar)}) lain dari ${kode} (${isiSatuan(unit)})`);
+      continue;
+    }
     if (unit.size === 1 && (!tertulis || tertulis.size === 0)) isi = [...unit.values()][0];
     else {
       if (!tertulis || tertulis.size === 0) {
@@ -319,8 +415,14 @@ export function hitungPenjualan(o) {
     e.baris.push({ lembar: b.lembar, baris: b.baris, milli });
     dikurangi.set(id, e);
   }
+  // [rev 3.56] a sold line without a name matches no item; both its dates before the first count day: another day's line
+  for (const b of tanpaNama) {
+    if (pertama === null || [b.trx?.hari, b.input?.hari].every((d) => d !== undefined && d < pertama)) hariLain++;
+    else daftar(b, "Nama SKU kosong");
+  }
+  didaftar.sort((a, b) => a.baris - b.baris);
   // a count day on which no line was typed or dated: the export may not cover it (a warning, not a stop)
   const hariAda = new Set(o.penjualan.baris.flatMap((b) => [b.trx.hari, b.input.hari]));
   const hariTanpaBaris = [...hariHitung].filter((d) => !hariAda.has(d)).sort();
-  return { dikurangi, didaftar, masalah, sebelum, hariLain, setelahHariTerakhir, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
+  return { dikurangi, didaftar, masalah, sebelum, hariLain, setelahHariTerakhir, kembarSebelum, hariHitung: [...hariHitung].sort(), hariTanpaBaris };
 }

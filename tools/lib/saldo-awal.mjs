@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UANG_MAKS, biayaSatuan, hariIniWib, milliDariTeks, nilaiBaris, parseQty, parseRupiah, parseTanggal, tambahHari, tampilQty, tampilRupiah, teksQty } from "./angka.mjs";
-import { LABEL_PENJUALAN, hitungPenjualan } from "./penjualan-hitung.mjs";
+import { LABEL_PENJUALAN, hitungPenjualan, waktuToqoo } from "./penjualan-hitung.mjs";
 import { MULAI_JUAL_ASLI } from "./tahap.mjs";
 import { bukaBuku } from "./xlsx.mjs";
 
@@ -22,7 +22,9 @@ export const LEMBAR_PIUTANG = "Piutang awal";
  *  units), and [rev 3.11] (decision 253) the optional "Jam" (the time written on the paper sheet), read only with
  *  the count-day sales, and [rev 3.56] the optional "Tanggal" (JUDUL_TANGGAL: the date the row was counted, for a count
  *  over several days; the rows of a sheet without one were counted on --tanggal-hitung), read with the Jam only; other
- *  columns (name) are not read, but another heading that speaks of a date stops the run.
+ *  columns (name) are not read, but another heading that speaks of a date stops the run, and so does, with the count-day sales,
+ *  a column of dates under any other heading. A visible sheet of another name with the headings "Kode barang" and "Qty" stops
+ *  the run too.
  *  Several sheets of one item are summed. */
 export const AWALAN_LEMBAR_HITUNG = "hitung";
 /** [rev 3.56] The headings of the count date column, as kunciJudul writes them. */
@@ -41,6 +43,11 @@ export const AWALAN_BARIS_TIDAK_DIMUAT = "Jumlah baris yang tidak dimuat di toko
 /** [rev 3.56] The report lines `<this><n>`: sales rows taken out of the count, and those listed for a hand check; only with --penjualan. */
 export const AWALAN_PENJUALAN_DIKURANGI = "Jumlah baris penjualan yang dikurangi dari hitungan: ";
 export const AWALAN_PENJUALAN_TIDAK_DIKURANGI = "Jumlah baris penjualan yang TIDAK dikurangi (periksa dengan tangan): ";
+/** [rev 3.56] The report line `<this><n>`: a pair's sales typed before its old stock was counted (their note stands above it); with
+ *  --penjualan. */
+export const AWALAN_KEMBAR_SEBELUM = "Penjualan barang kembar sebelum stok lamanya dihitung, jumlah baris (cocokkan dengan jam hitung kembarannya): ";
+/** [rev 3.56] The report line `<this><n>`: the visible sheets of the count file that were not read; with --hitung. */
+export const AWALAN_LEMBAR_TIDAK_DIBACA = "Jumlah lembar terlihat yang tidak dibaca di berkas hitungan: ";
 /** [rev 3.56] The exit codes of tools/muat-saldo-awal.mjs that are not 0 (nothing wrong) or 1 (a problem: nothing was loaded),
  *  each with its fixed line. 4: the COMMIT of a real load got no answer. 5: the COMMIT was confirmed, then something failed. */
 export const KELUAR_TIDAK_DIKETAHUI = 4;
@@ -57,6 +64,9 @@ const AWAL_2027 = "2027-01-01";
 const AWALAN_BELUM = "Belum dicek dengan pelanggan saat dimuat";
 /** [rev 3.56] A count row's Tanggal further than this many days from --tanggal-hitung, before or after, is a typing error. */
 const SELISIH_HARI_HITUNG = 14;
+/** [rev 3.56] A sheet with a Jam from MALAM on and one before DINI (seconds of the day) may have been counted past midnight. */
+const MALAM = 18 * 3600;
+const DINI = 6 * 3600;
 /** [rev 3.56] The usual cause of a wrong year, in the owner's words. */
 const SEBAB_TAHUN = "mungkin salah tahun, karena Excel mengisi tahun berjalan bila hanya hari dan bulan yang diketik";
 
@@ -140,7 +150,9 @@ function periksaDaftarBaris(opsi, daftar, barisBerkas, masalah) {
 
 export const sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
-/** The batch's file hash: over the bytes of every file it was read from (spec 4.5: "over the count and the item file"). */
+/** The batch's file hash: over the bytes of the files given. [rev 3.56] For stok that is the count file ALONE (it was the count
+ *  and the item file): the database refuses a hash that the store already loaded for this jenis, and saving the item file again
+ *  must not make a second load of the same count possible. */
 export function hashBerkas(jenis, daftar) {
   const h = crypto.createHash("sha256");
   h.update(`${jenis}\n`);
@@ -205,10 +217,11 @@ function periksaHeader(baris1, harapan, lembar, berkas) {
  * Builds the 'stok' batch from the count (the count file, or an approved opening count's HasilHitungAwal rows) and
  * the item file; with `penjualan`, takes out the count-day sales made after each item's reference time (4.9).
  * `sekarang` is the moment of the run: a count date or time later than it is a problem [rev 3.56]. `sudahDimuat` (with
- * --stok-tambahan) holds the codes of the items that already have an opening layer [rev 3.56].
+ * --stok-tambahan) holds the codes of the items that already have an opening layer, `tambahan` says that an earlier load had
+ * rows [rev 3.56].
  * @param {import("pg").Client} klien
  * @param {{ toko: { id: string, kode: string }, hitung?: string, opname?: Awal[], barang: string,
- *   lanjutTanpa: ReturnType<typeof bacaDaftarBaris>, tanggalHitung?: string, sekarang?: Date, sudahDimuat?: string[],
+ *   lanjutTanpa: ReturnType<typeof bacaDaftarBaris>, tanggalHitung?: string, sekarang?: Date, sudahDimuat?: string[], tambahan?: boolean,
  *   penjualan?: { penjualan: ReturnType<typeof import("./penjualan-hitung.mjs").bacaPenjualan>, stokToqoo: Map<string, Set<string>> } }} o
  */
 export async function siapkanStok(klien, o) {
@@ -219,20 +232,23 @@ export async function siapkanStok(klien, o) {
   /** @type {{ lembar: string, baris: number | null, kode: string, qtyMentah: string | number | null, milli?: bigint, acuan?: Awal["acuan"] }[]} */
   let hitung;
   let lembarDibaca = [];
+  let lembarLain = [];
   if (o.opname) {
     // one row per item, the quantity already exact base units in thousandths (numeric(14,3) text)
     hitung = o.opname.map((h) => ({ lembar: `HasilHitungAwal (${h.kode})`, baris: null, kode: h.kode, qtyMentah: h.qty, milli: milliDariTeks(h.qty), acuan: h.acuan }));
   } else {
-    ({ hitung, lembarDibaca } = bacaHitung(/** @type {string} */ (o.hitung), o.lanjutTanpa, dilewati, masalah));
+    ({ hitung, lembarDibaca, lembarLain } = bacaHitung(/** @type {string} */ (o.hitung), o.lanjutTanpa, dilewati, masalah, o.tanggalHitung));
   }
-  return lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca });
+  return { ...(await lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })), lembarLain };
 }
 
 /**
  * The count file's rows: every visible sheet named Hitung..., columns found by row 1. Per sheet, `tanggal` says what became
  * of its date column [rev 3.56]: "dibaca", "kosong" (no cell filled), "tidak_ada", or "masalah" (its heading is a problem).
+ * [rev 3.56] `lembarLain`: the names of the other visible sheets; one that looks like a count sheet is a problem. With
+ * `tanggalHitung` (the count-day sales) a column of dates that is not read is one too.
  */
-function bacaHitung(berkas, lanjutTanpa, dilewati, masalah) {
+function bacaHitung(berkas, lanjutTanpa, dilewati, masalah, tanggalHitung) {
   const bukuHitung = bukaBuku(berkas);
   const lembarHitung = bukuHitung.namaLembar().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
   const sembunyi = bukuHitung.lembarTersembunyi().filter((n) => norm(n).startsWith(AWALAN_LEMBAR_HITUNG));
@@ -241,6 +257,17 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah) {
   }
   if (lembarHitung.length === 0) {
     throw new Error(`${path.basename(berkas)}: tidak ada lembar yang namanya diawali "Hitung" (lembar hitung: "Hitung", "Hitung 2", ...)`);
+  }
+  // [rev 3.56] a count on a sheet of another name must not be missing unseen
+  const sembunyiSemua = new Set(bukuHitung.lembarTersembunyi());
+  const lembarLain = bukuHitung.namaLembar().filter((n) => !sembunyiSemua.has(n) && !lembarHitung.includes(n));
+  for (const nama of lembarLain) {
+    if (norm(nama) === "petunjuk") continue; // instructions, which may show an example of the headings: named in the report only
+    const mirip = bukuHitung.bacaLembar(nama).slice(0, 30).map((r) => (r ?? []).map(norm)).some((r) => r.some(judulKode) && r.some(judulQty));
+    if (mirip) {
+      masalah.push({ kode: "lembar_hitung_tidak_dibaca", lembar: nama, baris: null, skip: false,
+        pesan: 'lembar ini punya judul "Kode barang" dan "Qty" tetapi tidak dibaca, karena namanya tidak diawali "Hitung". Bila isinya hitungan, ganti nama lembarnya supaya diawali "Hitung"; bila bukan, hapus lembar itu' });
+    }
   }
   /** @type {{ lembar: string, baris: number, kode: string, qtyMentah: string | number | null, jamMentah: string | number | null,
    *   tanggalMentah: string | number | null, date1904: boolean }[]} */
@@ -254,8 +281,8 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah) {
     let isi = 0;
     let adaTanggal = false;
     const judul = (rows[0] ?? []).map(norm);
-    const kKode = judul.findIndex((t) => t === "kode barang" || t === "kode");
-    const kQty = judul.findIndex((t) => t.startsWith("qty"));
+    const kKode = judul.findIndex(judulKode);
+    const kQty = judul.findIndex(judulQty);
     // [rev 3.11] (decision 253) optional: the time written on the paper sheet, read only with --penjualan
     const kJam = judul.findIndex((t) => t === "jam" || t.startsWith("jam "));
     // [rev 3.56] optional: the row's own count date, read only with its Jam. A date column is never passed over: a heading
@@ -274,12 +301,16 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah) {
     if (kKode < 0 || kQty < 0) {
       throw new Error(`${path.basename(berkas)}, lembar "${nama}": baris 1 harus punya kolom "Kode barang" dan "Qty" (ditemukan: ${(rows[0] ?? []).map(teks).filter(Boolean).join(" | ") || "kosong"}). Apakah ini berkas yang benar?`);
     }
+    const dibaca = new Set([kKode, kQty, kJam, ...kolomTanggal, ...kolomLain]);
+    /** [rev 3.56] the columns that are not read and hold a date in a stock row, whatever stands above them */
+    const kolomBertanggal = new Set();
     for (let i = 1; i < rows.length; i++) {
       const rr = rows[i] ?? [];
       if (kTanggal >= 0 && !kosong(rr[kTanggal])) adaTanggal = true; // also on a row without an item (the date once at the top)
       const r = [rr[kKode] ?? null, rr[kQty] ?? null];
       if (kosong(r[0]) && kosong(r[1])) continue;
       isi++;
+      if (tanggalHitung) rr.forEach((sel, c) => !dibaca.has(c) && miripTanggal(sel, tanggalHitung, bukuHitung.date1904) && kolomBertanggal.add(c));
       barisBerkas.push({ lembar: nama, baris: i + 1 });
       if (lanjutTanpa.ada(nama, i + 1)) {
         dilewati.push({ lembar: nama, baris: i + 1, alasan: "--lanjut-tanpa" });
@@ -288,11 +319,41 @@ function bacaHitung(berkas, lanjutTanpa, dilewati, masalah) {
       hitung.push({ lembar: nama, baris: i + 1, kode: teks(r[0]), qtyMentah: r[1] ?? null, jamMentah: kJam >= 0 ? (rr[kJam] ?? null) : null,
         tanggalMentah: kTanggal >= 0 ? (rr[kTanggal] ?? null) : null, date1904: bukuHitung.date1904 });
     }
+    for (const c of [...kolomBertanggal].sort((x, y) => x - y)) {
+      judulSalah(`Kolom ${hurufKolom(c)} tidak dibaca, padahal berisi tanggal di baris barang. Bila isinya tanggal barang dihitung, tulis judul Tanggal di baris 1 kolom itu; bila bukan, hapus kolom itu`);
+    }
     lembarDibaca.push({ nama, baris: isi,
-      tanggal: kTanggal >= 0 ? (adaTanggal ? "dibaca" : "kosong") : kolomTanggal.length + kolomLain.length > 0 ? "masalah" : "tidak_ada" });
+      tanggal: kTanggal >= 0 ? (adaTanggal ? "dibaca" : "kosong") : kolomTanggal.length + kolomLain.length + kolomBertanggal.size > 0 ? "masalah" : "tidak_ada" });
   }
   periksaDaftarBaris("--lanjut-tanpa", lanjutTanpa, barisBerkas, masalah);
-  return { hitung, lembarDibaca };
+  return { hitung, lembarDibaca, lembarLain };
+}
+
+/** The headings of the count sheet's two needed columns, as `norm` writes them. */
+const judulKode = (t) => t === "kode barang" || t === "kode";
+const judulQty = (t) => t.startsWith("qty");
+
+/**
+ * [rev 3.56] Whether a cell looks like a count date: a date written as text, or a number that is an Excel date within
+ * SELISIH_HARI_HITUNG days of --tanggal-hitung. The file reader gives a date cell as its bare number, so the usual slip (the
+ * right day in the wrong year, SEBAB_TAHUN) is looked for a year before and a year after as well.
+ */
+function miripTanggal(sel, tanggalHitung, date1904) {
+  if (typeof sel === "string") return waktuToqoo(sel).ok;
+  const t = parseTanggal(sel, date1904);
+  if (!t.ok) return false;
+  const tahun = Number(tanggalHitung.slice(0, 4));
+  return [tahun - 1, tahun, tahun + 1].map((y) => `${y}${tanggalHitung.slice(4)}`)
+    .some((h) => t.iso >= tambahHari(h, -SELISIH_HARI_HITUNG) && t.iso <= tambahHari(h, SELISIH_HARI_HITUNG));
+}
+
+/** [rev 3.56] The rows before DINI of each sheet without a date that also has a row from MALAM on (`lewatMalam`, a question). */
+function tandaiLewatMalam(lembarDibaca, hitung) {
+  for (const l of lembarDibaca) {
+    if (l.tanggal !== "tidak_ada" && l.tanggal !== "kosong") continue;
+    const jam = hitung.filter((h) => h.lembar === l.nama && !kosong(h.jamMentah)).map((h) => ({ lembar: h.lembar, baris: h.baris, j: parseJam(h.jamMentah) })).filter((x) => x.j.ok);
+    if (jam.some((x) => x.j.detik >= MALAM)) l.lewatMalam = jam.filter((x) => x.j.detik < DINI);
+  }
 }
 
 /**
@@ -332,13 +393,15 @@ function periksaKolomTanggal(lembarDibaca, hitung, tanggalHitung, masalah) {
  * @returns {Promise<{ namaToqoo: { barang_id: string, kode: string, nama_toqoo: string }[],
  *   namaLain: { barang_id: string, kode: string, toko: string, nama_toqoo: string }[],
  *   kembaran: Map<string, { id: string, kode: string, toko: string, stokLama: boolean }>,
- *   pinjam: Map<string, { kode: string, toko: string }> }>} `kembaran`: this store's items -> their twin, for pairs whose old
- *   stock (the item with kembaran_id) is active; `stokLama`: that twin is the old stock; `pinjam`: whose names an item borrowed
+ *   pinjam: Map<string, { kode: string, toko: string }>, kodeToqoo: Map<string, Set<string>> }>} `kembaran`: this store's items -> their twin, for pairs whose old
+ *   stock (the item with kembaran_id) is active; `stokLama`: that twin is the old stock; `pinjam`: whose names an item borrowed;
+ *   `kodeToqoo`: the Toqoo IDs (kode_kunci) of every item of both stores [rev 3.56]
  */
 export async function bacaNamaToqoo(klien, tokoId) {
   const r = await klien.query(
     `SELECT b.id, b.kode, b.aktif, b.kembaran_id, t.kode AS toko, (b.toko_id = $1) AS toko_ini,
-            ARRAY(SELECT bt.nama_toqoo FROM barang_toqoo bt WHERE bt.barang_id = b.id AND btrim(bt.nama_toqoo) <> '') AS nama
+            ARRAY(SELECT bt.nama_toqoo FROM barang_toqoo bt WHERE bt.barang_id = b.id AND btrim(bt.nama_toqoo) <> '') AS nama,
+            ARRAY(SELECT bt.kode_kunci FROM barang_toqoo bt WHERE bt.barang_id = b.id) AS id_toqoo
        FROM barang b JOIN toko t ON t.id = b.toko_id ORDER BY b.kode`, [tokoId]);
   const perId = new Map(r.rows.map((b) => [b.id, b]));
   const pasangan = new Map();
@@ -347,7 +410,7 @@ export async function bacaNamaToqoo(klien, tokoId) {
     pasangan.set(x.id, { b: perId.get(x.kembaran_id), stokLama: false });
     pasangan.set(x.kembaran_id, { b: x, stokLama: true });
   }
-  const hasil = { namaToqoo: [], namaLain: [], kembaran: new Map(), pinjam: new Map() };
+  const hasil = { namaToqoo: [], namaLain: [], kembaran: new Map(), pinjam: new Map(), kodeToqoo: new Map(r.rows.map((b) => [b.id, new Set(b.id_toqoo)])) };
   for (const b of r.rows) {
     const p = pasangan.get(b.id);
     const pinjam = b.nama.length === 0 && b.aktif && p?.b.aktif && p.b.nama.length > 0;
@@ -398,7 +461,10 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
   // [rev 3.56] the run's own moment (WIB): no count can be dated after it
   const sekarang = o.sekarang ?? new Date();
   const hariIni = hariIniWib(sekarang);
-  if (o.tanggalHitung) periksaKolomTanggal(lembarDibaca, hitung, o.tanggalHitung, masalah);
+  if (o.tanggalHitung) {
+    periksaKolomTanggal(lembarDibaca, hitung, o.tanggalHitung, masalah);
+    tandaiLewatMalam(lembarDibaca, hitung);
+  }
   const tanggalHitungNanti = o.tanggalHitung !== undefined && o.tanggalHitung > hariIni;
   if (tanggalHitungNanti) {
     masalah.push({ kode: "tanggal_hitung_belum_terjadi", lembar: "--tanggal-hitung", baris: null, skip: false,
@@ -479,9 +545,10 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
   // 4a. the count-day sales (4.9): sold after the item was counted, so not on the shelf at the load
   let penjualan = null;
   if (o.penjualan) {
-    const { namaToqoo, namaLain, kembaran, pinjam } = await bacaNamaToqoo(klien, o.toko.id);
+    const { namaToqoo, namaLain, kembaran, pinjam, kodeToqoo } = await bacaNamaToqoo(klien, o.toko.id);
     const rs = await klien.query(
-      `SELECT s.barang_id, b.kode, s.satuan, s.isi::text AS isi FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.toko_id = $1`, [o.toko.id]);
+      `SELECT s.barang_id, b.kode, s.satuan, s.isi::text AS isi FROM satuan_jual s JOIN barang b ON b.id = s.barang_id WHERE b.toko_id = $1 OR b.id = ANY($2::uuid[])`,
+      [o.toko.id, [...pinjam.keys()].map((id) => kembaran.get(id)?.id)]); // [rev 3.56] and the units of a twin whose name is borrowed
     const satuanToko = new Map();
     const kodeBarang = new Map(namaToqoo.map((x) => [x.barang_id, x.kode]));
     for (const u of rs.rows) {
@@ -492,7 +559,7 @@ async function lanjutStok(klien, o, { masalah, dilewati, hitung, lembarDibaca })
     const dihitung = new Map([...perBarang].filter(([, e]) => e.acuan).map(([id, e]) => [id, { kode: e.barang.kode, acuan: /** @type {Awal["acuan"]} */ (e.acuan) }]));
     const lapisanAda = o.sudahDimuat && new Set(o.sudahDimuat);
     const sudahDimuat = lapisanAda && new Set([...perBarang].filter(([, e]) => lapisanAda.has(e.barang.kode)).map(([id]) => id));
-    penjualan = { ...hitungPenjualan({ hitung: dihitung, namaToqoo, namaLain, kembaran, sudahDimuat, satuan: satuanToko, kodeBarang, penjualan: o.penjualan.penjualan, stokToqoo: o.penjualan.stokToqoo }),
+    penjualan = { ...hitungPenjualan({ hitung: dihitung, namaToqoo, namaLain, kembaran, pinjam, kodeToqoo, sudahDimuat, tambahan: o.tambahan, satuan: satuanToko, kodeBarang, penjualan: o.penjualan.penjualan, stokToqoo: o.penjualan.stokToqoo }),
       namaKembaran: [...perBarang].filter(([id]) => pinjam.has(id)).map(([id, e]) => ({ kode: e.barang.kode, dari: pinjam.get(id) })).sort((x, y) => (x.kode < y.kode ? -1 : 1)) };
     masalah.push(...penjualan.masalah);
     for (const [id, e] of perBarang) {
@@ -982,6 +1049,7 @@ export function uraikanTolakan(j, peta) {
       break;
     case "BARANG_TOKO_LAIN":
     case "PELANGGAN_TIDAK_DITEMUKAN":
+    case "PELANGGAN_NONAKTIF": // [rev 3.56]
       (r.baris ?? []).forEach((n, i) => hasil.push(`  ${baris([n])}: kode "${(r.kode ?? [])[i] ?? "?"}"`));
       break;
     case "BATCH_SUDAH_DIMUAT":

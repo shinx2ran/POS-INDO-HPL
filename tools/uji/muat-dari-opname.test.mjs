@@ -85,8 +85,8 @@ function laporanPenjualan(lines) {
   });
   return buatXlsx([{ nama: "Sheet1", baris: [["Laporan Penjualan (uji)"], [], KOLOM_PENJUALAN, ...baris] }]);
 }
-/** Laporan Stok Aktual: [[nama, satuan], ...] from row 2. */
-const laporanStok = (rows) => buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan", "Stok"], ...rows.map(([n, s], i) => [`TQ-X${i}`, n, s, 99])] }]);
+/** Laporan Stok Aktual: [[nama, satuan, kode of the item with that Toqoo ID], ...] from row 2. */
+const laporanStok = (rows) => buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan", "Stok"], ...rows.map(([n, s, kode]) => [`TQ-${kode}`, n, s, 99])] }]);
 
 let db;
 let k;
@@ -127,7 +127,7 @@ const HARGA = [["OPN-PLF", "dus", 15, 300000], ["OPN-LEM", "dus", 12, 120000], [
   ["OPN-PAGI", "lembar", 1, 7000], ["OPN-AMB1", "buah", 1, 3000], ["OPN-AMB2", "buah", 1, 3000], ["OPN-NOL", "buah", 1, 1000]];
 // Laporan Stok Aktual: PLF in "btg" (map -> batang), LEM "Dus" (as written), EDG "pcs" (no unit of the item); SKR missing (one unit:
 // base units anyway); the name of OPN-PLF also appears twice with the same unit (one Satuan).
-const STOK = [["Plafon PVC Uji", "btg"], ["plafon pvc  uji", "BTG"], ["Lem Kuning Uji", "Dus"], ["Edging Uji", "pcs"], ["Stiker Pagi Uji", "lbr"]];
+const STOK = [["Plafon PVC Uji", "btg", "OPN-PLF"], ["plafon pvc  uji", "BTG", "OPN-PLF"], ["Lem Kuning Uji", "Dus", "OPN-LEM"], ["Edging Uji", "pcs", "OPN-EDG"], ["Stiker Pagi Uji", "lbr", "OPN-PAGI"]];
 const D1 = "2026-11-28";
 const D0 = "2026-11-26";
 // The sales of D (Excel rows from 4). Hand-worked outcome:
@@ -583,7 +583,7 @@ describe("[rev 3.11] (decisions 153, 254) a count over two WIB days, and an item
       [serialWaktu(D, "10:00"), serial(D), "I4", "Papan Batang Uji", 2, null],
       [serialWaktu(D, "10:00"), serial(D), "I5", "Baut Kotak Uji", 1, null],
       [serialWaktu(D, "10:00"), serial(D), "I6", "Engsel Uji", 1, null]] }]));
-    const st = berkas("stok-dua-hari.xlsx", laporanStok([["Papan Dus Uji", "dus"], ["Papan Batang Uji", "btg"], ["Baut Kotak Uji", "ktk"]]));
+    const st = berkas("stok-dua-hari.xlsx", laporanStok([["Papan Dus Uji", "dus", "RV-DUS"], ["Papan Batang Uji", "btg", "RV-BTG"], ["Baut Kotak Uji", "ktk", "RV-KTK"]]));
     const brg = berkas("barang-dua-hari.xlsx", berkasBarang([["RV-A", "buah", 1, 1000], ["RV-C", "buah", 1, 1000], ["RV-DUS", "dus", 12, 120000],
       ["RV-BTG", "dus", 12, 120000], ["RV-KTK", "kotak", 12, 12000], ["RV-ABS", "dus", 6, 6000]]));
     h = jalankanAlat("tools/muat-saldo-awal.mjs", ["stok", "--toko", "CV", "--dari-opname", op, "--barang", brg, "--penjualan", jual, "--stok-toqoo", st,

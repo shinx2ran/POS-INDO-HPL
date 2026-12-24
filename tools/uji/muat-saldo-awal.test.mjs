@@ -64,7 +64,9 @@ describe("stok: dry run by default, then the real load", () => {
     assert.match(h.keluar, /SIMULASI \(dry run\): tidak ada yang ditulis/);
     assert.match(h.keluar, /Barang yang akan dimuat: 3 .*Jumlah total \(satuan dasar\): 52,5/);
     assert.match(h.keluar, /Rp 874\.995/);
-    assert.match(h.keluar, /Lembar dibaca: Hitung \(5 baris\), Hitung rak 2 \(1 baris\)/); // the Petunjuk sheet is not read, and says so by its absence
+    assert.match(h.keluar, /Lembar dibaca: Hitung \(5 baris\), Hitung rak 2 \(1 baris\)/);
+    assert.match(h.keluar, /\nLembar terlihat yang TIDAK dibaca: "Petunjuk"\n/);
+    assert.ok(h.keluar.includes(`\n${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}1\n`), h.keluar);
     assert.match(h.keluar, /Dihitung 0, tidak dimuat \(1\): UJI-NOL/);
     assert.match(h.keluar, /jumlah_baris 3, total_nilai 874995, berkas_sha256 [0-9a-f]{64}/);
     assert.match(h.keluar, /akan menerima batch UJI-STOK-1: 3 baris, total nilai Rp 874\.995, total jumlah 52,5/);
@@ -122,6 +124,23 @@ describe("stok: dry run by default, then the real load", () => {
     const d = muat("stok", ["--toko", "CV", "--hitung", lain, "--barang", barang, "--nomor-batch", "UJI-STOK-1", "--muat", "--stok-tambahan"]);
     assert.equal(d.status, 1);
     assert.match(d.keluar, /Nomor batch UJI-STOK-1 \(jenis stok\) sudah dimuat/);
+  });
+
+  it("the same count file with a re-saved item file (a cost changed) is refused, also with --stok-tambahan: its hash is of the count alone", async () => {
+    const awal = await jejak();
+    const barang2 = berkas("b1-simpan-ulang.xlsx", berkasBarang([["UJI-PLF", "dus", 15, 300001], ["UJI-LEM", "dus", 12, 100000], ["UJI-EDG", "rol", 50, 1000000], ["UJI-NOL", "kotak", 1, 5000]]));
+    for (const extra of [[], ["--muat"]]) {
+      const h = muat("stok", ["--toko", "CV", "--hitung", hitung, "--barang", barang2, "--nomor-batch", "UJI-STOK-8", "--stok-tambahan", ...extra]);
+      assert.deepEqual(await stokBarang("UJI-PLF"), [{ qty: "25.000", biaya: "20000" }], "the same count was loaded a second time");
+      assert.equal(h.status, 1, h.semua);
+      assert.match(h.keluar, /Berkas yang sama sudah dimuat sebagai batch UJI-STOK-1 \(jenis stok\)\. Berkas tidak dimuat dua kali\./);
+    }
+    const sesudah = await jejak();
+    assert.deepEqual([sesudah.batch_saldo_awal, sesudah.lapisan_stok], [awal.batch_saldo_awal, awal.lapisan_stok]);
+    // the workbook with a really new sheet and without the loaded ones is another count file: accepted
+    const susulan = berkas("h1-susulan.xlsx", berkasHitung([{ nama: "Hitung susulan", baris: [["UJI-NOL", 6]] }]));
+    const s = muat("stok", ["--toko", "CV", "--hitung", susulan, "--barang", barang2, "--stok-tambahan"]);
+    assert.equal(s.status, 0, s.semua);
   });
 
   it("a re-saved count file (new hash, new batch number) is stopped: the store already has an opening stock load; nothing is written", async () => {
@@ -272,6 +291,36 @@ describe("stok: money in every spelling, Harga modal 0, and the rows that stop t
     const t2 = muat("stok", ["--toko", "TOKO2", "--hitung", hitung, "--barang", barang, "--muat"]);
     assert.equal(t2.status, 0, t2.semua);
     assert.deepEqual(await stokBarang("UJI-T2"), [{ qty: "7.000", biaya: "25000" }]);
+  });
+});
+
+describe("[rev 3.56] visible sheets of the count workbook that are not read", () => {
+  const HITUNG = { nama: "Hitung", baris: [HEADER_HITUNG, ["UJI-TNP", null, 10]] };
+  let barang;
+  const jalan = (lembar, opsi) => muat("stok", ["--toko", "CV", "--hitung", berkas("h-lembar.xlsx", buatXlsx(lembar, opsi)), "--barang", barang, "--stok-tambahan"]);
+  before(() => {
+    barang = berkas("b-lembar.xlsx", berkasBarang([["UJI-TNP", "kotak", 1, 1000], ["UJI-LEM", "dus", 12, 100000]]));
+  });
+
+  it("one with the headings Kode barang and Qty stops the load: 7 counted there would be missing", () => {
+    for (const judul of [["Kode barang", "Nama barang", "Qty (satuan dasar)"], ["KODE", "qty"]]) {
+      const h = jalan([HITUNG, { nama: "Lembar Hitung 2", baris: [["Rak belakang"], [], judul, ["UJI-LEM", 7, 7]] }]);
+      assert.equal(h.status, 1, `the sheet was left out and nothing said so\n${h.keluar}`);
+      assert.ok(h.keluar.includes("\n  Lembar Hitung 2: lembar ini punya judul \"Kode barang\" dan \"Qty\" tetapi tidak dibaca, karena namanya tidak diawali \"Hitung\". Bila isinya hitungan, ganti nama lembarnya supaya diawali \"Hitung\"; bila bukan, hapus lembar itu\n"), h.keluar);
+      assert.match(h.keluar, /\nTidak ada panggilan ke database untuk memuat\./);
+    }
+  });
+
+  it("the sheets of the owner's own templates are named and never stop it; without another sheet the line says 0", () => {
+    const templat = [{ nama: "Petunjuk", baris: [["Kode barang", "Qty", "contoh"]] }, { nama: "Barang", baris: [["Kode barang", "Nama barang"], ["UJI-TNP", "x"]] },
+      { nama: "Satuan & Harga", baris: [["Kode barang", "Satuan jual", "Isi (berapa satuan dasar)"]] }, { nama: "Supplier", baris: [["Kode supplier"]] }, { nama: "Utang lama", baris: [["Kode supplier"]] },
+      { nama: "Daftar", baris: [] }, { nama: "Pelanggan", baris: [["Kode pelanggan"]] }, { nama: "Piutang awal", baris: [["Kode pelanggan"]] }];
+    const h = jalan([HITUNG, ...templat, { nama: "Rahasia", baris: [["x"]] }], { sembunyi: { Rahasia: "hidden" } });
+    assert.equal(h.status, 0, h.semua);
+    assert.ok(h.keluar.includes(`\nLembar terlihat yang TIDAK dibaca: ${templat.map((l) => `"${l.nama}"`).join(", ")}\n${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}8\n`), h.keluar);
+    const satu = jalan([HITUNG]);
+    assert.ok(satu.keluar.includes(`\n${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}0\n`), satu.keluar);
+    assert.doesNotMatch(satu.keluar, /Lembar terlihat yang TIDAK dibaca:/);
   });
 });
 
@@ -548,6 +597,17 @@ describe("refusals of the database are shown in Indonesian with the Excel rows",
     assert.equal(h.status, 1);
     assert.match(h.keluar, /DITOLAK database: BARIS_TIDAK_VALID/);
     assert.match(h.keluar, /Tanggal muatan 2099-01-01 lebih akhir dari hari ini di database/);
+  });
+
+  it("[rev 3.56] a debt of a customer who is switched off: the refusal names the sheet row and the code, nothing is loaded", async () => {
+    const awal = await jejak();
+    const p = (await aksiPada(k, TOKO_ID.CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: null, kode: "PLG-LIBUR", nama: "Pelanggan Uji Libur", jenis: "langganan", orang_badan: "orang_pribadi" } })).data.pelanggan;
+    await aksiPada(k, TOKO_ID.CV, "simpan_pelanggan", { versi: 1, pelanggan: { id: p.id, aktif: false } });
+    const f = berkas("p-libur.xlsx", berkasPiutang([["PLG-F", "CV", "L-1", "2026-11-01", null, 5000, "Ya", null], ["PLG-LIBUR", "CV", "L-2", "2026-11-02", null, 7000, "Ya", null]]));
+    const h = muat("piutang_awal", ["--toko", "CV", "--pelanggan", f, "--muat"]);
+    assert.equal(h.status, 1, h.semua);
+    assert.ok(h.keluar.includes("\nDITOLAK database: PELANGGAN_NONAKTIF - Pelanggan tidak aktif\n  Piutang awal!3: kode \"PLG-LIBUR\"\n"), h.keluar);
+    assert.equal((await jejak()).piutang_awal, awal.piutang_awal);
   });
 
   it("uraikanTolakan turns payload row numbers into sheet rows", () => {

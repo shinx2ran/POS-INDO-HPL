@@ -1,8 +1,10 @@
 // tools/lib/penjualan-hitung.mjs hitungPenjualan on its own (spec 4.9 "Count-day sales", decision 254): which WIB days
-// are count days, and which count days have no line in Laporan Penjualan. Invented items and names; times are WIB.
+// are count days, and which count days have no line in Laporan Penjualan; and the reading of Toqoo's two reports [rev 3.56].
+// Invented items and names; times are WIB.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hitungPenjualan } from "../lib/penjualan-hitung.mjs";
+import { bacaPenjualan, bacaStokToqoo, hitungPenjualan } from "../lib/penjualan-hitung.mjs";
+import { buatXlsx, folderSementara, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
 /** An instant in microseconds from WIB wall-clock text "YYYY-MM-DDTHH:MM:SS". */
 const us = (wib) => BigInt(Date.parse(`${wib}+07:00`)) * 1000n;
@@ -124,5 +126,144 @@ describe("[rev 3.56] (decision 154 amended) a line typed late whose two dates ar
     assert.deepEqual(r.didaftar.map((d) => d.baris), [2, 3, 4, 5, 6]);
     for (const d of r.didaftar) assert.match(d.sebab, /^diinput belakangan/);
     assert.equal(r.dikurangi.size, 0);
+  });
+});
+
+// ------------------------------------------------------------------------------- Toqoo's two reports as files [rev 3.56]
+
+const H = "2026-12-30"; // the count day; UJI-A 10 at 15:00
+const JUDUL_JUAL = ["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"];
+let dir;
+let ke = 0;
+const buku = (lembar, opsi) => {
+  dir ??= folderSementara("penjualan-hitung");
+  return tulisBerkas(dir, `buku-${++ke}.xlsx`, buatXlsx(lembar, opsi));
+};
+/** A line of Laporan Penjualan on the count day: [jam, No Invoice, Nama SKU, QTY, Kode Retur/Inv]. */
+const garis = ([jam, inv, nama, qty, retur]) => [`${H} ${jam}:00`, serial(H), inv, nama, qty, retur ?? null];
+const jual = (...rows) => buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, ...rows.map(garis)] }]);
+/** Reads `berkas` and works it out against UJI-A (10 at 15:00, Toqoo ID TQ-A) and UJI-B (counted 15:00, TQ-B). */
+function jalanBerkas(berkas, stokToqoo = new Map()) {
+  const ids = ["UJI-A", "UJI-B"];
+  return hitungPenjualan({
+    hitung: new Map(ids.map((id) => [id, { kode: id, acuan: acuan(`${H}T15:00:00`) }])),
+    namaToqoo: ids.map((id) => ({ barang_id: id, kode: id, nama_toqoo: id })),
+    kodeToqoo: new Map([["UJI-A", new Set(["tq-a"])], ["UJI-B", new Set(["tq-b"])]]),
+    satuan: new Map(ids.map((id) => [id, new Map([["buah", 1000n]])])),
+    kodeBarang: new Map(ids.map((id) => [id, id])),
+    penjualan: bacaPenjualan(berkas), stokToqoo,
+  });
+}
+const keluar = (r) => Object.fromEntries([...r.dikurangi].map(([id, d]) => [id, Number(d.milli) / 1000]));
+
+describe("[rev 3.56] a Toqoo report is one sheet: any other sheet with content stops the run", () => {
+  const SATU = { nama: "Sheet1", baris: [JUDUL_JUAL, garis(["16:00", "I-1", "UJI-A", 1])] };
+  const DUA = { nama: "Tempelan pemilik", baris: [JUDUL_JUAL, garis(["17:00", "I-2", "UJI-A", 3])] };
+
+  it("Laporan Penjualan with a second sheet, visible or hidden, with or without the headings: 3 sold there would stay in the stock", () => {
+    for (const [lembar, opsi] of [[[SATU, DUA]], [[SATU, DUA], { sembunyi: { "Tempelan pemilik": "hidden" } }], [[SATU, DUA], { sembunyi: { "Tempelan pemilik": "veryHidden" } }],
+      [[{ nama: "Catatan", baris: [[null], [null, "x"]] }, SATU]]]) {
+      const berkas = buku(lembar, opsi);
+      let r;
+      try {
+        r = bacaPenjualan(berkas);
+      } catch (err) {
+        assert.equal(err.message, "Laporan Penjualan: berkasnya punya lembar lain yang berisi (1 lembar, terlihat atau tersembunyi), dan isinya tidak dibaca. Ekspor lagi Laporan Penjualan untuk seluruh periodenya dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu. Tidak ada yang dimuat");
+        continue;
+      }
+      assert.fail(`only ${r.baris.length} line was read and nothing said so`);
+    }
+  });
+  it("Laporan Stok Aktual too, in its own words", () => {
+    const stok = { nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ["TQ-A", "UJI-A", "bh"]] };
+    assert.throws(() => bacaStokToqoo(buku([stok, { nama: "Sheet2", baris: [["TQ-Z"]] }, { nama: "Sheet3", baris: [[5]] }])),
+      { message: "Laporan Stok Aktual: berkasnya punya lembar lain yang berisi (2 lembar, terlihat atau tersembunyi), dan isinya tidak dibaca. Ekspor lagi Laporan Stok Aktual dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu. Tidak ada yang dimuat" });
+  });
+  it("an empty other sheet (Excel's own Sheet2, or cells with only spaces) is no reason to stop", () => {
+    assert.equal(bacaPenjualan(buku([SATU, { nama: "Sheet2", baris: [] }, { nama: "Sheet3", baris: [[null, "  "]] }])).baris.length, 1);
+  });
+});
+
+describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pasted twice?) is listed, never taken out", () => {
+  // I-1: A 2 and B 1, pasted twice; I-2: A 3 once; I-3: A 1 twice and B 1 once, so not every line is repeated.
+  const rows = [["16:00", "I-1", "UJI-A", 2], ["16:00", "I-1", "UJI-B", 1], ["16:10", "I-2", "UJI-A", 3], ["16:00", "I-1", "UJI-A", 2], ["16:00", "I-1", "UJI-B", 1],
+    ["16:20", "I-3", "UJI-A", 1], ["16:20", "I-3", "UJI-A", 1], ["16:20", "I-3", "UJI-B", 1]];
+  it("its 4 rows are listed with the number of times; the other notas are taken out: A 3 + 1 + 1 = 5, B 1", () => {
+    const f = jual(...rows);
+    const r = jalanBerkas(f);
+    assert.deepEqual(keluar(r), { "UJI-A": 5, "UJI-B": 1 }, "the pasted nota was taken out twice");
+    assert.deepEqual(r.didaftar.map((d) => d.baris), [2, 3, 5, 6]);
+    assert.equal(r.didaftar[0].sebab, "semua baris nota ini ada 2 kali di Laporan Penjualan: mungkin tertempel dua kali, mungkin memang begitu di Toqoo. Tidak dikurangi; cocokkan dengan nota aslinya di Toqoo");
+    assert.deepEqual([...bacaPenjualan(f).notaBerulang], [["I-1", 2]]);
+    assert.deepEqual(r.masalah, []);
+  });
+  it("k is the largest number that divides every line's count: A twice and B four times is 2; A twice and B three times is none", () => {
+    const n = (nama, kali, inv) => Array.from({ length: kali }, () => ["16:00", inv, nama, 1]);
+    assert.deepEqual([...bacaPenjualan(jual(...n("UJI-A", 2, "X"), ...n("UJI-B", 4, "X"), ...n("UJI-A", 2, "Y"), ...n("UJI-B", 3, "Y"))).notaBerulang], [["X", 2]]);
+  });
+  it("one export with the date as text and the other as a date: still the same line", () => {
+    const f = buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, [`${H} 16:00:00`, serial(H), "I-1", "UJI-A", 2, null], [serial(H) + 16 / 24, "30/12/2026", "I-1", " uji-a ", "2", null]] }]);
+    assert.deepEqual([...bacaPenjualan(f).notaBerulang], [["I-1", 2]]);
+  });
+  it("two such notas do not stop the load, three do, with the advice to export again as one file", () => {
+    const dobel = (inv) => [["16:00", inv, "UJI-A", 1], ["16:00", inv, "UJI-A", 1]];
+    assert.deepEqual(jalanBerkas(jual(...dobel("P"), ...dobel("Q"))).masalah, []);
+    const m = jalanBerkas(jual(...dobel("P"), ...dobel("Q"), ...dobel("R"))).masalah;
+    assert.deepEqual(m.map((x) => [x.lembar, x.baris, x.skip, x.pesan]), [["Penjualan", null, false, "ada 3 nota yang semua barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. Ekspor lagi Laporan Penjualan untuk seluruh periodenya dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu"]]);
+  });
+  it("lines without a No Invoice are no nota: they are not compared with each other", () => {
+    assert.deepEqual(keluar(jalanBerkas(jual(["16:00", null, "UJI-A", 1], ["16:00", null, "UJI-A", 1]))), { "UJI-A": 2 });
+  });
+});
+
+describe("[rev 3.56] a placeholder in Kode Retur/Inv is no return code", () => {
+  it("each of them is an ordinary sale: 10 rows of 1 are taken out", () => {
+    const isi = ["-", "0", 0, "n", "No", "FALSE", " Tidak ", "tidak  ada", "", null];
+    const r = jalanBerkas(jual(...isi.map((x, i) => ["16:00", `I-${i}`, "UJI-A", 1, x])));
+    assert.deepEqual(keluar(r), { "UJI-A": 10 }, r.didaftar.map((d) => d.sebab).join("; "));
+  });
+  it("a real code still marks every line of its nota, also the lines that hold a placeholder, whatever the order", () => {
+    for (const kode of [["RT-1", "-", null], ["-", "RT-1", null], [null, "-", "RT-1"]]) {
+      const r = jalanBerkas(jual(...kode.map((x, i) => ["16:00", "I-1", "UJI-A", i + 1, x]), ["16:00", "I-2", "UJI-A", 4, "-"]));
+      assert.deepEqual(keluar(r), { "UJI-A": 4 });
+      assert.deepEqual(r.didaftar.map((d) => d.sebab), Array(3).fill('nota dengan Kode Retur/Inv "RT-1"'));
+    }
+  });
+  it("bacaPenjualan itself still gives the cell as it is (the replay tool reads it too)", () => {
+    assert.deepEqual(bacaPenjualan(jual(["16:00", "I-1", "UJI-A", 1, "-"], ["16:00", "I-1", "UJI-B", 1])).baris.map((b) => b.retur), ["-", "-"]);
+  });
+});
+
+describe("[rev 3.56] a sales row with a QTY but without a Nama SKU", () => {
+  it("is listed when it has a No Invoice or a date; a blank row and a total row are skipped", () => {
+    const f = buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, garis(["16:00", "I-1", "UJI-A", 1]),
+      /* 3 */ garis(["17:00", "I-1", null, 3]), /* 4 */ [null, null, "I-2", "  ", 2, null], /* 5 */ [null, serial(H), null, null, 4, null],
+      /* 6 */ [], /* 7 */ [null, null, null, null, 23, null], /* 8 */ ["Total", null, null, null, 23, null], /* 9 */ [null, null, "Grand Total", null, 23, null],
+      /* 10 */ garis(["17:00", "I-3", null, null])] }]);
+    const r = jalanBerkas(f);
+    assert.deepEqual(r.didaftar.map((d) => [d.baris, d.sebab, d.qty, d.invoice]), [[3, "Nama SKU kosong", "3", "I-1"], [4, "Nama SKU kosong", "2", "I-2"], [5, "Nama SKU kosong", "4", ""]],
+      "a sold line was dropped without a word");
+    assert.deepEqual(keluar(r), { "UJI-A": 1 });
+    const b = bacaPenjualan(f);
+    assert.deepEqual([b.baris.map((x) => x.baris), b.tanpaNama.map((x) => x.baris), b.masalah], [[2], [3, 4, 5], []]);
+  });
+  it("one of a day before the count is another day's row, like any line", () => {
+    const r = jalanBerkas(buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, ["2026-12-29 10:00:00", serial("2026-12-29"), "I-1", null, 3, null]] }]));
+    assert.deepEqual([r.didaftar.length, r.hariLain], [0, 1]);
+  });
+});
+
+describe("[rev 3.56] a sold name that Laporan Stok Aktual also gives to a product the item does not have", () => {
+  const stok = (...rows) => bacaStokToqoo(buku([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ...rows] }]));
+  const f = () => jual(["16:00", "I-1", "UJI-A", 3], ["16:00", "I-2", "UJI-B", 2]);
+  it("two products named UJI-A, one of them unknown: the 3 are listed with that ID, not taken out; UJI-B is", () => {
+    const r = jalanBerkas(f(), stok(["TQ-A", "UJI-A", "buah"], ["TQ-Lain", "uji-a", "buah"], [" tq-b ", "UJI-B", "buah"]));
+    assert.deepEqual(keluar(r), { "UJI-B": 2 }, "taken out although it may be the other product");
+    assert.deepEqual(r.didaftar.map((d) => [d.baris, d.sebab]), [[2, "Laporan Stok Aktual memuat nama ini dengan ID/Kode SKU yang bukan milik UJI-A (TQ-Lain): mungkin produk lain yang namanya sama"]]);
+  });
+  it("without the ID column, or with a blank ID, the names decide as before", () => {
+    const tanpaKolom = bacaStokToqoo(buku([{ nama: "Sheet1", baris: [["Nama SKU", "Satuan"], ["UJI-A", "buah"]] }]));
+    for (const s of [tanpaKolom, stok([null, "UJI-A", "buah"])]) assert.deepEqual(keluar(jalanBerkas(f(), s)), { "UJI-A": 3, "UJI-B": 2 });
+    assert.deepEqual([...tanpaKolom], [["uji-a", new Set(["buah"])]]); // still name -> Satuan for the replay tool
   });
 });
