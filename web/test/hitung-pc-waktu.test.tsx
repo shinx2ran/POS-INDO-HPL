@@ -14,7 +14,8 @@ import { barisDenganWaktu, bacaDrafLengkap, catatSuntingan, drafDariKiriman, hap
 import { PenyimpanMemori } from "../src/data/katalog.ts";
 import { kunciBaru } from "../src/data/kirim.ts";
 import { AKTIF_LAYAR } from "../src/data/kunciLayar.ts";
-import { type BarisKirimanPc, petaOpname } from "../src/data/opname.ts";
+import { type BarangHitungPc, type BarisKirimanPc, petaOpname } from "../src/data/opname.ts";
+import { rahasiaBaru } from "../src/data/hitung.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -260,6 +261,98 @@ describe("the count time of a row typed on the PC", () => {
     expect(muatan(a)[0]!.baris[0]).not.toHaveProperty("waktu_ragu");
   });
 
+  it("the PC clock 3 hours fast at the typing, right at the press, the page loaded again (O7-2): the edit lies in the future, so the row is marked", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    geserPc = 180 * MENIT;
+    ke(10);
+    await lembar(a, id);
+    await isi(u, HPL, "40");
+    ke(30);
+    await jual(a, "3");
+    geserPc = 0;
+    ke(60);
+    muatUlang();
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("40"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris[0]).toMatchObject({ qty: "40", umur_ms: 0, waktu_ragu: true });
+    await masuk(a, "pemilik");
+    expect((await a.tinjauOpname(CV, id)).find((r) => r.kode === "HPL-0001")).toMatchObject({ waktuAcuan: pada(60), selisih: "3.000", waktuDisesuaikan: true });
+  });
+
+  /** A phone counts HPL in two goes ("Tambah"): 10 at minute 10 and 2 at 50, 3 sold at 20, and 4 of the plywood at 51; sent at 60. */
+  async function ponselTambah() {
+    const { a, id } = await dunia();
+    await masuk(a, "pemilik");
+    const t = await a.buatTautanHitung({ toko: CV, kunci: kunciBaru(), stok_opname_id: id, nama_penghitung: "Budi Contoh", area: ["Gudang"], hitung_ulang: false, ikat_ponsel: false, berlaku_sampai: null });
+    const kode = new URL(JSON.stringify(t).match(/https?:[^"]*#k=[A-Za-z0-9_-]{43}/)![0]).hash.slice(3);
+    const hpl = await satuanDari(a, CV, "HPL-0001"), ply = await satuanDari(a, CV, "PLY-0009");
+    const perangkat = rahasiaBaru();
+    await a.bukaTautanHitung(kode, perangkat);
+    await masuk(a, "kasir");
+    ke(20);
+    await jual(a, "3");
+    ke(60);
+    const b = (s: typeof hpl, qty: string, menit: number) => ({ barang_id: s.barangId, satuan_jual_id: s.satuanJualId, qty, area: "Gudang", diketik_pada: pada(menit) });
+    const j = await a.kirimTautanHitung({ kode, perangkat, kunci: kunciBaru(), waktu_kirim_ponsel: pada(60), selisih_jam_ms: 0, baris: [b(hpl, "10", 10), b(hpl, "2", 50), b(ply, "4", 51)] });
+    expect(j.jawaban.ok, JSON.stringify(j)).toBe(true);
+    const tinjau = async () => {
+      await masuk(a, "pemilik");
+      const r = await a.tinjauOpname(CV, id);
+      await masuk(a, "kasir");
+      return ["HPL-0001", "PLY-0009"].map((x) => r.find((y) => y.kode === x)!).map((y) => [y.qtyHitung, y.waktuAcuan, y.waktuDisesuaikan]);
+    };
+    return { a, id, hpl: hpl.barangId, ply: ply.barangId, tinjau };
+  }
+
+  it("an item the phone counted in two goes (O7-1), only another item corrected on the PC: one row of 12, marked, and still marked by a second untouched send", async () => {
+    const { a, id, hpl, ply, tinjau } = await ponselTambah();
+    const u = userEvent.setup();
+    expect(await tinjau()).toEqual([["12.000", pada(50), false], ["4.000", pada(51), false]]);
+    ke(70);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await isi(u, PLY, "5");
+    await u.type(screen.getByLabelText(`Catatan ${HPL}`), "rak atas");   // a note is not a count: the mark stays with the quantity
+    ke(72);
+    muatUlang();
+    await lembar(a, id);   // the mark is kept with the draft
+    await waitFor(() => expect(nilai(PLY)).toBe("5"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris).toEqual([
+      { barang_id: hpl, qty: "12", area: "Gudang", catatan: "rak atas", diketik_pada: pada(50), waktu_ragu: true }, { barang_id: ply, qty: "5", area: "Gudang", umur_ms: 2 * MENIT }]);
+    expect(MUATAN.kirim_hitung_pc!.safeParse(muatan(a)[0]).success).toBe(true);
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    expect(await tinjau()).toEqual([["12.000", pada(50), true], ["5.000", pada(70), false]]);
+    ke(80);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(2));
+    expect(muatan(a)[1]!.baris).toEqual([
+      { barang_id: hpl, qty: "12", area: "Gudang", catatan: "rak atas", diketik_pada: pada(50), waktu_ragu: true }, { barang_id: ply, qty: "5", area: "Gudang", diketik_pada: pada(70) }]);
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    expect(await tinjau()).toEqual([["12.000", pada(50), true], ["5.000", pada(70), false]]);
+  });
+
+  it("the same item typed again on the PC is a new count: its age, no mark", async () => {
+    const { a, id, hpl, tinjau } = await ponselTambah();
+    const u = userEvent.setup();
+    ke(70);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("12"));
+    await isi(u, HPL, "9");
+    ke(72);
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(1));
+    expect(muatan(a)[0]!.baris[0]).toEqual({ barang_id: hpl, qty: "9", area: "Gudang", umur_ms: 2 * MENIT });
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    expect(await tinjau()).toEqual([["9.000", pada(70), false], ["4.000", pada(51), false]]);
+  });
+
   it("an item with a box per unit (kO-6): only the dus box corrected, the pak box keeps the time it was counted, also in a third send", async () => {
     const { a, id } = await dunia();
     const u = userEvent.setup();
@@ -398,11 +491,41 @@ describe("the helpers", () => {
     const r = (noBaris: number, barangId: string, diketikPada: string | null): BarisKirimanPc => ({ noBaris, barangId, satuanJualId: null, satuan: null, isi: null, qty: null,
       area: "Gudang", qtyDasar: "2.000", catatan: null, diketikPada, waktuDisesuaikan: false });
     const { draf } = drafDariKiriman([r(1, "a", "2026-12-07T03:00:00.123456Z"), r(2, "a", "2026-12-07T03:00:00.123457Z"), r(3, "a", "2026-12-07T02:59:00.9Z"), r(4, "b", null)], "Gudang");
-    expect(draf).toEqual({ a: { jumlah: { "": "6" }, catatan: "", waktu: { "": "2026-12-07T03:00:00.123457Z" } }, b: { jumlah: { "": "2" }, catatan: "" } });
+    expect(draf).toEqual({ a: { jumlah: { "": "6" }, catatan: "", waktu: { "": "2026-12-07T03:00:00.123457Z" }, ragu: { "": true } }, b: { jumlah: { "": "2" }, catatan: "" } });
     const k = kunciDraf("u", "t", "o", "Gudang");
     const semua = { ...draf, c: { jumlah: { "": "1" }, catatan: "", waktu: { "": 1234 } } };
     tulisDraf(k, semua);
     expect(bacaDrafLengkap(k).draf).toEqual(semua);
+  });
+
+  it("barisDenganWaktu: an edit more than 2 minutes in the future marks the row, without any remembered clock", () => {
+    const b = { barang_id: "x", qty: "1", area: "Gudang" };
+    const baris = (depan: number) => barisDenganWaktu([b], { x: { jumlah: { "": "1" }, catatan: "", waktu: { "": 1_000_000 + depan } } }, 1_000_000, "k")[0];
+    expect(baris(120_000)).toEqual({ ...b, umur_ms: 0 });
+    expect(baris(120_001)).toEqual({ ...b, umur_ms: 0, waktu_ragu: true });
+  });
+
+  it("drafDariKiriman: a box is marked when its rows were counted at different times or one of them is marked, whichever; per box, and kept with the draft", () => {
+    const J1 = "2026-12-07T03:00:00.123456Z", J2 = "2026-12-07T03:00:00.123457Z";
+    const r = (barangId: string, diketikPada: string | null, x: Partial<BarisKirimanPc> = {}): BarisKirimanPc => ({ noBaris: 1, barangId, satuanJualId: null, satuan: null, isi: null, qty: null,
+      area: "Gudang", qtyDasar: "2.000", catatan: null, diketikPada, waktuDisesuaikan: false, ...x });
+    const dus = { satuanJualId: "dus", satuan: "dus", isi: "10.000", qty: "1.000", qtyDasar: "10.000" }, pak = { satuanJualId: "pak", satuan: "pak", isi: "4.000", qty: "2.000", qtyDasar: "8.000" };
+    const lama = { satuanJualId: "lama", satuan: "bal", isi: "8.000", qty: "1.000", qtyDasar: "8.000" };   // no longer active: goes into the pak box
+    const b = (id: string): BarangHitungPc => ({ id, kode: id, nama: id, kategori: "Contoh", merek: null, satuanDasar: "pcs", qtyPecahanBoleh: false, namaToqoo: [],
+      satuan: [{ id: "dus", satuan: "dus", isi: "10.000", aktif: true }, { id: "pak", satuan: "pak", isi: "4.000", aktif: true }] });
+    const { draf } = drafDariKiriman([
+      r("beda", J1), r("beda", J2), r("sama", J1), r("sama", J1), r("satu", J1), r("tanda", J1, { waktuDisesuaikan: true }),
+      r("awal", J1, { waktuDisesuaikan: true }), r("awal", J1), r("kosong", null), r("kosong", null), r("separuh", null), r("separuh", J1),
+      r("unit", J1, { ...dus, waktuDisesuaikan: true }), r("unit", J2, pak), r("pindah", J2, dus), r("pindah", J1, pak), r("pindah", J2, lama)], "Gudang", [b("unit"), b("pindah")]);
+    const ragu = Object.fromEntries(Object.entries(draf).map(([id, x]) => [id, x.ragu]));
+    expect(ragu).toEqual({ beda: { "": true }, sama: undefined, satu: undefined, tanda: { "": true }, awal: { "": true }, kosong: undefined, separuh: { "": true },
+      unit: { dus: true }, pindah: { pak: true } });
+    const k = kunciDraf("u", "t", "o", "Gudang");
+    tulisDraf(k, draf);
+    expect(bacaDrafLengkap(k).draf).toEqual(draf);
+    const baris = (su: string) => ({ barang_id: "unit", satuan_jual_id: su, qty: "1", area: "Gudang" });
+    expect(barisDenganWaktu([baris("dus"), baris("pak")], draf, 1000, k)).toEqual([{ ...baris("dus"), diketik_pada: J1, waktu_ragu: true }, { ...baris("pak"), diketik_pada: J2 }]);
+    expect(barisDenganWaktu([{ barang_id: "separuh", qty: "4", area: "Gudang" }], draf, 1000, k)).toEqual([{ barang_id: "separuh", qty: "4", area: "Gudang", waktu_ragu: true }]);
   });
 
   it("the read HitungPc: diketikPada as given, null when the read has none", () => {

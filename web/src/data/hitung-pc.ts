@@ -12,9 +12,10 @@ export const SATUAN_DASAR = "";
  * selling unit in its base unit has one box per active unit) and an optional short note, which is per item. [rev 3.56] `waktu` is when each box
  * was counted, with the keys of `jumlah`: a number is this device's clock (ms) when the box was last edited on the sheet, a text the count time
  * of the earlier row(s) the box was prefilled from, as read, while it was not touched. A box without one has no known time. Correcting one box
- * of an item does not move the time of its other boxes, and a note is not a count: it moves none.
+ * of an item does not move the time of its other boxes, and a note is not a count: it moves none. [rev 3.56] `ragu` (same keys) names the
+ * prefilled boxes whose one time does not tell when all of their quantity was counted (`drafDariKiriman`); an edit of the box ends it.
  */
-export interface IsianPc { jumlah: Record<string, string>; catatan: string; waktu?: Record<string, number | string> }
+export interface IsianPc { jumlah: Record<string, string>; catatan: string; waktu?: Record<string, number | string>; ragu?: Record<string, true> }
 export type DrafPc = Record<string, IsianPc>;
 
 /**
@@ -23,8 +24,9 @@ export type DrafPc = Record<string, IsianPc>;
  */
 export type PerluPc = Record<string, { dasar: string; lewati: boolean }>;
 
-/** `waktu` of an `IsianPc`, left out when no box has a time. */
-export const denganWaktu = (waktu: Record<string, number | string>): Pick<IsianPc, "waktu"> => (Object.keys(waktu).length > 0 ? { waktu } : {});
+/** `waktu` and `ragu` of an `IsianPc`, each left out when no box has one. */
+export const denganWaktu = (waktu: Record<string, number | string>, ragu: Record<string, true>): Pick<IsianPc, "waktu" | "ragu"> =>
+  ({ ...(Object.keys(waktu).length > 0 ? { waktu } : {}), ...(Object.keys(ragu).length > 0 ? { ragu } : {}) });
 
 const adaIsi = (x: IsianPc): boolean => Object.values(x.jumlah).some((t) => t.trim() !== "");
 
@@ -36,7 +38,7 @@ const adaIsi = (x: IsianPc): boolean => Object.values(x.jumlah).some((t) => t.tr
 export const jamPc: { dinding: () => number; monoton: () => number; acuan: Map<string, Map<string, { diubah: number; monoton: number }>> } = {
   dinding: () => Date.now(), monoton: () => performance.now(), acuan: new Map(),
 };
-/** The two clocks further apart than this between an edit and the press: the wall clock was corrected in between. */
+/** The two clocks further apart than this between an edit and the press, or the edit further than this after the press: the wall clock was corrected in between. */
 const GESER_JAM_PC_MS = 120_000;
 const kunciAcuan = (barangId: string, kotak: string): string => `${barangId}:${kotak}`;
 
@@ -66,7 +68,7 @@ export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | n
     if (!o || !isian || typeof isian !== "object") return kosong;
     const draf: DrafPc = {};
     for (const [id, v] of Object.entries(isian as Record<string, unknown>)) {
-      const t = (v ?? {}) as { teks?: unknown; jumlah?: unknown; catatan?: unknown; waktu?: unknown; diubah?: unknown; asal?: unknown };
+      const t = (v ?? {}) as { teks?: unknown; jumlah?: unknown; catatan?: unknown; waktu?: unknown; ragu?: unknown; diubah?: unknown; asal?: unknown };
       if (typeof t.catatan !== "string") continue;
       const jumlah: Record<string, string> = {};
       if (t.jumlah && typeof t.jumlah === "object") {
@@ -77,7 +79,10 @@ export function bacaDrafLengkap(kunci: string): { draf: DrafPc; awal: string | n
         const per = t.waktu && typeof t.waktu === "object" ? (t.waktu as Record<string, unknown>) : null;
         const waktu: Record<string, number | string> = {};
         for (const k of Object.keys(jumlah)) { const w = per ? per[k] : satu; if (typeof w === "number" || typeof w === "string") waktu[k] = w; }
-        draf[id] = { jumlah, catatan: t.catatan, ...denganWaktu(waktu) };
+        const perRagu = t.ragu && typeof t.ragu === "object" ? (t.ragu as Record<string, unknown>) : {};
+        const ragu: Record<string, true> = {};
+        for (const k of Object.keys(jumlah)) if (perRagu[k] === true) ragu[k] = true;
+        draf[id] = { jumlah, catatan: t.catatan, ...denganWaktu(waktu, ragu) };
       }
     }
     const perlu: PerluPc = {};
@@ -125,19 +130,20 @@ export interface BarisPc { barang_id: string; satuan_jual_id?: string; qty: stri
  * prefilled box nobody touched, neither for a box of a draft stored before this revision or prefilled from a read without the time (the
  * database then uses the time of the call). `waktu_ragu`: the wall clock and the monotonic clock ran apart by more than 2 minutes since the
  * edit, so the wall clock was corrected in between and `umur_ms` is wrong by that; the database marks the row. An edit made before the page
- * was loaded again has no monotonic clock to compare with and is judged by the wall clock alone.
+ * was loaded again has no monotonic clock to compare with and is judged by the wall clock alone: [rev 3.56] an edit more than 2 minutes in the
+ * future proves the correction by itself. [rev 3.56] An untouched prefilled box named in `ragu` goes with `waktu_ragu` too.
  */
 export function barisDenganWaktu(baris: readonly BarisPc[], draf: DrafPc, kini: number, kunci: string): (BarisPc & { umur_ms?: number; waktu_ragu?: true; diketik_pada?: string })[] {
   const acuan = jamPc.acuan.get(kunci);
   const monoton = jamPc.monoton();
   return baris.map((r) => {
     const kotak = r.satuan_jual_id ?? SATUAN_DASAR;
-    const w = draf[r.barang_id]?.waktu?.[kotak];
-    if (typeof w === "string") return { ...r, diketik_pada: w };
-    if (w === undefined) return { ...r };
+    const isian = draf[r.barang_id];
+    const w = isian?.waktu?.[kotak];
+    if (typeof w !== "number") return { ...r, ...(w === undefined ? {} : { diketik_pada: w }), ...(isian?.ragu?.[kotak] ? { waktu_ragu: true as const } : {}) };
     const a = acuan?.get(kunciAcuan(r.barang_id, kotak));
     // the remembered clock is of this very edit, not of another one (the draft can be written by a second tab)
-    const ragu = a !== undefined && a.diubah === w && Math.abs((kini - w) - (monoton - a.monoton)) > GESER_JAM_PC_MS;
+    const ragu = kini - w < -GESER_JAM_PC_MS || (a !== undefined && a.diubah === w && Math.abs((kini - w) - (monoton - a.monoton)) > GESER_JAM_PC_MS);
     return { ...r, umur_ms: Math.min(Math.max(Math.round(kini - w), 0), UMUR_HITUNG_PC_MAKS_MS), ...(ragu ? { waktu_ragu: true as const } : {}) };
   });
 }
@@ -299,7 +305,9 @@ export function kirimanBerlaku<T extends KirimanUrut>(kiriman: readonly T[], are
  *     then passes that unit's quantity rule. Otherwise NO box of the item is filled and the item's whole earlier total (base units) is returned in
  *     `perlu` (the screen asks to type it again or to tick "Tidak dihitung ulang"), so no part of the count is lost unseen.
  * Nothing is written to the device from here. [rev 3.56] Each filled box keeps its count time (`waktu`): of several rows put into one box the
- * latest, which is the one the review compares the item at; none when one of them came without it.
+ * latest, which is the one the review compares the item at; none when one of them came without it. [rev 3.56] The box is `ragu` when it was filled
+ * from rows counted at different times (one row goes back, so the review can no longer see what was sold between them) or from a row that carries
+ * the mark "Waktu hitung tidak pasti", whichever of its rows that is.
  */
 export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, barang: readonly BarangHitungPc[] = []): { draf: DrafPc; perlu: PerluPc } {
   const peta = new Map(barang.map((b) => [b.id, b]));
@@ -316,22 +324,22 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
     const rows = perItem.get(id)!;
     const b = peta.get(id);
     const jumlah: Record<string, string> = {};
-    const asal = new Map<string, (string | null)[]>();   // the count times of the rows that went into each box
-    const catat = (kotak: string, w: string | null) => asal.set(kotak, [...(asal.get(kotak) ?? []), w]);
+    const asal = new Map<string, BarisKirimanPc[]>();   // the rows that went into each box
+    const catat = (kotak: string, r: BarisKirimanPc) => asal.set(kotak, [...(asal.get(kotak) ?? []), r]);
     let catatan = "";
     for (const r of rows) { const c = (r.catatan ?? "").trim(); if (c && !catatan) catatan = c; }
     const cara = b ? kotakBarang(b) : null;
     if (!b || !cara || cara.dasar) {
       let m = 0n;
       let ada = false;
-      for (const r of rows) { const q = milliDariDasar(r.qtyDasar); if (q !== null) { m += q; ada = true; catat(SATUAN_DASAR, r.diketikPada); } }
+      for (const r of rows) { const q = milliDariDasar(r.qtyDasar); if (q !== null) { m += q; ada = true; catat(SATUAN_DASAR, r); } }
       if (ada) jumlah[SATUAN_DASAR] = tulisMilli(m);
     } else {
       const aktif = new Map(cara.kotak.map((k) => [k.kunci, k]));
       const perSatuan = new Map<string, bigint>();
       let sisa = 0n;
       let jumlahSemua = 0n;
-      const waktuSisa: (string | null)[] = [];
+      const barisSisa: BarisKirimanPc[] = [];
       for (const r of rows) {
         const qd = milliDariDasar(r.qtyDasar);
         const qs = r.qty === null ? null : milliDariDasar(r.qty);
@@ -339,18 +347,18 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
         const isiLama = r.isi === null ? null : milliDariDasar(r.isi);
         const sama = unit !== undefined && isiLama !== null && isiLama === milliDariDasar(unit.isi);
         if (qd !== null) jumlahSemua += qd;
-        if (unit && sama && qs !== null) { perSatuan.set(unit.kunci, (perSatuan.get(unit.kunci) ?? 0n) + qs); catat(unit.kunci, r.diketikPada); }
-        else if (qd !== null) { sisa += qd; waktuSisa.push(r.diketikPada); }
+        if (unit && sama && qs !== null) { perSatuan.set(unit.kunci, (perSatuan.get(unit.kunci) ?? 0n) + qs); catat(unit.kunci, r); }
+        else if (qd !== null) { sisa += qd; barisSisa.push(r); }
       }
       for (const [k, m] of perSatuan) jumlah[k] = tulisMilli(m);
-      if (waktuSisa.length > 0) {
+      if (barisSisa.length > 0) {
         const kecil = [...cara.kotak].sort((x, y) => isiAngka(x.isi) - isiAngka(y.isi))[0];
         const im = kecil ? milliDariDasar(kecil.isi) : null;
         let ok = false;
         if (kecil && im !== null && im > 0 && (sisa * 1000n) % im === 0n) {
           const total = (perSatuan.get(kecil.kunci) ?? 0n) + (sisa * 1000n) / im;
           const teks = tulisMilli(total);
-          if (bacaKotak(b, kecil, teks).jenis === "ok") { jumlah[kecil.kunci] = teks; for (const w of waktuSisa) catat(kecil.kunci, w); ok = true; }
+          if (bacaKotak(b, kecil, teks).jenis === "ok") { jumlah[kecil.kunci] = teks; for (const r of barisSisa) catat(kecil.kunci, r); ok = true; }
         }
         if (!ok) {
           for (const k of Object.keys(jumlah)) delete jumlah[k];
@@ -359,11 +367,14 @@ export function drafDariKiriman(baris: readonly BarisKirimanPc[], area: string, 
       }
     }
     const waktu: Record<string, string> = {};
+    const ragu: Record<string, true> = {};
     for (const k of Object.keys(jumlah)) {
-      const w = asal.get(k) ?? [];
+      const dari = asal.get(k) ?? [];
+      const w = dari.map((r) => r.diketikPada);
+      if (new Set(w).size > 1 || dari.some((r) => r.waktuDisesuaikan)) ragu[k] = true;
       if (w.length > 0 && w.every((x): x is string => x !== null)) waktu[k] = w.reduce((x, y) => (waktuMs(y) - waktuMs(x) || y.localeCompare(x)) > 0 ? y : x);
     }
-    if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan, ...denganWaktu(waktu) };
+    if (Object.keys(jumlah).length > 0 || catatan) draf[id] = { jumlah, catatan, ...denganWaktu(waktu, ragu) };
   }
   return { draf, perlu };
 }

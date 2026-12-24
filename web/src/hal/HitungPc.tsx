@@ -357,9 +357,11 @@ function Lembar({ uid, toko, opnameId, area, barang, awal, terkunci, onKirim }: 
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
     const jumlah = { ...lama.jumlah };
     const waktu = { ...lama.waktu };
-    // [rev 3.56] this box is counted now; the item's other boxes keep their own time
+    const ragu = { ...lama.ragu };
+    // [rev 3.56] this box is counted now, a new count (no longer `ragu`); the item's other boxes keep their own time
+    delete ragu[kotak];
     if (nilai === "") { delete jumlah[kotak]; delete waktu[kotak]; } else { jumlah[kotak] = nilai; waktu[kotak] = catatSuntingan(kunci, id, kotak); }
-    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan, ...denganWaktu(waktu) }), perluRef.current);
+    simpan(taruh(drafRef.current, id, { jumlah, catatan: lama.catatan, ...denganWaktu(waktu, ragu) }), perluRef.current);
   }, [simpan, kunci]);
   const ubahCatatan = useCallback((id: string, nilai: string) => {
     const lama = drafRef.current[id] ?? { jumlah: {}, catatan: "" };
