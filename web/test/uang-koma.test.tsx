@@ -149,6 +149,26 @@ describe("InputUang with bolehKosong: empty means nothing typed", () => {
   });
 });
 
+describe("InputUang: ketik tells the screen about every change the person makes", () => {
+  function KotakKetik({ ketik }: { ketik: (terbaca: boolean) => void }) {
+    const [n, setN] = useState(1_000_000);
+    return <><InputUang id="uji" label="Jumlah uji" nilai={n} ubah={setN} ketik={ketik} /><button>lain</button></>;
+  }
+  it("readable and unreadable text are both told, a paste over everything too; the dots put in on leaving are not", async () => {
+    const u = userEvent.setup(); const ketik = vi.fn(); render(<KotakKetik ketik={ketik} />);
+    await u.click(kotak());
+    await u.keyboard("{Control>}a{/Control}");
+    await u.paste("500rb");
+    expect(ketik.mock.calls).toEqual([[false]]);
+    await u.keyboard("{Control>}a{/Control}");
+    await u.paste("500,000");
+    expect(ketik.mock.calls).toEqual([[false], [true]]);
+    await u.click(screen.getByRole("button", { name: "lain" }));
+    expect(kotak().value).toBe("500.000");
+    expect(ketik.mock.calls).toEqual([[false], [true]]);
+  });
+});
+
 async function layar(jalur: string, email = "kasir@contoh.test") {
   const u = userEvent.setup();
   const a = await palsuMasuk(email);

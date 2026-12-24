@@ -92,7 +92,13 @@ export function useUangSalah(salah: boolean) {
   return wadah;
 }
 
-type SifatInputUang = { label: string; id: string; disabled?: boolean; autoFocus?: boolean } & (
+type SifatInputUang = {
+  label: string; id: string; disabled?: boolean; autoFocus?: boolean;
+  /** [rev 3.56] called at every change the person makes to the text (typed, pasted, deleted), readable or not; `terbaca`: the text is an
+   *  amount (or empty). For a screen that proposes a figure of its own until the person touches the box, or that shows something worked
+   *  out from the amount: `ubah` is not called for unreadable text. Not called when only the dots are put in after typing. */
+  ketik?: (terbaca: boolean) => void;
+} & (
   | { bolehKosong?: false; nilai: number; ubah: (n: number) => void }
   | { bolehKosong: true; nilai: number | null; ubah: (n: number | null) => void });
 
@@ -105,7 +111,7 @@ type SifatInputUang = { label: string; id: string; disabled?: boolean; autoFocus
  * drops the focus of a box that gets disabled without a blur event, so that cannot be left to onBlur.
  * `bolehKosong`: an empty box means "nothing typed" (`nilai` null) and a typed 0 stays visible; without it both are 0 and show an empty box.
  */
-export function InputUang({ label, id, disabled, autoFocus, ...p }: SifatInputUang) {
+export function InputUang({ label, id, disabled, autoFocus, ketik, ...p }: SifatInputUang) {
   const { nilai, bolehKosong } = p;
   const [teks, setTeks] = useState<string | null>(null);
   const [lepas, setLepas] = useState(false);
@@ -136,6 +142,7 @@ export function InputUang({ label, id, disabled, autoFocus, ...p }: SifatInputUa
             setTeks(t);
             setLepas(false);
             const n = baca(t);
+            if (!dirapikan) ketik?.(n !== "salah");
             if (dirapikan || n === "salah") return;
             if (p.bolehKosong) p.ubah(n);
             else p.ubah(n ?? 0);
