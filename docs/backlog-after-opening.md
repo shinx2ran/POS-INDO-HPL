@@ -572,7 +572,7 @@ One line each; the full findings were not kept. Where a guide line or a test nam
 
 Made by four read-only mappers and one critic, then checked against the records of the first hunt. No code was read for new bugs.
 
-**Verdict.** The hunt by agents is finished for the opening: the whole-app checks never ran dry (57, 41, 47, 24, 25, 67 findings), the narrow checks on a diff did (15, 3, 2, 1), and most of the last findings were made by the repairs before them. What is left before 3 Jan can only be found with the real sales file, printer, PC, server and cashiers: `docs/go-live-runbook.md`.
+**Verdict.** The hunt by agents is finished for the opening: the wide checks never ran dry (57, 41, 47, 11, 24, 25, 67 findings), the narrow checks on a diff did (15, 3, 2, 1), and most of the last findings were made by the repairs before them. What is left before 3 Jan can only be found with the real sales file, printer, PC, server and cashiers: `docs/go-live-runbook.md`.
 
 **How often each area was looked at.** Till, approvals, lock screen, counts, item import: the first hunt plus four to six later checks. Cash drawer and purchases: the first hunt plus three. Opening load and go-live tools: seven or more, and still the most open points (21), three of them silent (k7L-3, n2L-2, k7M-1). Looked at once only, by one hunter and one checker of the first hunt, with small findings: reports and tax views (random test over 5 selling days, 9 seeds), expenses, payroll and owner finance (random ledger test, 400 steps), printing (48 random notas against the books; never on the shop's printer), item search (changed on 23 Dec, not re-checked). The money arithmetic in `packages/hitung` did not change during the hunt (24,000 random notas, purchases and commissions against the SQL and a third model: 0 differences).
 
@@ -580,7 +580,7 @@ Made by four read-only mappers and one critic, then checked against the records 
 
 1. The day the CV becomes PKP (before that date): work that crosses the change, such as a Koreksi or Batalkan after it of a nota from before it, a tempo payment, a purchase whose faktur is dated after it. Purchases and Coretax have tests of the date; the sale side has one midnight test.
 2. The real data path: every screen test uses the fake backend, and a wrong field name shows as 0 or an empty list, not as an error. Compare field by field by script, or hunt on the emulators alone.
-3. Lists that stop at a fixed number: Daftar cetak and Ditahan show the 50 oldest, a customer's open bills 200, approvals 100. With oldest first, the newest rows are the ones that go missing.
+3. Lists that stop at a fixed number: Daftar cetak and Ditahan show the 50 oldest, a customer's open bills the 200 due first, approvals the 100 newest. Where the oldest come first, the newest rows are the ones that go missing.
 4. What stays on a PC or phone after production is emptied and loaded again, and after a restore.
 5. Releasing a repair while the shop sells: the order of the schema step, the rule step and the app, and tills still on the old build.
 6. The owner changing settings, roles or twins while the tills sell; customers, tukang and projects made at the till in the middle of a sale.
