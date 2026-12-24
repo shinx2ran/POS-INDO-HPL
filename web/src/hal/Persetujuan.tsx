@@ -21,6 +21,8 @@
 // before its confirmation opened: an answer that lands adds or replaces its own line and takes no other away.
 // [rev 3.56] A Koreksi always says whom the replacement nota is for, the walk-in customer too, and the old nota's customer when it is another
 // one (the old nota is read by id for that).
+// [rev 3.56] Such a read that has not answered after 10 seconds counts as failed (BATAS_BACA_MS), so it never locks an approval; a refusal waits
+// for no name.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -90,7 +92,7 @@ interface AngkaMinta { label: string; nilai: string; inti: boolean; kalimat?: st
 
 /** [rev 3.56] A customer or supplier read by id: the name and, of a customer, the debt, what of it is overdue and the tempo limit in force
  *  in this store (null: this customer may not buy on tempo here); of the old nota of a Koreksi, its customer's id and name. Null: the read
- *  failed (asked again at the next refresh); not there: still being read. */
+ *  failed or was given up (asked again at the next refresh); not there: still being read. */
 type Pihak = Record<string, { id: string; nama: string; saldo: number; lewat: number; limit: number | null } | null>;
 
 /** [rev 3.56] Something a request names by id that this page reads, and its key in `Pihak`. */
@@ -123,7 +125,10 @@ const notaLama = (p: P): DibacaMinta | null => (p.jenisAksi === "koreksi" && p.n
 /** [rev 3.56] Everything the page reads to say whom a request is about. */
 const bacaanPermintaan = (p: P): DibacaMinta[] => [pihakPermintaan(p), notaLama(p)].filter((x) => x !== null);
 
-/** [rev 3.56] What of it is still being read (null: nothing): the request's decision is not sent before those reads answer or fail. */
+/** [rev 3.56] How long such a read may take: one that has not answered by then counts as failed. */
+const BATAS_BACA_MS = 10_000;
+
+/** [rev 3.56] What of it is still being read (null: nothing): an approval is not sent before those reads answer or fail. */
 const pihakDibaca = (p: P, pihak: Pihak): DibacaMinta | null => bacaanPermintaan(p).find((x) => pihak[x.kunci] === undefined) ?? null;
 
 const NAMA_BARANG_KOSONG = "Nama barang belum terbaca di perangkat ini";
@@ -454,7 +459,16 @@ export function HalPersetujuan() {
   const slipDiminta = useRef(new Set<string>());
   /** [rev 3.56] the customers and suppliers the requests carry by id */
   const [pihak, setPihak] = useState<Pihak>({});
+  /** [rev 3.56] the keys not to ask for now: they answered, or are being read and still within their time limit */
   const pihakDiminta = useRef(new Set<string>());
+  /** [rev 3.56] the number of the last read started of each key: a given-up read that answers after a newer one was started is not used */
+  const nomorPihak = useRef(new Map<string, number>());
+  /** [rev 3.56] the time limits of the reads that are running */
+  const batasPihak = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const batas = batasPihak.current;
+    return () => { for (const t of batas) clearTimeout(t); batas.clear(); };
+  }, []);
   /** [rev 3.56] the store `daftar` was read for: right after a switch it still holds the other store's requests, and nothing is read for those */
   const tokoDaftar = useRef<string | null>(null);
   /** [rev 3.56] the stores whose catalogue copy is being read for this page */
@@ -579,29 +593,39 @@ export function HalPersetujuan() {
     }
   }, [adapter, toko, pemilik, daftar]);
 
-  // [rev 3.56] whom each request is about: side reads, never cancelled by the next refresh; a failed one is asked again then
+  // [rev 3.56] whom each request is about: side reads, never cancelled by the next refresh; one that failed, or did not
+  // answer in time, is asked again then
   useEffect(() => {
     if (!toko || tokoDaftar.current !== toko) return;
     const baru = new Map((daftar ?? []).flatMap(bacaanPermintaan).filter((x) => !pihakDiminta.current.has(x.kunci)).map((x) => [x.kunci, x]));
     if (!baru.size) return;
-    for (const kunci of baru.keys()) pihakDiminta.current.add(kunci);
-    const catat = (kunci: string, isi: Pihak[string]) => {
-      if (!isi) pihakDiminta.current.delete(kunci);
-      setPihak((x) => ({ ...x, [kunci]: isi }));
+    const catat = (kunci: string, janji: Promise<Pihak[string]>) => {
+      const no = (nomorPihak.current.get(kunci) ?? 0) + 1;
+      nomorPihak.current.set(kunci, no);
+      pihakDiminta.current.add(kunci);
+      const selesai = (isi: Pihak[string]) => {
+        clearTimeout(batas);
+        batasPihak.current.delete(batas);
+        if (nomorPihak.current.get(kunci) !== no) return;
+        // the late answer of a read that was given up is an answer too: the key is not asked again
+        if (isi) pihakDiminta.current.add(kunci);
+        else pihakDiminta.current.delete(kunci);
+        setPihak((x) => ({ ...x, [kunci]: isi }));
+      };
+      const batas = setTimeout(() => selesai(null), BATAS_BACA_MS);
+      batasPihak.current.add(batas);
+      janji.then(selesai, () => selesai(null));
     };
     const supplier = [...baru.values()].filter((x) => x.jenis === "supplier");
     for (const x of baru.values()) {
-      if (x.jenis === "pelanggan") adapter.pelangganById(toko, x.id).then((o) => catat(x.kunci, o && { id: x.id, nama: o.nama, saldo: o.saldoTempo, lewat: o.saldoLewat, limit: o.tempoAktif && o.lamaTempoHari !== null ? o.limitTempo : null }), () => catat(x.kunci, null));
+      if (x.jenis === "pelanggan") catat(x.kunci, adapter.pelangganById(toko, x.id).then((o) => o && { id: x.id, nama: o.nama, saldo: o.saldoTempo, lewat: o.saldoLewat, limit: o.tempoAktif && o.lamaTempoHari !== null ? o.limitTempo : null }));
       if (x.jenis === "nota lama") {
-        adapter.notaById(toko, x.id).then((n) => catat(x.kunci, n && { id: n.pelanggan_id, nama: n.pelanggan_id === PELANGGAN_UMUM_ID ? "Umum" : n.pembeli.nama, saldo: 0, lewat: 0, limit: null }),
-          () => catat(x.kunci, null));
+        catat(x.kunci, adapter.notaById(toko, x.id).then((n) => n && { id: n.pelanggan_id, nama: n.pelanggan_id === PELANGGAN_UMUM_ID ? "Umum" : n.pembeli.nama, saldo: 0, lewat: 0, limit: null }));
       }
     }
     if (supplier.length) {
-      adapter.daftarSupplier(toko, "", 1000, 0).then(
-        (semua) => { for (const x of supplier) { const s = semua.find((y) => y.id === x.id); catat(x.kunci, s ? { id: x.id, nama: s.nama, saldo: 0, lewat: 0, limit: null } : null); } },
-        () => { for (const x of supplier) catat(x.kunci, null); },
-      );
+      const semua = adapter.daftarSupplier(toko, "", 1000, 0);
+      for (const x of supplier) catat(x.kunci, semua.then((y) => { const s = y.find((z) => z.id === x.id); return s ? { id: x.id, nama: s.nama, saldo: 0, lewat: 0, limit: null } : null; }));
     }
   }, [adapter, toko, daftar]);
 
@@ -756,7 +780,8 @@ export function HalPersetujuan() {
               </div>
             ) : (
               <div className="mt-2">
-                {/* [rev 3.56] as the phone decision: not sent for a request that is gone, or while whom it is about is still being read */}
+                {/* [rev 3.56] as the phone decision: not sent for a request that is gone, or while whom it is about is still being read (here a
+                    refusal waits too, at most BATAS_BACA_MS: FormPin cannot hold back its approval alone) */}
                 {hilang ? <p className="text-sm font-semibold text-amber-900">{TEKS_HILANG}</p>
                   : dibaca && pin?.id === p.id ? <p className="text-sm font-semibold text-amber-900">Tunggu: data {dibaca.jenis} permintaan ini masih dibaca.</p> : null}
                 {pin?.id === p.id ? (
@@ -772,7 +797,7 @@ export function HalPersetujuan() {
       </ul>
       {tanya ? (
         <Konfirmasi judul={tanya.keputusan === "disetujui" ? "Setujui permintaan ini?" : "Tolak permintaan ini?"} ya={tanya.keputusan === "disetujui" ? "Ya, setujui" : "Ya, tolak"}
-          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id) || !!pihakDibaca(tanya.p, pihak)} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
+          bahaya={tanya.keputusan === "ditolak"} nonaktif={sibuk} yaNonaktif={!masihAda.has(tanya.p.id) || (tanya.keputusan === "disetujui" && !!pihakDibaca(tanya.p, pihak))} onYa={() => void putuskan(tanya)} onBatal={tutupTanya}>
           <p>{ringkasPermintaan(tanya.p, angkaDari(tanya.p))}</p>
           {catatan[tanya.p.id]?.trim() ? <p>Catatan: {catatan[tanya.p.id]!.trim()}</p> : null}
           {/* while the decision is on its way the request may leave the list because of this very decision */}

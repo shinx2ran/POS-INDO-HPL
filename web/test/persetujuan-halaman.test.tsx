@@ -1,7 +1,7 @@
 // The page /persetujuan (hal/Persetujuan.tsx): each kind of request shows its figures, a decision is sent only from its confirmation,
 // a note belongs to one request, and a refresh never moves or swaps the card being acted on. The requests are built here, as the asking
 // screens and minta_persetujuan make them; every name, number and amount is invented.
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,14 +16,25 @@ import { CV, SEKARANG, TOKO2 } from "./bantu.ts";
 
 /** The page's 10-second refresh, run by the test itself. */
 let segarkan: (() => void)[] = [];
+/** The 10-second limits of the side reads that are running now, run by the test itself: a limit the page clears is no longer here. */
+const batasBaca = new Map<unknown, () => void>();
 beforeEach(() => {
   segarkan = [];
+  batasBaca.clear();
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
   const asli = globalThis.setInterval;
   vi.spyOn(globalThis, "setInterval").mockImplementation(((f: () => void, ms?: number, ...x: unknown[]) => {
     if (ms === 10_000) { segarkan.push(f); return asli(() => undefined, 1_000_000); }
     return asli(f, ms, ...x);
   }) as typeof setInterval);
+  const [asliTunda, asliHapus] = [globalThis.setTimeout, globalThis.clearTimeout];
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((f: () => void, ms?: number, ...x: unknown[]) => {
+    if (ms !== 10_000) return asliTunda(f, ms, ...x);
+    const t = asliTunda(() => undefined, 1_000_000);
+    batasBaca.set(t, f);
+    return t;
+  }) as typeof setTimeout);
+  vi.spyOn(globalThis, "clearTimeout").mockImplementation((t) => { batasBaca.delete(t); asliHapus(t as never); });
 });
 afterEach(() => { vi.restoreAllMocks(); Reflect.deleteProperty(document, "visibilityState"); sessionStorage.clear(); });
 
@@ -59,6 +70,8 @@ const urutan = () => within(screen.getByRole("list", { name: "Permintaan persetu
 const tombol = (id: string, nama: "Setujui" | "Tolak") => within(kartu(id)).getByRole("button", { name: nama }) as HTMLButtonElement;
 const catatan = (id: string) => within(kartu(id)).getByLabelText("Catatan") as HTMLInputElement;
 const detak = () => act(async () => { for (const f of segarkan) f(); });
+/** Ten seconds pass for every side read that is still running. */
+const sepuluhDetik = () => act(async () => { const f = [...batasBaca.values()]; batasBaca.clear(); for (const x of f) x(); });
 type U = ReturnType<typeof userEvent.setup>;
 const pilihToko = (u: U, toko: string) => u.selectOptions(screen.getByLabelText("Toko"), toko);
 const idPo = (nomor: string) => `7d000000-0000-4000-8000-00000000000${nomor === "PO-SATU" ? 1 : 2}`;
@@ -812,7 +825,7 @@ describe("/persetujuan: the request says what and for whom", () => {
     expect((await screen.findByRole("dialog")).textContent).toContain("Pelanggan: Pelanggan Satu · Tagihan lewat tempo: Rp 300.000 · Utang pelanggan sekarang Rp 4.800.000 · Limit tempo Rp 5.000.000 · Nota baru Rp 700.000");
   });
 
-  it.each<[string, "Setujui" | "Tolak"]>([["r1", "Setujui"], ["r1", "Tolak"], ["r2", "Setujui"]])("while the name is being read the confirmation says so and cannot be sent; when the read failed the owner decides (%s %s)", async (id, nama) => {
+  it.each([["r1"], ["r2"]])("while the name is being read the confirmation says so and an approval cannot be sent; when the read failed the owner decides (%s)", async (id) => {
     const u = userEvent.setup();
     let gagal!: (e: Error) => void;
     const lama = () => new Promise<never>((_r, t) => { gagal = t; });
@@ -820,9 +833,9 @@ describe("/persetujuan: the request says what and for whom", () => {
       ? minta({ id, jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 1_000_000, limit: 5_000_000 } })
       : minta({ id, jenisAksi: "bayar_supplier", nilaiBanding: 700_000, rincian: { supplier_id: "s-1", tempat: "kas" } })],
     (a) => { vi.spyOn(a, "pelangganById").mockImplementation(lama); vi.spyOn(a, "daftarSupplier").mockImplementation(lama); });
-    await u.click(tombol(id, nama));
+    await u.click(tombol(id, "Setujui"));
     const d = await screen.findByRole("dialog");
-    const ya = within(d).getByRole("button", { name: nama === "Setujui" ? "Ya, setujui" : "Ya, tolak" }) as HTMLButtonElement;
+    const ya = within(d).getByRole("button", { name: "Ya, setujui" }) as HTMLButtonElement;
     expect(d.textContent).toContain(id === "r1" ? "Pelanggan: Memuat nama… · Utang dan limit tempo: Memuat… · Nota baru Rp 700.000" : "Supplier: Memuat nama… · Jumlah Rp 700.000");
     expect(ya.disabled).toBe(true);
     await act(async () => { gagal(putusJaringan()); });
@@ -1189,5 +1202,170 @@ describe("/persetujuan: the PIN form waits as the phone decision does", () => {
     expect(within(kartu("r2")).queryByText("Permintaan ini sudah diputuskan atau sudah kedaluwarsa.")).toBeTruthy();
     await isiPin();
     expect(putus).not.toHaveBeenCalled();
+  });
+});
+
+describe("/persetujuan: a side read that never answers", () => {
+  const [SATU, DUA] = ["7a000000-0000-4000-8000-000000000001", "7a000000-0000-4000-8000-00000000000b"];
+  const LABEL = "Pelanggan nota pengganti";
+  const MEMUAT = "Umum (nota lama: Memuat nama…)";
+  const BELUM = "Umum (nota lama: Nama belum terbaca)";
+  type Baca = { jawab: (x: unknown) => void; gagal: (e: Error) => void };
+  /** a read that answers only when the test says so; `baca`: each call of it, in order */
+  const gantung = () => {
+    const baca: Baca[] = [];
+    return { baca, f: () => new Promise<never>((r, t) => { baca.push({ jawab: r as never, gagal: t }); }) };
+  };
+  const koreksi = (pelanggan: string) => minta({ id: "r1", jenisAksi: "koreksi", notaId: "n-lama", notaNomor: "INV-261207-009", nilaiBanding: 400_000, nilaiSelisih: 0,
+    rincian: { pelanggan_id: pelanggan, pengganti: { total_tampil: 400_000 } } });
+  const notaDari = (nama: string) => ({ id: "n-lama", pelanggan_id: SATU, pembeli: { nama } });
+  const orang = (nama: string) => ({ nama, saldoLewat: 0, saldoTempo: 900_000, tempoAktif: true, limitTempo: 5_000_000, lamaTempoHari: 30 });
+  /** a Koreksi for the walk-in customer, its old nota never read */
+  const bukaGantung = async () => {
+    const nota = gantung();
+    return { ...(await buka([koreksi(PELANGGAN_UMUM_ID)], (a) => { vi.spyOn(a, "notaById").mockImplementation(nota.f); })), nota: nota.baca };
+  };
+  const bukaDialog = async (u: U, nama: "Setujui" | "Tolak") => {
+    await u.click(tombol("r1", nama));
+    const d = await screen.findByRole("dialog");
+    return { d, ya: within(d).getByRole("button", { name: nama === "Setujui" ? "Ya, setujui" : "Ya, tolak" }) as HTMLButtonElement };
+  };
+
+  it("the old nota: no approval during its 10 seconds; after them the card says the name was not read and the owner decides", async () => {
+    const u = userEvent.setup();
+    const { putus, nota } = await bukaGantung();
+    const { d, ya } = await bukaDialog(u, "Setujui");
+    // a refresh within the 10 seconds changes nothing and does not ask again
+    await detak();
+    expect(d.textContent).toContain(`${LABEL}: ${MEMUAT}`);
+    expect(ya.disabled).toBe(true);
+    expect(nota.length).toBe(1);
+    await sepuluhDetik();
+    expect(d.textContent).toContain(`${LABEL}: ${BELUM}`);
+    expect(angka("r1")).toMatchObject({ [LABEL]: BELUM });
+    expect(ya.disabled).toBe(false);
+    await u.click(ya);
+    await waitFor(() => expect(putus.mock.calls.map(([x]) => [x.permintaan_id, x.keputusan])).toEqual([["r1", "disetujui"]]));
+  });
+
+  it("a read that was given up is asked again by a refresh and by 'Muat ulang', one still within its 10 seconds is not, nor one that answered", async () => {
+    const u = userEvent.setup();
+    const { nota } = await bukaGantung();
+    const muatUlang = async () => { await u.click(screen.getByRole("button", { name: "Muat ulang" })); await act(async () => undefined); };
+    await sepuluhDetik();
+    await detak();
+    expect(nota.length).toBe(2);
+    await detak();
+    await muatUlang();
+    expect(nota.length).toBe(2);
+    await sepuluhDetik();
+    await muatUlang();
+    expect(nota.length).toBe(3);
+    // asked again, but what the card says stays until the answer: the decision is not locked again
+    expect(angka("r1")).toMatchObject({ [LABEL]: BELUM });
+    await act(async () => { nota[2]!.jawab(notaDari("Pelanggan Satu")); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Umum (nota lama: Pelanggan Satu)" });
+    // its limit went with the answer
+    expect(batasBaca.size).toBe(0);
+    await detak();
+    await muatUlang();
+    expect(nota.length).toBe(3);
+  });
+
+  it("the late answer of a read that was given up is used, and the read is not done again", async () => {
+    const { nota } = await bukaGantung();
+    await sepuluhDetik();
+    expect(angka("r1")).toMatchObject({ [LABEL]: BELUM });
+    await act(async () => { nota[0]!.jawab(notaDari("Pelanggan Satu")); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Umum (nota lama: Pelanggan Satu)" });
+    await detak();
+    expect(nota.length).toBe(1);
+  });
+
+  it("the late answer or failure of a read that was given up changes nothing once a newer read was started", async () => {
+    const { nota } = await bukaGantung();
+    await sepuluhDetik();
+    await detak();
+    await sepuluhDetik();
+    await detak();
+    expect(nota.length).toBe(3);
+    await act(async () => { nota[0]!.jawab(notaDari("Nama Usang")); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: BELUM });
+    await act(async () => { nota[2]!.jawab(notaDari("Pelanggan Satu")); });
+    await act(async () => { nota[1]!.gagal(putusJaringan()); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Umum (nota lama: Pelanggan Satu)" });
+    await detak();
+    expect(nota.length).toBe(3);
+  });
+
+  it("the customer and the old nota each have their own 10 seconds: an approval waits for both", async () => {
+    const u = userEvent.setup();
+    const [pelanggan, nota] = [gantung(), gantung()];
+    await buka([koreksi(DUA)], (a) => { vi.spyOn(a, "pelangganById").mockImplementation(pelanggan.f); vi.spyOn(a, "notaById").mockImplementation(nota.f); });
+    const { ya } = await bukaDialog(u, "Setujui");
+    await act(async () => { nota.baca[0]!.jawab(notaDari("Pelanggan Satu")); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Memuat nama… (nota lama: Pelanggan Satu)" });
+    expect(ya.disabled).toBe(true);
+    await sepuluhDetik();
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Nama belum terbaca (nota lama: Pelanggan Satu)" });
+    expect(ya.disabled).toBe(false);
+    await detak();
+    await act(async () => { pelanggan.baca[1]!.jawab(orang("Pelanggan Dua")); });
+    expect(angka("r1")).toMatchObject({ [LABEL]: "Pelanggan Dua (nota lama: Pelanggan Satu)" });
+    expect([pelanggan.baca.length, nota.baca.length]).toEqual([2, 1]);
+  });
+
+  it.each<[string, Partial<Persetujuan>, Record<string, string>, Record<string, string>]>([
+    ["the customer of a tempo request", { jenisAksi: "tempo_lewat", rincian: { pelanggan_id: "p-1", saldo: 1_000_000, limit: 5_000_000, tempo_boleh: true, saldo_lewat: 0 } },
+      { Pelanggan: "Memuat nama…", "Utang dan limit tempo": "Memuat…" }, { Pelanggan: "Nama belum terbaca", "Utang pelanggan": "Rp 1.000.000", Perhatian: "Angka saat persetujuan diminta." }],
+    ["the supplier of a payment", { jenisAksi: "bayar_supplier", rincian: { supplier_id: "s-1", tempat: "kas" } }, { Supplier: "Memuat nama…" }, { Supplier: "Nama belum terbaca" }],
+  ])("%s: the same limit, then what is shown for a failed read", async (_n, p, dulu, lalu) => {
+    const u = userEvent.setup();
+    const g = gantung();
+    await buka([minta({ id: "r1", nilaiBanding: 700_000, ...p } as never)], (a) => { vi.spyOn(a, "pelangganById").mockImplementation(g.f); vi.spyOn(a, "daftarSupplier").mockImplementation(g.f); });
+    const { ya } = await bukaDialog(u, "Setujui");
+    expect(angka("r1")).toMatchObject(dulu);
+    expect(ya.disabled).toBe(true);
+    await sepuluhDetik();
+    expect(angka("r1")).toMatchObject(lalu);
+    expect(ya.disabled).toBe(false);
+    await detak();
+    expect(g.baca.length).toBe(2);
+  });
+
+  it.each<[string, Persetujuan]>([
+    ["the old nota of a Koreksi", koreksi(PELANGGAN_UMUM_ID)],
+    ["the customer of a tempo request", minta({ id: "r1", jenisAksi: "tempo_lewat", nilaiBanding: 700_000, rincian: { pelanggan_id: "p-1", saldo: 0, limit: 5_000_000 } })],
+  ])("a refusal is not held back while %s is being read", async (_n, p) => {
+    const u = userEvent.setup();
+    const g = gantung();
+    const { putus } = await buka([p], (a) => { vi.spyOn(a, "pelangganById").mockImplementation(g.f); vi.spyOn(a, "notaById").mockImplementation(g.f); });
+    const { d, ya } = await bukaDialog(u, "Tolak");
+    expect(d.textContent).toContain("Memuat nama…");
+    expect(ya.disabled).toBe(false);
+    await u.click(ya);
+    await waitFor(() => expect(putus.mock.calls.map(([x]) => [x.permintaan_id, x.keputusan])).toEqual([["r1", "ditolak"]]));
+  });
+
+  it("the PIN form opens after the 10 seconds too", async () => {
+    const u = userEvent.setup();
+    const g = gantung();
+    const { a, isi } = await buka([diskon("r2")], (x) => { vi.spyOn(x, "notaById").mockImplementation(g.f); });
+    isi.daftar = [{ ...koreksi(PELANGGAN_UMUM_ID), dimintaOleh: (await a.siapaSaya())!.uid }];
+    await detak();
+    await u.click(await within(kartu("r1")).findByRole("button", { name: "Putuskan dengan PIN" }));
+    expect(tombol("r1", "Setujui").matches(":disabled")).toBe(true);
+    await sepuluhDetik();
+    expect(angka("r1")).toMatchObject({ [LABEL]: BELUM });
+    expect(kartu("r1").textContent).not.toContain("Tunggu:");
+    expect(tombol("r1", "Setujui").matches(":disabled")).toBe(false);
+    expect(tombol("r1", "Tolak").matches(":disabled")).toBe(false);
+  });
+
+  it("leaving the page ends the limits of its reads", async () => {
+    await bukaGantung();
+    expect(batasBaca.size).toBe(1);
+    cleanup();
+    expect(batasBaca.size).toBe(0);
   });
 });
