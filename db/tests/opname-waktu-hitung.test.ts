@@ -356,7 +356,7 @@ describe("the mark 'time uncertain' outlasts the next sends of the sheet (O6-1)"
     expect((await isi(t)).map((x) => x[1])).toEqual([true]);
   });
 
-  it("only that row: a changed quantity (typed now, even when it lands on the same instant), another item, unit, area or time, and a row without a time are not marked", async () => {
+  it("only that row: a changed quantity (typed now, even when it lands on the same instant), another item, area or time, and a row without a time are not marked; the same item in another unit is", async () => {
     const a = await barang("10"), b = await barang("5");
     const op = await mulaiOk(k, CV, { area: ["R1", "R2"] }, pada("16:00", TGL));
     const trip = (sj: string, w: object) => ({ barang_id: BRG.trip, satuan_jual_id: sj, qty: "1", area: "R1", ...w });
@@ -369,7 +369,7 @@ describe("the mark 'time uncertain' outlasts the next sends of the sheet (O6-1)"
     };
     expect(await coba([baris(a, "9", { umur_ms: 20 * MENIT }), trip(SJ.trip_lembar, w)], "16:30")).toEqual([[jam("16:10"), false], [jam("16:10"), true]]);
     expect(await coba([baris(b, "5", w), trip(SJ.trip_ikat, w), { ...baris(a, "10", w), area: "R2" }, baris(a, "10")], "16:31"))
-      .toEqual([[jam("16:10"), false], [jam("16:10"), false], [jam("16:10"), false], [jam("16:31"), false]]);
+      .toEqual([[jam("16:10"), false], [jam("16:10"), true], [jam("16:10"), false], [jam("16:31"), false]]);   // the sheet gives a row back in the base unit
     expect(await coba([baris(a, "10", { diketik_pada: jam("16:10").replace(".000Z", ".001Z") })], "16:32")).toEqual([[jam("16:10").replace(".000Z", ".001Z"), false]]);
   });
 });

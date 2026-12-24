@@ -440,14 +440,14 @@ export class OpnamePalsu implements TautanDinamis {
     const area = o.area.filter((a) => baris.some((r) => String(r.area).trim() === a));
     // [rev 3.56] step 6: the count time of a row, kept inside [the count's start - 5 minutes, the call]; marked when moved by that, when the press was
     // over 2 minutes from the call or its age is at the limit (umur_ms rows), when the page says so (waktu_ragu), or when its diketik_pada is the time
-    // of a marked row of the count this call replaces (same area, item and unit)
+    // of a marked row of this count, area and item: of any earlier send (counting, replaced or withdrawn) and in any unit
     const kini = Date.parse(c.waktu);
     const bawah = Date.parse(o.dimulaiPada) - 5 * 60_000;
     const ragu = !kosong(m.waktu_kirim_pc) && Math.abs(kini - Date.parse(String(m.waktu_kirim_pc))) > 120_000;
-    const bertanda = this.efektif(o).filter((e) => e.r.disesuaikan).map((e) => e.r);
-    const waktuBaris = (r: M, satuanId: string) => {
+    const bertanda = this.tautanDari(o).flatMap((x) => x.baris).filter((x) => x.disesuaikan);
+    const waktuBaris = (r: M) => {
       const tetapRagu = !kosong(r.diketik_pada) && bertanda.some((x) => x.area === String(r.area).trim() && x.barang_id === String(r.barang_id)
-        && x.satuan_jual_id === satuanId && Date.parse(x.diketik_pada) === Date.parse(String(r.diketik_pada)));
+        && Date.parse(x.diketik_pada) === Date.parse(String(r.diketik_pada)));
       const hitung = !kosong(r.diketik_pada) ? Date.parse(String(r.diketik_pada)) : !kosong(r.umur_ms) ? kini - Number(r.umur_ms) : kini;
       return { diketik_pada: new Date(Math.max(Math.min(hitung, kini), bawah)).toISOString(),
         disesuaikan: (!kosong(r.umur_ms) && (ragu || r.umur_ms === UMUR_HITUNG_PC_MAKS_MS)) || r.waktu_ragu === true || tetapRagu || hitung > kini || hitung < bawah };
@@ -457,7 +457,7 @@ export class OpnamePalsu implements TautanDinamis {
       dibuat: c.waktu, kedaluwarsa: c.waktu, dibuka: null, perangkat: null, perangkatKirim: null, dipakai: c.waktu, ditarik: null, penghitungUid: c.uid, kirim: null,
       baris: baris.map((r) => {
         const su = satuanBaris(r, this.o.barang.find((x) => x.id === String(r.barang_id) && x.tokoId === c.toko))!;   // checked above
-        return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), ...waktuBaris(r, su.id),
+        return { barang_id: String(r.barang_id), satuan_jual_id: su.id, qty: String(r.qty), area: String(r.area).trim(), ...waktuBaris(r),
           qtyDasar: (milli(String(r.qty)) * milli(su.isi)) / 1000n, isi: su.isi, catatan: typeof r.catatan === "string" && r.catatan.trim() ? r.catatan.trim() : null };
       }),
     };

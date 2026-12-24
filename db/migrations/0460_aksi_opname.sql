@@ -490,10 +490,12 @@ END $$;
 -- boolean per row, absent or null = false; another type MUATAN_TIDAK_VALID {kolom: 'baris[i].waktu_ragu'}): the PC's clock
 -- was corrected between the row's last edit and the press, so umur_ms is off by that correction: the count time is computed
 -- as above and that row alone is waktu_disesuaikan.
--- [rev 3.56] The mark is kept: a row whose diketik_pada is the count time of a waktu_disesuaikan row of the count this call replaces
--- (the area's rows of _baris_hitung_berlaku before the call; same area, item and unit) is waktu_disesuaikan again, whatever marked it
--- first. Compared in whole milliseconds, so a client that drops the microseconds keeps the mark too. A row typed anew states umur_ms
--- (or nothing), never diketik_pada: this rule does not mark it.
+-- [rev 3.56] The mark is kept: a row whose diketik_pada is the count time of a waktu_disesuaikan row of the same stok_opname, area and
+-- item is waktu_disesuaikan again, whatever marked it first. The earlier row may be of any send, a phone link's, a recount link's or a
+-- PC call's, that counts now, was replaced or was withdrawn (the sheet can be older than the count it replaces), and in any unit (the
+-- sheet gives a phone's 1 ikat back as 10 lembar). Compared in whole milliseconds, so a client that drops the microseconds keeps the
+-- mark too. A row typed anew states umur_ms (or nothing), never diketik_pada: this rule does not mark it. A mark too many is accepted
+-- (the time of a retyped row that equals an older marked row's to the millisecond): it only makes the owner look twice.
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -626,10 +628,11 @@ BEGIN
     CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
     CROSS JOIN LATERAL (SELECT u.umur, coalesce((e.v ->> 'diketik_pada')::timestamptz, v_waktu - u.umur * interval '1 millisecond', v_waktu) AS hitung
                           FROM (SELECT (e.v ->> 'umur_ms')::numeric::int AS umur) u) w
-    -- [rev 3.56] the marked rows of the count this call replaces (this call's link is not used yet, so it is not among them)
-    LEFT JOIN (SELECT DISTINCT r.area, r.barang_id, r.satuan_jual_id, date_trunc('milliseconds', r.diketik_pada) AS ketik
-                 FROM _baris_hitung_berlaku(v_opname) r WHERE r.waktu_disesuaikan) g
-           ON g.area = btrim(e.v ->> 'area') AND g.barang_id = b.id AND g.satuan_jual_id = s.id
+    -- [rev 3.56] the marked rows of every earlier send of this count, in any unit (this statement's own rows are not visible to it);
+    -- DISTINCT over exactly the columns compared, so a row of the call matches at most once
+    LEFT JOIN (SELECT DISTINCT r.area, r.barang_id, date_trunc('milliseconds', r.diketik_pada) AS ketik
+                 FROM baris_hitung r WHERE r.stok_opname_id = v_opname AND r.waktu_disesuaikan) g
+           ON g.area = btrim(e.v ->> 'area') AND g.barang_id = b.id
           AND g.ketik = date_trunc('milliseconds', (e.v ->> 'diketik_pada')::timestamptz)
    ORDER BY e.i;
   GET DIAGNOSTICS v_jumlah = ROW_COUNT;
