@@ -225,6 +225,14 @@ describe("simpan_nota: prices, tiers, discount, fee, approvals", () => {
     expect((await simpanNota(k, KASIR, CV, m(await buatPersetujuan(k, "harga_manual", { keputusan: "ditolak", rincian: hm })), o1)).kode).toBe("PERSETUJUAN_DITOLAK");
     expect((await simpanNota(k, KASIR, CV, m(await buatPersetujuan(k, "harga_manual", { waktu: "2027-01-05T02:00:00.000Z", rincian: hm })), o1)).kode)
       .toBe("PERSETUJUAN_KEDALUWARSA");
+    // [rev 3.56] undecided AND past its time: it can never be decided (putuskan_persetujuan refuses it), so the answer is "expired",
+    // not "not decided yet": the till stops waiting and the cashier asks again. One minute before its time it is still "not decided yet".
+    const basi = await buatPersetujuan(k, "harga_manual", { keputusan: null, waktu: "2027-01-05T02:00:00.000Z", rincian: hm });
+    expect(await simpanNota(k, KASIR, CV, m(basi), { waktu: "2027-01-05T02:29:00.000Z" })).toMatchObject({ kode: "PERSETUJUAN_BELUM_DIPUTUSKAN" });
+    expect(await simpanNota(k, KASIR, CV, m(basi), o1)).toMatchObject({ kode: "PERSETUJUAN_KEDALUWARSA",
+      rincian: { persetujuan_id: basi, kedaluwarsa_pada: "2027-01-05T02:30:00.000Z" } });
+    expect(await aksi(k, PEMILIK, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: basi, keputusan: "disetujui", cara: "pin_di_kasir" }, o1))
+      .toMatchObject({ ok: false, kode: "PERSETUJUAN_KEDALUWARSA" });
     expect(await simpanNota(k, KASIR, CV, m(await buatPersetujuan(k, "harga_manual", { nilai: 99999, rincian: hm })), o1)).toMatchObject({
       kode: "PERSETUJUAN_TIDAK_COCOK", rincian: { nilai_banding: 100000, disetujui: 99999 } });
     // nothing of a refused request was kept: no 'dipakai' row of these

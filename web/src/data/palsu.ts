@@ -1781,7 +1781,8 @@ export class AdapterPalsu implements Adapter {
     const x = this.minta.find((m) => m.id === idP && m.tokoId === c.toko);
     if (!x) throw new Tolak("PERSETUJUAN_TIDAK_DITEMUKAN", ada);
     if (x.jenisAksi !== jenis) throw new Tolak("PERSETUJUAN_TIDAK_COCOK", { ...ada, jenis_aksi: x.jenisAksi, diharapkan: jenis });
-    if (!x.putusan) throw new Tolak("PERSETUJUAN_BELUM_DIPUTUSKAN", ada);
+    // [rev 3.56] not decided and past its time: it can never be decided (putuskan refuses it), so it is "expired", as the database says
+    if (!x.putusan) throw new Tolak(x.kedaluwarsa < this.sekarang().getTime() ? "PERSETUJUAN_KEDALUWARSA" : "PERSETUJUAN_BELUM_DIPUTUSKAN", ada);
     if (x.putusan.keputusan === "ditolak") throw new Tolak("PERSETUJUAN_DITOLAK", ada);
     if (x.dipakai) throw new Tolak("PERSETUJUAN_SUDAH_DIPAKAI", ada);
     if (x.kedaluwarsa < this.sekarang().getTime()) throw new Tolak("PERSETUJUAN_KEDALUWARSA", ada);

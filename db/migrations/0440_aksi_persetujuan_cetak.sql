@@ -6,7 +6,8 @@
 -- _pakai_persetujuan(ctx, p_id, p_jenis_aksi, p_nilai_banding): checks the approval p_id of store
 -- ctx.toko_id and records its single use ('dipakai' row, kunci_pakai unique). Returns the 'dipakai' row id.
 -- Order of the checks: the request exists in this store (PERSETUJUAN_TIDAK_DITEMUKAN); it is of this kind
--- (PERSETUJUAN_TIDAK_COCOK); it is decided (PERSETUJUAN_BELUM_DIPUTUSKAN) and approved (PERSETUJUAN_DITOLAK);
+-- (PERSETUJUAN_TIDAK_COCOK); it is decided (PERSETUJUAN_BELUM_DIPUTUSKAN; [rev 3.56] PERSETUJUAN_KEDALUWARSA
+-- when it is past its time undecided, as it can never be decided then) and approved (PERSETUJUAN_DITOLAK);
 -- not used yet (PERSETUJUAN_SUDAH_DIPAKAI); not expired at ctx.waktu (PERSETUJUAN_KEDALUWARSA); the value
 -- now is not above the approved one (PERSETUJUAN_TIDAK_COCOK).
 -- [Builder decision] A request of another kind is PERSETUJUAN_TIDAK_COCOK {jenis_aksi, diharapkan}, like a
@@ -87,7 +88,14 @@ BEGIN
     PERFORM _tolak('PERSETUJUAN_TIDAK_COCOK', v_r || jsonb_build_object('jenis_aksi', v_m.jenis_aksi, 'diharapkan', p_jenis_aksi));
   END IF;
   SELECT * INTO v_p FROM permintaan_persetujuan WHERE kunci_putusan = p_id;
-  IF NOT FOUND THEN PERFORM _tolak('PERSETUJUAN_BELUM_DIPUTUSKAN', v_r); END IF;
+  IF NOT FOUND THEN
+    -- [rev 3.56] not decided and past its time: nobody can decide it any more (putuskan_persetujuan refuses it), so
+    -- the answer is "expired" and the device asks again instead of waiting for a decision that cannot come
+    IF v_waktu > v_m.kedaluwarsa_pada THEN
+      PERFORM _tolak('PERSETUJUAN_KEDALUWARSA', v_r || jsonb_build_object('kedaluwarsa_pada', _iso(v_m.kedaluwarsa_pada)));
+    END IF;
+    PERFORM _tolak('PERSETUJUAN_BELUM_DIPUTUSKAN', v_r);
+  END IF;
   IF v_p.keputusan <> 'disetujui' THEN PERFORM _tolak('PERSETUJUAN_DITOLAK', v_r || jsonb_build_object('catatan', v_p.catatan)); END IF;
   IF EXISTS (SELECT 1 FROM permintaan_persetujuan WHERE kunci_pakai = p_id) THEN PERFORM _tolak('PERSETUJUAN_SUDAH_DIPAKAI', v_r); END IF;
   IF v_waktu > v_m.kedaluwarsa_pada THEN
