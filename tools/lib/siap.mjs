@@ -109,8 +109,10 @@ const SQL_FAKTA = `
              AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = o.id)) AS opname_terbuka,
          (SELECT count(*)::int FROM stok_opname o WHERE o.toko_id = t.id AND o.jenis = 'awal'
              AND NOT EXISTS (SELECT 1 FROM kejadian_opname k WHERE k.opname_akhir = o.id)) AS opname_awal_terbuka,
-         -- [rev 3.56] (k7A-8) a debt paid later (a nota tempo or an opening debt) before the shop has sold anything
-         (SELECT count(*)::int FROM pembayaran p WHERE p.toko_id = t.id AND p.jenis = 'pelunasan' AND p.tanggal < $6::date) AS pelunasan_dini
+         -- [rev 3.56] (k7A-8) a debt paid later (a nota tempo or an opening debt) before the shop has sold anything. A payment on
+         -- a nota that has ended (cancelled or replaced) is left out: its money went back or moved, and no debt looks paid by it
+         (SELECT count(*)::int FROM pembayaran p WHERE p.toko_id = t.id AND p.jenis = 'pelunasan' AND p.tanggal < $6::date
+             AND NOT EXISTS (SELECT 1 FROM kejadian_nota k WHERE k.nota_akhir = p.nota_id)) AS pelunasan_dini
     FROM toko t WHERE t.id = $1::uuid`;
 
 /**

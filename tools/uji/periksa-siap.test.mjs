@@ -717,6 +717,29 @@ describe("leftovers and settings that only a count can show", () => {
     });
   });
 
+  it("[rev 3.56] (n1A-1) a test tempo nota that was paid and then cancelled leaves no reminder: its money went back and no debt looks paid", async () => {
+    await denganUbahan("pelunasan_batal", null, async (k) => {
+      const plg = (await k.query("SELECT id FROM pelanggan WHERE kode = 'PLG-A'")).rows[0].id;
+      await aksiPada(k, CV, "simpan_syarat_pelanggan", { versi: 1, pelanggan_id: plg, tingkat_harga: "standar", tempo_boleh: true, limit_tempo: 1000000, lama_tempo_hari: 30 }, "2027-01-01T03:30:00Z");
+      const n = { ...notaTunai(await satuanDari(k, "UJI-PLF")), pelanggan_id: plg, pembayaran: [{ metode: "tempo", jumlah: 30000, uang_diterima: null, referensi: null }] };
+      await aksiPada(k, CV, "simpan_nota", n, "2027-01-01T05:00:00Z");
+      const nid = (await k.query("SELECT id FROM nota")).rows[0].id;
+      await aksiPada(k, CV, "terima_pembayaran_tempo", { versi: 1, nota_id: nid, metode: "tunai", jumlah: 30000 }, "2027-01-01T05:10:00Z");
+      // while the paid test nota is still a sale, both rows speak: the nota itself is BELUM, and its payment is counted
+      let h = await periksa(k);
+      assert.deepEqual(belum(h), ["CV:nota_uji"]);
+      assert.match(teksBaris(h, "CV", "pelunasan_dini"), /^Reminder: debt payments dated before the first selling day: 1 \(/);
+      const m = await aksiPada(k, CV, "minta_persetujuan", { versi: 1, jenis_aksi: "batalkan", nota_id: nid, alasan: "Nota uji", rincian: {} }, "2027-01-01T05:20:00Z");
+      await aksiPada(k, CV, "putuskan_persetujuan", { versi: 1, permintaan_id: m.data.permintaan_persetujuan.id, keputusan: "disetujui", cara: "pin_di_kasir", catatan: null }, "2027-01-01T05:20:00Z");
+      await aksiPada(k, CV, "batalkan_nota", { versi: 1, nota_id: nid, alasan: "Nota uji", persetujuan_id: m.data.permintaan_persetujuan.id, pengembalian: { metode: "tunai", referensi: null } }, "2027-01-01T05:21:00Z");
+      assert.deepEqual((await k.query("SELECT jenis, jumlah::text AS jumlah FROM mutasi_uang WHERE nota_id = $1 ORDER BY waktu", [nid])).rows,
+        [{ jenis: "pelunasan_tempo", jumlah: "30000" }, { jenis: "pengembalian", jumlah: "-30000" }]);
+      h = await periksa(k);
+      assert.deepEqual(belum(h), []);
+      assert.equal(teksBaris(h, "CV", "pelunasan_dini"), "No debt payment is dated before the first selling day");
+    });
+  });
+
   it("[rev 3.56] (k7A-7) the second store's opening stock lies only on items that are switched off: BELUM, in the rehearsal too; one active item in stock is enough", async () => {
     await denganUbahan("stok_mati", null, async (k) => {
       await aksiPada(k, TOKO2, "simpan_barang", { versi: 1, barang: { id: null, kode: "UJI-T3", nama: "Kuas Uji Tiga", kategori: "Uji", satuan_dasar: "buah" }, satuan: [{ id: null, satuan: "buah", isi: "1" }] });
