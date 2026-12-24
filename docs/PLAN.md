@@ -633,8 +633,10 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
   16 (every step) and PostgreSQL 18 (types, arithmetic, search, database, tools), all passed. Until then the commits since the
   practice release of 22 Dec had been tested on the builder's machine only (Node 22, PostgreSQL 16); production is PostgreSQL 18.
   The same workflow runs again as the first step of every release.
-- [ ] Merge the work branch into the default branch, on the owner's word: GitHub shows the go-live workflows (Siapkan produksi,
-  Kosongkan produksi, Muat saldo awal, Periksa siap jual, Akun pertama) only once their files are there.
+- [x] Merge the work branch into the default branch (24 Dec, evening WIB; a fast-forward, on the owner's reply "continue" to the
+  merge question): GitHub shows the go-live workflows (Siapkan produksi, Kosongkan produksi, Muat saldo awal, Periksa siap jual,
+  Akun pertama) only once their files are there. The merge starts no workflow: only `latihan-isi/permintaan.txt` and
+  `ujian-situs/versi.txt` (and the exam site's own workflow file) start one on a push, and the merge changes none of them.
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
   run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
 - [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.
