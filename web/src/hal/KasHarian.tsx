@@ -96,6 +96,8 @@ interface Tampil {
   label?: string; tanggal?: string; form?: Form; jumlah?: number | null; catatan?: string; jenis?: string; referensi?: string;
   /** [rev 3.45] the extra fields of Kas masuk (tempat, sumber) and Kas keluar (which old debt), and the owner's money form when it was the one sent */
   tempat?: "laci" | "rekening"; sumber?: string; jenisUtang?: UtangLama; uangPemilik?: FormUangPemilik | null;
+  /** [rev 3.56] the drawer (session id) the form was filled in for; null: no drawer was open */
+  sesi?: string | null;
 }
 const SEBUTAN: Record<Nama, string> = {
   buka: "pembukaan laci", masuk: "kas masuk", keluar: "kas keluar", setor: "setoran bank", pindah: "pindah ke kas kantor", tutup: "penutupan laci",
@@ -142,8 +144,14 @@ function KasHarianToko({ toko }: { toko: string }) {
     return n ? ((niat.tampilnya(n) as Tampil | undefined) ?? null) : null;
   });
   const [form, setForm] = useState<Form>(pulih?.form ?? null);
-  // [rev 3.56] null = nothing typed: "not filled", never sent as 0; a typed 0 is an amount
-  const [jumlah, setJumlah] = useState<number | null>(pulih?.jumlah ?? null);
+  // [rev 3.56] null = nothing typed: "not filled", never sent as 0; a typed 0 is an amount.
+  // The opening amount (Modal awal) is its own: it cannot be edited afterwards, so it is never an amount typed in a drawer form.
+  const [jumlah, setJumlah] = useState<number | null>(niat.tidakPasti("buka") ? null : pulih?.jumlah ?? null);
+  const [modalAwal, setModalAwal] = useState<number | null>(niat.tidakPasti("buka") ? pulih?.jumlah ?? null : null);
+  // [rev 3.56] whether the text in the amount box is an amount (`jumlah` keeps the last readable one while it is not)
+  const [terbaca, setTerbaca] = useState(true);
+  // [rev 3.56] the drawer (session id, null = none open) the typed amounts are for; undefined until the drawer is read
+  const [sesiIsian, setSesiIsian] = useState<string | null | undefined>(pulih?.sesi);
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [jenis, setJenis] = useState<string>(pulih?.jenis ?? "biaya");
   const [referensi, setReferensi] = useState(pulih?.referensi ?? "");
@@ -199,6 +207,8 @@ function KasHarianToko({ toko }: { toko: string }) {
     setUangPemilik(null);
     setBukaBaru(false);
     setJumlah(null);
+    setModalAwal(null);
+    setTerbaca(true);
     setCatatan("");
     setReferensi("");
     setTempat("laci");
@@ -225,6 +235,22 @@ function KasHarianToko({ toko }: { toko: string }) {
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
 
+  // [rev 3.56] another drawer is on screen than the one the typed amounts are for (another till closed or opened it): the open form and the
+  // amounts go. While an entry is frozen or on its way they stay as sent; this then happens as soon as its outcome is known.
+  const sesiLayar = laci ? (laci.sesi?.sesiKasId ?? null) : undefined;
+  if (sesiLayar !== undefined && sesiLayar !== sesiIsian && !kunciForm) {
+    setSesiIsian(sesiLayar);
+    if (sesiIsian !== undefined) {
+      setForm(null);
+      setJumlah(null);
+      setModalAwal(null);
+      setTerbaca(true);
+      setBukaBaru(false);
+      setMinta(false);
+      setMintaPindah(null);
+    }
+  }
+
   /** Show the ok answer of an entry (also one that landed while this screen was closed). */
   const tampilkanHasil = (nama: Nama, jawaban: Jawaban, tampil: Tampil | undefined) => {
     // [rev 3.38] an opening that closed the drawer of an earlier day automatically says so (the answer names that day)
@@ -234,7 +260,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     setUangPemilik(null);
     setMintaPindah(null);
     // [rev 3.56] the opening card stays until the drawer is read again: without its amount its button is off, so it cannot be sent a second time
-    if (nama === "buka") { setBukaBaru(false); setJumlah(null); }
+    if (nama === "buka") { setBukaBaru(false); setModalAwal(null); }
     void muat();
     if (nama === "tutup" && jawaban.data) {
       // the slip's first line; this screen is keyed by store, so it is the store whose drawer was closed
@@ -281,7 +307,7 @@ function KasHarianToko({ toko }: { toko: string }) {
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
-    const salinan: Tampil = { ...tampil, form, jumlah, catatan, jenis, referensi, tempat, sumber, jenisUtang: utangLama, uangPemilik };
+    const salinan: Tampil = { ...tampil, form, jumlah: nama === "buka" ? modalAwal : jumlah, catatan, jenis, referensi, tempat, sumber, jenisUtang: utangLama, uangPemilik, sesi: sesiIsian };
     const h = await niat.tulis<Record<string, unknown>>(nama, aksi, { versi: 1, ...muatan }, salinan);
     urus(nama, h);
     return h;
@@ -428,9 +454,9 @@ function KasHarianToko({ toko }: { toko: string }) {
       {(laci && !s) || (basi && bukaBaru) ? (
         <Kartu className="mt-3 flex max-w-md flex-col gap-3" aria-label="Buka laci" judul="Buka laci">
           <p className="ds-keterangan">Laci belum dibuka hari ini. Hitung uang yang ada di laci, lalu isi sebagai modal awal.</p>
-          <InputUang bolehKosong autoFocus id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
-          {jumlah === null ? <p className="text-sm text-slate-600">Isi modal awal (ketik 0 bila laci kosong).</p> : null}
-          {beku ? null : <Tombol disabled={niat.sibuk || jumlah === null} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah ?? 0)}` })}>Buka laci</Tombol>}
+          <InputUang bolehKosong autoFocus id="modal" label="Modal awal (uang di laci)" nilai={modalAwal} ubah={setModalAwal} disabled={kunciForm} />
+          {modalAwal === null ? <p className="text-sm text-slate-600">Isi modal awal (ketik 0 bila laci kosong).</p> : null}
+          {beku ? null : <Tombol disabled={niat.sibuk || modalAwal === null} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: modalAwal, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(modalAwal ?? 0)}` })}>Buka laci</Tombol>}
         </Kartu>
       ) : null}
       {s ? (
@@ -485,7 +511,7 @@ function KasHarianToko({ toko }: { toko: string }) {
                   ) : null}
                 </>
               ) : null}
-              <InputUang bolehKosong autoFocus key={form} id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
+              <InputUang bolehKosong autoFocus key={form} id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} ketik={setTerbaca} disabled={kunciForm} />
               {form === "keluar" && jenis === "kas_keluar_lain" ? (
                 <label className="text-sm">Utang lama{" "}
                   <select aria-label="Utang lama" className="rounded border px-1" disabled={kunciForm} value={utangLama} onChange={(e) => setUtangLama(e.target.value as UtangLama)}>
@@ -497,7 +523,8 @@ function KasHarianToko({ toko }: { toko: string }) {
               <label className="text-sm">{form === "keluar" && jenis === "pengembalian" ? "Catatan (wajib): nomor nota Toqoo dan barangnya" : form === "masuk" || form === "keluar" ? "Catatan (wajib)" : "Catatan"} <input aria-label="Catatan kas" disabled={kunciForm} maxLength={200} className="w-full rounded border px-2 py-1" value={catatan} onChange={(e) => setCatatan(e.target.value)} /></label>
               {form === "pindah" && !pemilik ? <p className="text-sm text-slate-600">Di atas batas kas keluar bebas perlu persetujuan pemilik.</p> : null}
               {form !== "tutup" ? null : jumlah === null ? <p className="text-sm text-slate-600">Isi uang yang dihitung (ketik 0 bila laci kosong).</p>
-                : <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p>}
+                // [rev 3.56] not worked out from the last readable amount while the box shows something else
+                : terbaca ? <p className="text-sm">Selisih: <b>{rupiah(jumlah - s.uangSeharusnya)}</b></p> : null}
               {form === "tutup" && duaToko ? lainBuka.map((x) => (
                 <p key={x.toko.id} className="text-sm text-slate-600" data-testid="uang-toko-lain">Uang toko lain yang seharusnya ada: <b>{rupiah(x.laci.sesi!.uangSeharusnya)}</b> ({x.toko.nama})</p>
               )) : null}

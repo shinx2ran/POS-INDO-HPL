@@ -127,7 +127,176 @@ describe("Tutup laci", () => {
   });
 });
 
+// [rev 3.56] the opening amount cannot be edited afterwards: it is never an amount typed in another form or for another drawer
+describe("another till changes the drawer while something is typed here", () => {
+  const MODAL = "Modal awal (uang di laci)";
+  const ISI = "Isi modal awal (ketik 0 bila laci kosong).";
+  const HITUNG = "Uang dihitung di laci";
+  const tutupDiKasirLain = async (a: AdapterPalsu) =>
+    expect(await aksi(a, "tutup_sesi_kas", { sesi_kas_id: (await a.sesiKasAktif(CV)).sesi!.sesiKasId, uang_dihitung: 500_000 })).toMatchObject({ ok: true });
+  const bukaDiKasirLain = async (a: AdapterPalsu, modal: number) => expect(await aksi(a, "buka_sesi_kas", { modal_awal: modal })).toMatchObject({ ok: true });
+  /** Every send of this action from the screen loses its answer (it does not arrive) until the returned function is called. */
+  const putuskan = (a: AdapterPalsu, nama: string) => {
+    pengaturanKirim.opsi = { jeda: [1, 1, 1], acak: () => 0 };
+    const asli = a.aksiSekali.bind(a);
+    let putus = true;
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak === nama && putus) throw new GalatTransport("Failed to fetch");
+      return asli(ak, toko, kunci, muatan);
+    });
+    return () => { putus = false; };
+  };
+  const pastiKosong = () => {
+    expect(kotak(MODAL).value).toBe("");
+    expect(screen.getByText(ISI)).toBeTruthy();
+  };
+
+  it("closed there while Setor bank is open here: Modal awal is empty, the hint shows, Buka laci is off and sends nothing", async () => {
+    const { a, u } = await siap(500_000);
+    await u.click(tombol("Setor bank"));
+    await u.type(kotak("Jumlah"), "450000");
+    await tutupDiKasirLain(a);
+    await u.click(tombol("Muat ulang"));
+    await screen.findByLabelText(MODAL);
+    pastiKosong();
+    expect(tombol("Buka laci").disabled).toBe(true);
+    await u.click(tombol("Buka laci"));
+    await tunggu();
+    expect(log(a, "buka_sesi_kas")).toHaveLength(1);   // the one of siap
+    // the amount typed there is the one sent, and the old form does not come back with the new drawer
+    await u.type(kotak(MODAL), "300000");
+    await u.click(tombol("Buka laci"));
+    await screen.findByTestId("uang-seharusnya");
+    expect(log(a, "buka_sesi_kas")[1]).toEqual({ versi: 1, modal_awal: 300_000, catatan: null });
+    expect(screen.queryByLabelText("Jumlah")).toBeNull();
+  });
+
+  it("closed there before the count of here was sent: after the refusal and Muat ulang, Modal awal is empty", async () => {
+    const { a, u } = await siap(500_000);
+    await u.click(tombol("Tutup laci"));
+    await u.type(kotak(HITUNG), "480000");
+    await tutupDiKasirLain(a);
+    await u.click(tombol("Simpan"));
+    await screen.findByText("SESI_SUDAH_DITUTUP");
+    expect(kotak(HITUNG).value).toBe("480.000");   // the same drawer is still on screen: the form stays
+    await u.click(tombol("Muat ulang"));
+    await screen.findByLabelText(MODAL);
+    pastiKosong();
+    expect(tombol("Buka laci").disabled).toBe(true);
+  });
+
+  it("closed and opened again there: the form and its amount go, they were for the other drawer", async () => {
+    const { a, u } = await siap(500_000);
+    await u.click(tombol("Tutup laci"));
+    await u.type(kotak(HITUNG), "480000");
+    await tutupDiKasirLain(a);
+    await bukaDiKasirLain(a, 300_000);
+    await u.click(tombol("Muat ulang"));
+    await waitFor(() => expect(screen.getByTestId("uang-seharusnya").textContent).toBe("Rp 300.000"));
+    expect(screen.queryByLabelText(HITUNG)).toBeNull();
+    expect(screen.queryByText(/Selisih/)).toBeNull();
+    await u.click(tombol("Tutup laci"));
+    expect(kotak(HITUNG).value).toBe("");
+  });
+
+  it("an opening amount typed here, then opened and closed there: Modal awal is empty again", async () => {
+    const { a, u } = await siap(null);
+    await u.type(await screen.findByLabelText(MODAL), "450000");
+    await bukaDiKasirLain(a, 500_000);
+    await u.click(tombol("Muat ulang"));
+    await screen.findByTestId("uang-seharusnya");
+    await tutupDiKasirLain(a);
+    await u.click(tombol("Muat ulang"));
+    await screen.findByLabelText(MODAL);
+    pastiKosong();
+  });
+
+  it("the same drawer read again keeps the open form and its amount, and a typed opening amount", async () => {
+    const { a, u } = await siap(500_000);
+    await u.click(tombol("Setor bank"));
+    await u.type(kotak("Jumlah"), "450000");
+    expect(await aksi(a, "catat_kas_masuk", { jenis: "kas_masuk_lain", jumlah: 20_000, catatan: "Uji coba", sumber: "lain" })).toMatchObject({ ok: true });
+    await u.click(tombol("Muat ulang"));
+    await waitFor(() => expect(screen.getByTestId("uang-seharusnya").textContent).toBe("Rp 520.000"));
+    expect(kotak("Jumlah").value).toBe("450.000");
+    cleanup();
+    const x = await siap(null);
+    await x.u.type(await screen.findByLabelText(MODAL), "300000");
+    const baca = vi.spyOn(x.a, "sesiKasAktif");
+    await x.u.click(tombol("Muat ulang"));
+    await waitFor(() => expect(baca).toHaveBeenCalled());
+    await tunggu();
+    expect(kotak(MODAL).value).toBe("300.000");
+  });
+
+  it("a frozen opening shows the amount that was sent, also after Muat ulang and after the screen was left", async () => {
+    const { a, u } = await siap(null);
+    const sambung = putuskan(a, "buka_sesi_kas");
+    await u.type(await screen.findByLabelText(MODAL), "300000");
+    await u.click(tombol("Buka laci"));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    await u.click(tombol("Muat ulang"));
+    await tunggu();
+    expect([kotak(MODAL).value, kotak(MODAL).disabled]).toEqual(["300.000", true]);
+    await u.click(screen.getByRole("link", { name: "Bayar tempo" }));
+    await u.click(screen.getByRole("link", { name: "Kas harian" }));
+    await screen.findByLabelText(MODAL);
+    expect([kotak(MODAL).value, kotak(MODAL).disabled]).toEqual(["300.000", true]);
+    sambung();
+    await u.click(tombol("Kirim ulang"));
+    await screen.findByTestId("uang-seharusnya");
+    expect(log(a, "buka_sesi_kas")).toEqual([{ versi: 1, modal_awal: 300_000, catatan: null }]);
+  }, 30_000);
+
+  it.each([[false], [true]])("a frozen count while the drawer is closed there (screen left in between: %s): Modal awal stays empty, before and after the refusal", async (pergi) => {
+    const { a, u } = await siap(500_000);
+    const sambung = putuskan(a, "tutup_sesi_kas");
+    await u.click(tombol("Tutup laci"));
+    await u.type(kotak(HITUNG), "480000");
+    await u.click(tombol("Simpan"));
+    await screen.findByText(/Pengiriman belum pasti/, {}, { timeout: 8000 });
+    sambung();
+    await tutupDiKasirLain(a);
+    if (pergi) {
+      await u.click(screen.getByRole("link", { name: "Bayar tempo" }));
+      await u.click(screen.getByRole("link", { name: "Kas harian" }));
+    } else await u.click(tombol("Muat ulang"));
+    await screen.findByLabelText(MODAL);
+    pastiKosong();
+    expect(kotak(MODAL).disabled).toBe(true);
+    // opened again there: the frozen form shows what was sent; once it is refused it goes, it counted the other drawer
+    await bukaDiKasirLain(a, 300_000);
+    await u.click(tombol("Muat ulang"));
+    await screen.findByTestId("uang-seharusnya");
+    expect(kotak(HITUNG).value).toBe("480.000");
+    await u.click(tombol("Kirim ulang"));
+    await screen.findByText("SESI_SUDAH_DITUTUP");
+    await waitFor(() => expect(screen.queryByLabelText(HITUNG)).toBeNull());
+    expect((await a.sesiKasAktif(CV)).sesi!.uangSeharusnya).toBe(300_000);
+  }, 30_000);
+});
+
 describe("text that is not an amount", () => {
+  // [rev 3.56] the Selisih is never worked out from the last readable amount while the box shows something else
+  it("a count that cannot be read shows no Selisih until it is corrected, or the form is opened again", async () => {
+    const { a, u } = await siap(1_000_000);
+    await u.click(tombol("Tutup laci"));
+    await u.type(kotak("Uang dihitung di laci"), "99000x");
+    expect(kotak("Uang dihitung di laci").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByText(/Selisih/)?.textContent ?? null).toBeNull();
+    await u.type(kotak("Uang dihitung di laci"), "{Backspace}");
+    expect(screen.getByText(/Selisih/).textContent).toBe("Selisih: -Rp 901.000");
+    await u.type(kotak("Uang dihitung di laci"), "x");
+    expect(screen.queryByText(/Selisih/)).toBeNull();
+    await u.click(tombol("Batal"));
+    await u.click(tombol("Tutup laci"));
+    expect(kotak("Uang dihitung di laci").value).toBe("");
+    // the fresh box is readable: a pasted count shows its difference at once
+    await u.paste("990000");
+    expect(screen.getByText(/Selisih/).textContent).toBe("Selisih: -Rp 10.000");
+    expect(log(a, "tutup_sesi_kas")).toEqual([]);
+  });
+
   const MERAH = "Angka tidak terbaca. Tulis angka saja, misalnya 50000.";
   it("stays red in the box and holds the save back until it is corrected; another form starts empty", async () => {
     const { a, u } = await siap(1_000_000);
