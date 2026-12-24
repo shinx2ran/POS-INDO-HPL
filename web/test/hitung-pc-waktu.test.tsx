@@ -403,6 +403,9 @@ describe("the count time of a row typed on the PC", () => {
     await screen.findByText("Pengiriman area Gudang belum pasti");
     putus = false;
     ke(32);
+    // [rev 3.56] 30 minutes without a key: the first press shows the screen lock and goes nowhere (KunciLayar, k6K-1; since k7S-2 its
+    // click reaches no button either, as in a browser); the password opens it and the sheet underneath is as it was
+    await kembaliKeLayar(u);
     await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
     await screen.findByText(/Hitungan area Gudang terkirim/);
     expect(new Set(badan).size).toBe(1);

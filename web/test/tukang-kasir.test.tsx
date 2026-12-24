@@ -9,6 +9,7 @@ import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { CV } from "./bantu.ts";
 import { ANDI, FEB, hpl, INTERIOR, keranjang, kunciLayar, log, type M, NIK, orang, pasang, pilihProyek, pilihTukang, PROYEK_NAMA, proses, proyekDi, RAHASIA, siap, tanpaNik, UJANG } from "./tukang-bantu.tsx";
 import { tahanDengan } from "./bantu.ts";
+import { kembaliKeLayar } from "./kunci-bantu.ts";
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); pengaturanKirim.opsi = {}; });
@@ -306,6 +307,9 @@ describe("R2e: a new tukang from the search", () => {
     expect(await within(d).findByText(/Belum pasti apakah tukang ini sudah tersimpan/)).toBeTruthy();
     vi.setSystemTime(new Date("2027-02-02T03:07:00Z"));   // minutes later: the code stays the one that was sent
     kirim.mockImplementation(asli);
+    // [rev 3.56] minutes without a key: the first press shows the screen lock and goes nowhere (KunciLayar, k6K-1; since k7S-2 its
+    // click reaches no button either, as in a browser); the password opens it and the form underneath is as it was
+    await kembaliKeLayar(u);
     await u.click(within(d).getByRole("button", { name: "Kirim ulang" }));
     await waitFor(() => expect(screen.getByTestId("komisi-untuk").textContent).toBe("Pak Contoh Baru"));
     expect((a as unknown as { pelanggan: { nama: string }[] }).pelanggan.filter((p) => p.nama === "Pak Contoh Baru")).toHaveLength(1);

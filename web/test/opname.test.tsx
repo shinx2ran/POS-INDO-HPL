@@ -19,6 +19,7 @@ import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { useNiat } from "../src/komponen/niat.ts";
 import { PenyediaApp, useApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, TOKO2, satuanDari } from "./bantu.ts";
+import { kembaliKeLayar } from "./kunci-bantu.ts";
 
 type U = ReturnType<typeof userEvent.setup>;
 const HPL = "HPL Putih Doff 0,8mm";
@@ -918,6 +919,9 @@ describe("after the review: stale choices, Periksa, polling, expiry, late answer
     putus = false;
     await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
     vi.setSystemTime(new Date(SEKARANG.getTime() + 20 * 60_000));    // 10:20 WIB: 10:30 is now too close
+    // [rev 3.56] 20 minutes without a key: the first press shows the screen lock and goes nowhere (KunciLayar, k6K-1; since k7S-2 its
+    // click reaches no button either, as in a browser); the password opens it and the page underneath is as it was
+    await kembaliKeLayar(u);
     await u.click(await screen.findByRole("button", { name: "Tarik & buat ulang" }));
     await urlTampil("Pak Contoh");
     expect(screen.getByText(/tautan baru berlaku sampai akhir hari ini/)).toBeTruthy();

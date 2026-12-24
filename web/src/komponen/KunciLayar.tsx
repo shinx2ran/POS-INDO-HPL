@@ -194,6 +194,9 @@ export function KunciLayar() {
     return () => {
       window.removeEventListener("keydown", tahan, { capture: true });
       window.removeEventListener("click", klik, { capture: true });
+      // the moment belongs to the lock it was started on: the next lock starts with none
+      if (klikMati.current !== null) clearTimeout(klikMati.current);
+      klikMati.current = null;
     };
   }, [terkunci]);
 
