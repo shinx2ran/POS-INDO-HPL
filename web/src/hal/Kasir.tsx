@@ -133,6 +133,17 @@ const PESAN_SATU_DARI_DUA = "Nota ini dikirim untuk dua toko. Periksa Riwayat to
 /** [rev 3.56] Periksa found the cart as it was sent before the cashier changed it */
 const pesanSebelumDiubah = (notas: readonly NotaLengkap[]): string =>
   `Yang tersimpan adalah keranjang sebelum diubah: ${notas.map((n) => `${n.nomor} ${rupiah(n.total)}`).join(" dan ")}. Perubahan sesudahnya BELUM tersimpan. Periksa nota yang tercetak, lalu masukkan yang belum ada sebagai nota baru.`;
+/** [rev 3.56] One store's lines as a text to compare: item, unit and quantity, in their order (the books write a quantity as "1.000", the cart as "1"). */
+const tandaBaris = (toko: string, baris: readonly { barang_id: string | null; satuan_jual_id: string | null; qty: string }[]): string =>
+  `${toko}: ${baris.map((b) => `${b.barang_id} ${b.satuan_jual_id} ${milliAman(b.qty)}`).join(", ")}`;
+/** The same of a saved nota (its delivery fee is a line of its own there; the total tells that one). */
+const tandaNota = (n: NotaLengkap): string => tandaBaris(n.toko_id, n.baris.filter((b) => b.jenis_baris === "barang").sort((a, b) => a.no_baris - b.no_baris));
+/** The same of a request as it was sent, one per store: each of the four saves carries its lines in a place of its own. */
+const tandaKiriman = (r: NotaRagu): string[] => {
+  type Isi = { toko_id?: string; baris?: Parameters<typeof tandaBaris>[1] };
+  const m = r.muatan as Isi & { bagian?: Isi[]; nota?: Isi; pengganti?: Isi };
+  return (m.bagian ?? [m.nota ?? m.pengganti ?? m]).map((x) => tandaBaris(x.toko_id ?? r.toko, x.baris ?? []));
+};
 /** [rev 3.56] The refusals that say the till's copy is old: of the customer's terms (tier, debt, limit), or of the store's rules (limits, payment methods). */
 const TOLAK_SYARAT: ReadonlySet<string> = new Set(["HARGA_BERUBAH", "TINGKAT_PERLU_PERSETUJUAN", "TEMPO_TIDAK_DIIZINKAN", "TEMPO_JATUH_TEMPO", "TEMPO_LEWAT_LIMIT"]);
 const TOLAK_ATURAN: ReadonlySet<string> = new Set(["DISKON_PERLU_PERSETUJUAN", "ONGKIR_PERLU_PERSETUJUAN", "METODE_TIDAK_AKTIF", "BAYAR_CAMPUR_BELUM"]);
@@ -415,7 +426,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /**
    * [rev 3.56] The sales of this user left in doubt elsewhere: when Kasir last went (a reload, a power cut, Keluar), by another tab, or under an
    * earlier key of this page (Kosongkan after Periksa found nothing: the request may still land). Until each is settled nothing is sold here. The
-   * key of the cart on the screen is left out: that one is sent and checked here. `pulihKosong`: the key Periksa did not find in the books, so the
+   * key of the cart on the screen is left out: that one is sent and checked here (`raguSendiri`). `pulihKosong`: the key Periksa did not find in the books, so the
    * cashier may also enter that sale again.
    */
   const tokoSaya = (r: NotaRagu): boolean => r.tokos.every((t) => saya?.keanggotaan.some((x) => x.toko.id === t));
@@ -424,11 +435,17 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   raguRef.current = ragu;
   const pulih = periksa ? null : ragu[0] ?? null;   // one check at a time: the cart on the screen first
   const [pulihKosong, setPulihKosong] = useState<string | null>(null);
+  /** [rev 3.56] The cart's own key while its record is there and nothing is being sent: Periksa stays on offer, also after it found nothing. */
+  const [raguSendiri, setRaguSendiri] = useState<string | null>(null);
+  const bisaPeriksa = periksa || (raguSendiri === k.kunci && !pulih);
   /** a check or a resend of `pulih` is running here: it says the outcome itself */
   const pulihKu = useRef(false);
   const muatRagu = useRef(() => {});
   muatRagu.current = () => {
     const semua = daftarRagu(uid);
+    const sendiri = kTerbaru.current.kunci;
+    if (!semua.some((r) => r.kunci === sendiri)) setRaguSendiri(null);
+    else if (!sedangKirim.current) setRaguSendiri(sendiri);   // (a first send under way has its record too, and is not in doubt yet)
     const baru = semua.filter((r) => r.kunci !== kTerbaru.current.kunci && tokoSaya(r));
     const hilang = raguRef.current.some((r) => !semua.some((x) => x.kunci === r.kunci));
     if (!hilang && JSON.stringify(baru) === JSON.stringify(raguRef.current)) return;
@@ -962,6 +979,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /** Another user is signed in by now (this save was answered late): his screen and his print are left alone; the nota is in Riwayat. */
   const orangLainMasuk = (): boolean => { const x = adapter.penggunaKini(); return x !== null && x !== uid; };
 
+  /** [rev 3.56] The user of this page is still the one signed in. Nobody signed in counts as not: an outcome that comes then may be seen by nobody. */
+  const masihMasuk = (): boolean => adapter.penggunaKini() === uid;
+
   /** To the print view of this user's nota. Signed out meanwhile: the same user signing in again finds it there, another one goes on to the till (Cetak). */
   const keCetak = () => { navigate("/cetak", { state: { untuk: uid } }); };
 
@@ -1007,7 +1027,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    * [rev 3.56] The send of every save of the till. The request is written down (data/ragu.ts) before its first send, and goes only at a definite
    * answer: ok, or a refusal of the database. A lost answer and "Masuk ulang" (an earlier try may have landed) keep it, and so does
    * KUNCI_SUDAH_DIPAKAI (an earlier send of the key did land). A payload refused on the device was not sent: it leaves things as they were. An
-   * answer that comes while another user is signed in is shown to nobody, so it keeps the record too: the cashier checks it when he is back.
+   * answer that comes while another user or nobody is signed in keeps the record too: the cashier checks it when he is back.
    */
   const kirimTercatat = async <T,>(r: NotaRagu): Promise<HasilKirim<T>> => {
     const lama = raguKunci(uid, r.kunci);
@@ -1016,7 +1036,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const hsl = await kirim<T>(r.aksi, r.toko, r.kunci, r.muatan).finally(() => { sedangKirim.current = false; });
     const j = hsl.jenis === "jawaban" ? hsl.jawaban : null;
     if ((j?.rincian as { lokal?: unknown } | null | undefined)?.lokal) kembalikanRagu(uid, r.kunci, lama);
-    else if (j && !orangLainMasuk() && (j.ok || j.kode !== "KUNCI_SUDAH_DIPAKAI")) hapusRagu(uid, r.kunci);
+    else if (j && masihMasuk() && (j.ok || j.kode !== "KUNCI_SUDAH_DIPAKAI")) hapusRagu(uid, r.kunci);
     else catatRagu(uid, r);   // (a check in another tab may have dropped it meanwhile)
     if (hsl.jenis === "masuk_ulang") setInfo("Masuk ulang");
     return hsl;
@@ -1105,8 +1125,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       return kirimKoreksi(setujuKoreksi.id, sidik, setujuKoreksi.kembali, setujuKoreksi.metode);
     }
     const bayar = metode === null ? "Tidak ada selisih" : `${arah === "kembali" ? "Uang kembali" : "Cara bayar"}: ${namaMetode(metode)} ${rupiah(selisihJumlah)}`;
+    // [rev 3.56] the approval is bound to the replacement's customer: he is named in the words of the approval page (hal/Persetujuan.tsx, `siapa`)
+    const lama = koreksi.nota;
+    const namaLama = lama.pelanggan_id === PELANGGAN_UMUM_ID ? "Umum" : lama.pembeli.nama;
+    const untuk = `${k.pelanggan?.nama ?? "Umum"}${(k.pelanggan?.pelangganId ?? PELANGGAN_UMUM_ID) === lama.pelanggan_id ? "" : ` (nota lama: ${namaLama})`}`;
     setDialog({ jenis: "koreksi", rincian: { pengganti: JSON.parse(sidik) }, sidik, kembali, metode,
-      ket: `Koreksi ${koreksi.nota.nomor}: ${rupiah(koreksi.nota.total)} menjadi ${rupiah(h.total)}. ${bayar}` });
+      ket: `Koreksi ${lama.nomor}: ${rupiah(lama.total)} menjadi ${rupiah(h.total)}. ${bayar}. Pelanggan nota pengganti: ${untuk}` });
   };
 
   /**
@@ -1567,10 +1591,12 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const catatanUntuk = ({ notas, satuDariDua }: Temuan, dari: NotaRagu | null): string | null => {
     if (satuDariDua) return PESAN_SATU_DARI_DUA;   // the other nota may be in the books: nothing here says it is not saved
     const urut = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
-    const jumlah = (f: (n: NotaLengkap) => number) => notas.reduce((a, n) => a + f(n), 0);
-    const kini = cartDuaToko ? bagian.map((p) => ({ toko: p.tokoId, total: p.h.total, baris: p.idx.length })) : [{ toko: tokoCart, total: h.total, baris: k.baris.length }];
-    const sama = dari ? jumlah((n) => n.total) === dari.total && jumlah((n) => n.baris.length) === dari.baris
-      : notas.length === kini.length && kini.every((x) => notas.some((n) => n.toko_id === x.toko && n.total === x.total && n.baris.length === x.baris));
+    // [rev 3.56] line by line too: an item swapped for another at the same price leaves store, total and number of lines as they were
+    const baris = (b: readonly BarisKeranjang[]) => b.map((x) => ({ barang_id: x.barangId, satuan_jual_id: x.satuanJualId, qty: x.qty }));
+    const kini = cartDuaToko ? bagian.map((p) => ({ toko: p.tokoId, total: p.h.total, baris: p.sub.baris })) : [{ toko: tokoCart ?? "", total: h.total, baris: k.baris }];
+    const tanda = dari ? tandaKiriman(dari) : kini.map((x) => tandaBaris(x.toko, baris(x.baris)));
+    const totalSama = dari ? notas.reduce((a, n) => a + n.total, 0) === dari.total : kini.every((x) => notas.some((n) => n.toko_id === x.toko && n.total === x.total));
+    const sama = totalSama && notas.length === tanda.length && tanda.every((t) => notas.some((n) => tandaNota(n) === t));
     return sama ? null : pesanSebelumDiubah(urut);
   };
   /** The notas `cariNota` found, finished as after their own answer. */
@@ -1586,17 +1612,20 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const kunciPeriksa = k.kunci;
     const lewat = () => kTerbaru.current.kunci !== kunciPeriksa;
     sedangPeriksa.current = true;
+    // [rev 3.56] offered on a free cart too: it is locked while the books are read, so nothing typed meanwhile goes with the nota that is found
+    setPeriksa(true);
     // a two-store save of this key may have landed in both stores (even if the cart was edited since): both are read
     const tokos = [...new Set([...periksaToko, ...(cartDuaToko ? tokoUrut : [anggotaCart.toko.id])])].sort();
     try {
       const hasil = await cariNota(kunciPeriksa, tokos, lewat);
-      if (!hasil || orangLainMasuk()) return;   // [rev 3.56] (another user by now: the record stays for the cashier's next sign-in)
+      if (!hasil || !masihMasuk()) return;   // [rev 3.56] (another user by now, or nobody: the record stays for the cashier's next sign-in)
       if (hasil.notas.length) {
         hapusRagu(uid, kunciPeriksa);
         return selesaiDitemukan(hasil);
       }
       // [rev 3.56] not there now, but the request may still land: the cart is free again, the record and the stores it went to stay
       setPeriksa(false);
+      setRaguSendiri(raguKunci(uid, kunciPeriksa) ? kunciPeriksa : null);   // [rev 3.56] Periksa stays on offer while the record is there
       if (tolak?.kode === "KUNCI_SUDAH_DIPAKAI") {
         // the key holds another save that this store's read does not show: saving again on it can only be refused.
         // The paper lock goes, so the cashier can start over (Kosongkan gives a new key) after looking in Riwayat.
@@ -1606,6 +1635,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       setInfo("Nota belum tersimpan. Tekan Proses lagi (kunci yang sama).");
     } catch {
       if (lewat()) return;
+      if (!periksa) setPeriksa(false);   // [rev 3.56] (as it was before this press)
       tandaiKoneksi(true);
       setInfo("Tidak ada koneksi");
     } finally { sedangPeriksa.current = false; }
@@ -1622,7 +1652,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     setInfo(null);
     try {
       const hasil = await cariNota(pulih.kunci, pulih.tokos, () => false);
-      if (orangLainMasuk()) return;
+      if (!masihMasuk()) return;
       if (hasil?.notas.length) {
         hapusRagu(uid, pulih.kunci);
         return selesaiDitemukan(hasil, pulih);
@@ -1745,7 +1775,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   // A message that appears or changes (after Simpan or F9, from this screen or from the server) is brought into view inside the panel.
   useEffect(() => {
     kotakPesan.current?.scrollIntoView?.({ block: "nearest" });
-  }, [info, catatanTemuan, hargaBerubahTampil, tolak, tersimpan, periksa, pulih, tahanRagu, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
+  }, [info, catatanTemuan, hargaBerubahTampil, tolak, tersimpan, bisaPeriksa, pulih, tahanRagu, kertasTakPasti, ketSetuju, tekanSimpan, kasirPenuh]);
 
   /** Closes the manual-price dialog and puts the focus back where it was. */
   const tutupHargaManual = () => {
@@ -2290,7 +2320,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
 
         <label className="flex items-center gap-2 text-sm">Catatan <input aria-label="Catatan nota" maxLength={200} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1" value={k.catatan} onChange={(e) => ubahK((x) => ({ ...x, catatan: e.target.value }))} /></label>
         </fieldset>
-        {info || catatanTemuan || hargaBerubahTampil || tersimpan || tolak || periksa || kertasTakPasti || kasirPenuh || pulih || tahanRagu ? (
+        {info || catatanTemuan || hargaBerubahTampil || tersimpan || tolak || bisaPeriksa || kertasTakPasti || kasirPenuh || pulih || tahanRagu ? (
           <div ref={kotakPesan} className="flex scroll-mb-32 flex-col gap-2">
             {kertasTakPasti ? <PesanInfo warna="kuning">Isi nota dikunci sampai hasil simpan nota kertas jelas: tekan Periksa nota ini bila ada, atau Proses lagi (kunci yang sama).</PesanInfo> : null}
             {kasirPenuh && sebab ? <PesanInfo warna="kuning">{pesanKasirPenuh(sebab)}</PesanInfo> : null}
@@ -2313,9 +2343,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
               {typeof rinciTolak.toko_id === "string" ? <div className="text-sm" data-testid="tolak-toko">Toko: {namaToko(rinciTolak.toko_id.toLowerCase())}</div> : null}
               {tolak?.kode.startsWith("PERSETUJUAN_") && kertas && ketSetuju ? <div className="text-sm">{ketSetuju}</div> : null}
             </PesanTolak>
-            {periksa ? (
+            {bisaPeriksa ? (
               <PesanInfo warna="kuning">
-                Hasil simpan belum diketahui. <Tombol disabled={sibuk} onClick={periksaNota}>Periksa nota ini</Tombol>
+                {periksa ? "Hasil simpan belum diketahui. " : null}<Tombol disabled={sibuk} onClick={periksaNota}>Periksa nota ini</Tombol>
               </PesanInfo>
             ) : null}
             {pulih ? (

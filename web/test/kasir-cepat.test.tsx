@@ -752,7 +752,8 @@ describe("Kosongkan, Tahan and Batal koreksi wait for a save to be settled", () 
     await u.keyboard("{F9}");
     await u.click(await screen.findByRole("button", { name: "Periksa nota ini" }));
     expect(await screen.findByText(/Nota belum tersimpan/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
+    // [rev 3.56] the request may still land: Periksa stays on offer while its record is there, on a cart that is free again
+    expect((screen.getByRole("button", { name: "Periksa nota ini" }) as HTMLButtonElement).disabled).toBe(false);
     await waitFor(() => expect(kos().disabled).toBe(false));
     expect(tah().disabled).toBe(false);
     await u.click(kos());

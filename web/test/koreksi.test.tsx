@@ -259,6 +259,46 @@ describe("Koreksi from Riwayat", () => {
   });
 });
 
+// [rev 3.56] An approval of a Koreksi is bound to the replacement's customer, so the approver at the till reads him, in the words of the approval page.
+describe("[rev 3.56] the approval dialog of a Koreksi says whom the replacement nota is for", () => {
+  const ANDI = "Pak Andi Tukang";
+  const INTERIOR = "CV Contoh Interior";
+  it.each([
+    ["a walk-in stays a walk-in", null, null, "Umum"],
+    ["the same customer", ANDI, ANDI, ANDI],
+    ["a customer's nota moved to walk-in", ANDI, null, `Umum (nota lama: ${ANDI})`],
+    ["a walk-in nota moved to a customer", null, ANDI, `${ANDI} (nota lama: Umum)`],
+    ["a customer's nota moved to another customer", ANDI, INTERIOR, `${INTERIOR} (nota lama: ${ANDI})`],
+  ])("%s", async (_, dari, ke, teks) => {
+    const u = userEvent.setup();
+    const a = await masukDanBuka();
+    const id = async (nama: string) => (await a.daftarPelanggan(CV, nama, 10, 0))[0]!.pelangganId;
+    const lama = await jual(a, "1", dari ? { pelanggan_id: await id(dari) } : {});
+    pasang(a);
+    await bukaKoreksi(u, lama.nomor);
+    const pelanggan = () => screen.getByTestId("pelanggan").textContent;
+    await waitFor(() => expect(pelanggan()).toBe(dari ?? "Umum"));
+    if (ke !== dari && ke === null) await u.click(screen.getByRole("button", { name: "Umum" }));
+    else if (ke !== dari) {
+      await u.click(screen.getAllByRole("button", { name: "Ganti" })[0]!);
+      await u.type(await screen.findByLabelText("Cari pelanggan"), ke!);
+      await u.click(await screen.findByRole("button", { name: new RegExp(`^${ke}`) }));
+    }
+    await waitFor(() => expect(pelanggan()).toBe(ke ?? "Umum"));
+    if (ke === dari) await ubahQty(u, "2");
+    await u.type(screen.getByLabelText("Alasan koreksi"), "salah pelanggan");
+    // money back to a customer whose tier is cheaper: the cashier says how
+    const tunai = screen.queryByRole("button", { name: /Tunai$/ });
+    if (tunai) await u.click(tunai);
+    await u.click(screen.getByRole("button", { name: /Proses koreksi/ }));
+    const d = await screen.findByRole("dialog", { name: "Persetujuan" });
+    const ket = d.textContent!;
+    expect(ket).toContain(`Koreksi ${lama.nomor}: Rp ${lama.total.toLocaleString("id-ID")} menjadi Rp `);
+    expect(ket).toContain(`Pelanggan nota pengganti: ${teks}`);
+    if (ke === dari) expect(ket).not.toContain("nota lama:");
+  }, 30_000);
+});
+
 // [rev 3.56] The Koreksi of a nota that is still owed opens on Tempo: what the cashier does not touch leaves the debt a debt, and no cash is
 // booked that nobody paid. Money back, or a method the old nota does not tell, is chosen by the cashier; nothing is switched unseen.
 describe("[rev 3.56] the payment method a Koreksi opens with", () => {
