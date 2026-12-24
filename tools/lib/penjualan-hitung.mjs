@@ -19,7 +19,7 @@ export const PETA_SATUAN = { kpg: "keping", btg: "batang", ktk: "kotak", perktk:
 
 /** [rev 3.56] What Toqoo's Kode Retur/Inv holds for "no return" (normalised): the same list as KATA_KOSONG in tools/lib/putar-ulang.mjs. */
 const RETUR_KOSONG = new Set(["", "-", "0", "n", "no", "false", "tidak", "tidak ada"]);
-/** [rev 3.56] This many notas whose every line is in the file more than once are a pasted file: the load stops. */
+/** [rev 3.56] This many notas from the first count day on whose every line is in the file more than once are a pasted file: the load stops. */
 const NOTA_BERULANG_MAKS = 3;
 /** [rev 3.56] The advice for a report that is not one whole export on one sheet. */
 const eksporLagi = (jenisLaporan) => `Ekspor lagi ${jenisLaporan} ${jenisLaporan === "Laporan Penjualan" ? "untuk seluruh periodenya " : ""}dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu`;
@@ -200,7 +200,9 @@ const HARI_SUSULAN = 14;
  * [rev 3.56] A late sheet of an item already loaded (`sudahDimuat`): its sales typed before this count, from HARI_SUSULAN days
  * before the first count day on, are listed as between two count times, as one combined file would list them. An item without
  * an opening layer may have been sold out in the earlier load: with `tambahan` its count-day sales typed before this count are listed too.
- * [rev 3.56] Listed, never taken out: every row of a nota in `notaBerulang` (NOTA_BERULANG_MAKS of them stop the load), a row of
+ * [rev 3.56] A nota in `notaBerulang` counts as one only when a row of it has a date on or after the first count day (or one that
+ * cannot be read): what is in Toqoo twice from the weeks before has nothing to do with the stock that is loaded.
+ * [rev 3.56] Listed, never taken out: every row of such a nota (NOTA_BERULANG_MAKS of them stop the load), a row of
  * `tanpaNama`, and a name that Laporan Stok Aktual gives an ID/Kode SKU that is not the item's own or its twin's (`kodeToqoo`).
  * @param {{
  *   hitung: Map<string, { kode: string, acuan: { us: bigint, hari: string, tampil: string, awalUs?: bigint, awalTampil?: string,
@@ -249,14 +251,17 @@ export function hitungPenjualan(o) {
   /** @type {{ lembar: string, baris: number, nama: string, qty: string, invoice: string, sebab: string }[]} */
   const didaftar = [];
   const masalah = [...o.penjualan.masalah];
-  const berulang = o.penjualan.notaBerulang ?? new Map();
+  const tanpaNama = o.penjualan.tanpaNama ?? [];
+  // [rev 3.56] both dates of the row fall before the first count day; without a count time every row does
+  const sebelumHariPertama = (b) => pertama === null || [b.trx?.hari, b.input?.hari].every((d) => d !== undefined && d < pertama);
+  const notaHitung = new Set([...o.penjualan.baris, ...tanpaNama].filter((b) => !sebelumHariPertama(b)).map((b) => b.invoice));
+  const berulang = new Map([...(o.penjualan.notaBerulang ?? [])].filter(([inv]) => notaHitung.has(inv)));
   if (berulang.size >= NOTA_BERULANG_MAKS) {
     masalah.push({ kode: "nota_berulang", lembar: LABEL_PENJUALAN, baris: null, skip: false,
       pesan: `ada ${berulang.size} nota yang semua barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. ${eksporLagi("Laporan Penjualan")}` });
   }
   // [rev 3.56] a nota is returned when any of its lines holds a code; "-" and the like are none
   const berkode = (b) => !RETUR_KOSONG.has(normNama(b.retur));
-  const tanpaNama = o.penjualan.tanpaNama ?? [];
   const notaRetur = new Map([...o.penjualan.baris, ...tanpaNama].filter((b) => b.invoice && berkode(b)).map((b) => /** @type {const} */ ([b.invoice, b.retur])));
   /** @type {{ lembar: string, baris: number, kode: string, kembar: { kode: string, toko: string } }[]} */
   const kembarSebelum = [];
@@ -272,7 +277,7 @@ export function hitungPenjualan(o) {
     // [rev 3.56] a late sheet of an item that is already in the books: counted before, at a time the books do not hold
     const susulan = cocok.length === 1 && o.hitung.has(cocok[0]) && (o.sudahDimuat?.has(cocok[0]) ?? false);
     // [rev 3.56] ignored only when both dates fall before the first count day: a later sale is off the shelf at the load too
-    if (pertama === null || (b.trx.hari < pertama && tglInput < pertama && !(susulan && b.trx.hari >= awalSusulan))) {
+    if (sebelumHariPertama(b) && !(susulan && awalSusulan !== null && b.trx.hari >= awalSusulan)) {
       hariLain++;
       continue;
     }
@@ -417,7 +422,7 @@ export function hitungPenjualan(o) {
   }
   // [rev 3.56] a sold line without a name matches no item; both its dates before the first count day: another day's line
   for (const b of tanpaNama) {
-    if (pertama === null || [b.trx?.hari, b.input?.hari].every((d) => d !== undefined && d < pertama)) hariLain++;
+    if (sebelumHariPertama(b)) hariLain++;
     else daftar(b, "Nama SKU kosong");
   }
   didaftar.sort((a, b) => a.baris - b.baris);

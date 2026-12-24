@@ -142,11 +142,13 @@ const buku = (lembar, opsi) => {
 /** A line of Laporan Penjualan on the count day: [jam, No Invoice, Nama SKU, QTY, Kode Retur/Inv]. */
 const garis = ([jam, inv, nama, qty, retur]) => [`${H} ${jam}:00`, serial(H), inv, nama, qty, retur ?? null];
 const jual = (...rows) => buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, ...rows.map(garis)] }]);
-/** Reads `berkas` and works it out against UJI-A (10 at 15:00, Toqoo ID TQ-A) and UJI-B (counted 15:00, TQ-B). */
-function jalanBerkas(berkas, stokToqoo = new Map()) {
+/** Reads `berkas` and works it out against UJI-A (10 at 15:00, Toqoo ID TQ-A) and UJI-B (counted 15:00, TQ-B), or counted at the
+ *  times `jam` gives; `lain`: more of hitungPenjualan's own input. */
+function jalanBerkas(berkas, stokToqoo = new Map(), { jam = {}, ...lain } = {}) {
   const ids = ["UJI-A", "UJI-B"];
   return hitungPenjualan({
-    hitung: new Map(ids.map((id) => [id, { kode: id, acuan: acuan(`${H}T15:00:00`) }])),
+    ...lain,
+    hitung: new Map(ids.map((id) => [id, { kode: id, acuan: acuan(jam[id] ?? `${H}T15:00:00`) }])),
     namaToqoo: ids.map((id) => ({ barang_id: id, kode: id, nama_toqoo: id })),
     kodeToqoo: new Map([["UJI-A", new Set(["tq-a"])], ["UJI-B", new Set(["tq-b"])]]),
     satuan: new Map(ids.map((id) => [id, new Map([["buah", 1000n]])])),
@@ -210,6 +212,44 @@ describe("[rev 3.56] a nota whose every line is in Laporan Penjualan k times (pa
     assert.deepEqual(jalanBerkas(jual(...dobel("P"), ...dobel("Q"))).masalah, []);
     const m = jalanBerkas(jual(...dobel("P"), ...dobel("Q"), ...dobel("R"))).masalah;
     assert.deepEqual(m.map((x) => [x.lembar, x.baris, x.skip, x.pesan]), [["Penjualan", null, false, "ada 3 nota yang semua barisnya muncul dua kali atau lebih: kelihatannya beberapa ekspor tertempel menjadi satu. Ekspor lagi Laporan Penjualan untuk seluruh periodenya dari Toqoo sebagai SATU berkas dengan satu lembar; jangan menempelkan beberapa ekspor menjadi satu"]]);
+  });
+
+  /** Each [No Invoice, date, hour, Nama SKU, date of Tgl Input when typed on another day] as a nota of one line of 1, in the file twice. */
+  const dobelPada = (...nota) => buku([{ nama: "Sheet1", baris: [JUDUL_JUAL, ...nota.flatMap(([inv, hari, jam, nama = "UJI-A", ketik = hari]) =>
+    Array.from({ length: 2 }, () => [`${ketik} ${jam}:00`, serial(hari), inv, nama, 1, null]))] }]);
+  const LAMA = [["L-1", "2026-12-02", "10:00"], ["L-2", "2026-12-09", "10:00"], ["L-3", "2026-12-29", "23:59"]];
+  const berhenti = (r) => r.masalah.map((m) => /^ada (\d+) nota/.exec(m.pesan)?.[1]);
+
+  it("three of them before the first count day do not stop the load and are not listed: 6 rows of another day", () => {
+    const f = dobelPada(...LAMA, ["B-1", H, "16:00"]);
+    const r = jalanBerkas(f);
+    assert.deepEqual(r.masalah.map((m) => m.pesan), [], "old notas that have nothing to do with the stock stop the load");
+    assert.deepEqual(r.didaftar.map((d) => d.baris), [8, 9]); // the one of the count day still is
+    assert.deepEqual([r.hariLain, r.dikurangi.size], [6, 0]);
+    assert.equal(bacaPenjualan(f).notaBerulang.size, 4);
+  });
+  it("three on or after the first count day stop it, before or after the hour of the count; the older ones are not in the number", () => {
+    assert.deepEqual(berhenti(jalanBerkas(dobelPada(...LAMA, ["B-1", H, "00:00"], ["B-2", H, "16:00"], ["B-3", "2026-12-31", "09:00"]))), ["3"]);
+    assert.deepEqual(berhenti(jalanBerkas(dobelPada(...LAMA, ["B-1", H, "00:00"], ["B-2", H, "16:00"]))), []);
+  });
+  it("one dated before that day but typed on it counts, like a row without a Nama SKU of that day", () => {
+    const r = jalanBerkas(dobelPada(["B-1", "2026-12-29", "16:00", "UJI-A", H], ["B-2", H, "16:00", null], ["B-3", H, "16:00"]));
+    assert.deepEqual(berhenti(r), ["3"]);
+  });
+  it("a count over two days: the first of them decides, also for a nota of an item counted on the second", () => {
+    // UJI-B counted on 30 Dec 15:00 or not until 31 Dec 08:00; the three notas are UJI-B's of 30 Dec, before its own count.
+    const nota = (hari) => dobelPada(["B-1", hari, "10:00", "UJI-B"], ["B-2", hari, "11:00", "UJI-B"], ["B-3", hari, "12:00", "UJI-B"]);
+    const jam = { "UJI-B": "2026-12-31T08:00:00" };
+    assert.deepEqual(berhenti(jalanBerkas(nota(H), new Map(), { jam })), ["3"]);
+    assert.deepEqual(berhenti(jalanBerkas(nota("2026-12-29"), new Map(), { jam })), []);
+    // with every item counted on 31 Dec, 30 Dec is before the count
+    assert.deepEqual(berhenti(jalanBerkas(nota(H), new Map(), { jam: { "UJI-A": "2026-12-31T08:00:00", ...jam } })), []);
+  });
+  it("a late sheet of an item already loaded: its doubled sales of the days before are still listed, as between two count times", () => {
+    const r = jalanBerkas(dobelPada(...LAMA.map(([inv, , jam]) => [inv, "2026-12-28", jam])), new Map(), { sudahDimuat: new Set(["UJI-A"]) });
+    assert.deepEqual(berhenti(r), []);
+    assert.deepEqual([...new Set(r.didaftar.map((d) => d.sebab.split(" (")[0]))], ["antara dua jam hitung"]);
+    assert.deepEqual([r.didaftar.length, r.dikurangi.size], [6, 0]);
   });
   it("lines without a No Invoice are no nota: they are not compared with each other", () => {
     assert.deepEqual(keluar(jalanBerkas(jual(["16:00", null, "UJI-A", 1], ["16:00", null, "UJI-A", 1]))), { "UJI-A": 2 });

@@ -174,6 +174,9 @@ async function tiruan(args, isi = {}, { muat = { kode: 0, laporan: "SELESAI" }, 
 const TAK_DIKENAL = (n, toko = "CV") => `Refused: files in masuk/${toko}/ whose names this tool does not read: ${n}. It reads only hitung.xlsx, templat-barang.xlsx, templat-pelanggan.xlsx, laporan-penjualan.xlsx, laporan-stok-aktual.xlsx, lanjut-tanpa-stok.txt, lanjut-tanpa-piutang.txt, muat-juga.txt, written exactly like this. Rename or remove the others; which ones they are is only in the private report. Nothing was run.`;
 const TOQOO_DUA = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): both given to the load tool";
 const TOQOO_TIDAK = "Toqoo reports (laporan-penjualan.xlsx, laporan-stok-aktual.xlsx): none read; sales after the count are NOT taken out";
+/** [rev 3.56] The public counts of unread sheets and of a twin's earlier sales, word for word. */
+const LEMBAR_TIDAK_DIBACA = (n) => `Visible sheets of hitung.xlsx that were NOT read: ${n}${n > 0 ? ". Read the report." : ""}`;
+const KEMBAR_SEBELUM = (n) => `Sales rows of a twin item typed before its old stock was counted (not taken out): ${n}${n > 0 ? ". Read the report." : ""}`;
 const latihan = (jenis, toko, ...lain) => ["--lingkungan", "latihan", "--jenis", jenis, "--toko", toko, ...lain];
 
 const TABEL = ["batch_saldo_awal", "lapisan_stok", "mutasi_stok", "piutang_awal", "sesi_kas", "permintaan_aksi", "log_audit"];
@@ -200,6 +203,7 @@ describe("the load through the bucket, against a database", () => {
       "Opening load: environment latihan, jenis stok, toko TOKO2, dry run (nothing is written to the database)",
       "Files found in masuk/TOKO2/: hitung.xlsx, templat-barang.xlsx; in deeper folders (not read): 2",
       TOQOO_TIDAK,
+      LEMBAR_TIDAK_DIBACA(0),
       "Result: OK",
       `Report: ${h.laporan[0]} in the bucket indo-hpl-pos-latihan-saldo-awal`,
     ].join("\n"));
@@ -372,7 +376,7 @@ describe("a load that is not what the owner meant", () => {
       "masuk/CV/laporan-stok-aktual.xlsx": buatXlsx([{ nama: "Sheet1", baris: [["ID/Kode SKU", "Nama SKU", "Satuan"], ["TQ-1", "Plafon Zamrud", "btg"], ["TQ-2", "Lem Zamrud", "klg"]] }]) };
     const h = jalan(latihan("stok", "CV", "--tanggal-hitung", "2026-11-26"), isi);
     assert.equal(h.status, 0, h.publik + h.teks);
-    assert.ok(h.publik.includes(`\n${TOQOO_DUA}\nSales rows taken out of the count: 0\nSales rows NOT taken out: 2. Read the report.\nResult: OK\n`), h.publik);
+    assert.ok(h.publik.includes(`\n${TOQOO_DUA}\n${LEMBAR_TIDAK_DIBACA(0)}\nSales rows taken out of the count: 0\nSales rows NOT taken out: 2. Read the report.\n${KEMBAR_SEBELUM(0)}\nResult: OK\n`), h.publik);
     assert.doesNotMatch(h.publik, /sales after the count are taken out|Zamrud/);
     assert.match(h.teks, /Rp 272\.000/);
     // the count day left empty: the load tool refuses before it reads a sale, and no number is made up
@@ -721,6 +725,35 @@ fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw n
     assert.ok(semua.publik.includes("\nSales rows taken out of the count: 12\nSales rows NOT taken out: 0\nResult: OK\n"), semua.publik);
     const sebagian = await tiruan(latihan("stok", "CV", "--muat"), isi, angka(12, 3));
     assert.ok(sebagian.publik.includes("\nSales rows taken out of the count: 12\nSales rows NOT taken out: 3. Read the report.\nResult: OK\n"), sebagian.publik);
+  });
+
+  it("[rev 3.56] visible sheets of the count file that were not read: their number in public, their names only in the report", () => {
+    // the two other sheets have no headings of a count, so they are named and do not stop the load: 7 kaleng are loaded
+    const h = jalan(latihan("stok", "TOKO2", "--stok-tambahan"), { "masuk/TOKO2/templat-barang.xlsx": BARANG,
+      "masuk/TOKO2/hitung.xlsx": buatXlsx([{ nama: "Hitung", baris: [HEADER_HITUNG, ["UJI-T2", null, 7]] }, { nama: "Gudang Zamrud", baris: [["Lampu Karangan", 3]] }, { nama: "Catatan 45", baris: [["x"]] }]) });
+    assert.equal(h.status, 0, h.publik + h.teks);
+    assert.ok(h.teks.includes(`\nLembar terlihat yang TIDAK dibaca: "Gudang Zamrud", "Catatan 45"\n${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}2\n`), h.teks);
+    assert.ok(h.publik.includes(`\n${LEMBAR_TIDAK_DIBACA(2)}\nResult: OK\nReport: `), h.publik);
+    assert.doesNotMatch(h.publik, /zamrud|gudang|catatan|karangan|UJI-|Lembar/i);
+  });
+
+  it("[rev 3.56] a twin's sales typed before its old stock was counted: only their number in public, whatever stands near that line; the exit code stays", async () => {
+    const isi = { ...STOK, ...LAPORAN_DUA };
+    const lap = (n, m) => ["Muat saldo awal: stok", 'Lembar terlihat yang TIDAK dibaca: "Gudang Zamrud"', `${saldo.AWALAN_LEMBAR_TIDAK_DIBACA}${n}`,
+      `${saldo.AWALAN_PENJUALAN_DIKURANGI}4`, `${saldo.AWALAN_PENJUALAN_TIDAK_DIKURANGI}0`, "Penjualan barang kembar yang diketik sebelum stok lamanya dihitung:",
+      "  Penjualan!2: UJI-ZAMRUD-P, kembaran UJI-ZAMRUD di toko CV", `${saldo.AWALAN_KEMBAR_SEBELUM}${m}`, "  UJI-ZAMRUD-P", "SELESAI: batch ZAMRUD-1 dimuat."].join("\n");
+    for (const [n, m] of [[1, 12], [0, 0]]) {
+      for (const lain of [[], ["--muat"]]) {
+        const h = await tiruan(latihan("stok", "CV", ...lain), isi, { muat: { kode: 0, laporan: lap(n, m) } });
+        assert.equal(h.status, 0, h.publik);
+        assert.ok(h.publik.includes(`\n${LEMBAR_TIDAK_DIBACA(n)}\nSales rows taken out of the count: 4\nSales rows NOT taken out: 0\n${KEMBAR_SEBELUM(m)}\nResult: OK\nReport: `), h.publik);
+        assert.doesNotMatch(h.publik, /zamrud|gudang|Penjualan!|kembaran/i);
+        assert.ok(h.teks.includes("UJI-ZAMRUD-P, kembaran UJI-ZAMRUD"));
+      }
+    }
+    // only a whole line of the load tool's own form counts, and without such a line no number is made up
+    const salah = await tiruan(latihan("stok", "CV"), isi, { muat: { kode: 0, laporan: [saldo.AWALAN_LEMBAR_TIDAK_DIBACA, saldo.AWALAN_KEMBAR_SEBELUM].flatMap((x) => [`  ${x}7`, `${x}7 Zamrud`, `${x}UJI-7`, x]).join("\n") } });
+    assert.doesNotMatch(salah.publik, /NOT read|twin|Zamrud|UJI-/);
   });
 
   const SETENGAH = ["Result: NOT KNOWN", "The load tool stopped before it could say whether the load was done.",

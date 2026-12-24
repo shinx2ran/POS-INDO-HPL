@@ -402,9 +402,9 @@ describe("[rev 3.56] --stok-tambahan with --penjualan: the same sale is never ta
   });
 });
 
-/** Laporan Penjualan from its own cells, rows from 2: [jam on day 1, No Invoice, Nama SKU, QTY]. */
+/** Laporan Penjualan from its own cells, rows from 2: [jam on day 1, No Invoice, Nama SKU, QTY, another day]. */
 const jualNota = (nama, rows, ...lain) => berkas(nama, buatXlsx([{ nama: "Sheet1", baris: [["Tgl Input", "Tgl Transaksi", "No Invoice", "Nama SKU", "QTY", "Kode Retur/Inv"],
-  ...rows.map(([jam, inv, sku, qty]) => [`${H1} ${jam}:00`, serial(H1), inv, sku, qty, null])] }, ...lain]));
+  ...rows.map(([jam, inv, sku, qty, tgl = H1]) => [`${tgl} ${jam}:00`, serial(tgl), inv, sku, qty, null])] }, ...lain]));
 
 describe("[rev 3.56] a sales export that is not one whole export", () => {
   // SAP-A: 10 on day 1 at 15:00.
@@ -436,6 +436,22 @@ describe("[rev 3.56] a sales export that is not one whole export", () => {
     assert.equal(tiga.status, 1, tiga.semua);
     assert.match(tiga.keluar, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
     assert.match(tiga.keluar, /\nTidak ada panggilan ke database untuk memuat\./);
+  });
+
+  it("3 doubled notas weeks before the count do not stop the load; the first count day in the column Tanggal decides, not --tanggal-hitung", () => {
+    // SAP-C 6 on day 1 at 15:00, SAP-B 5 on day 2 at 09:00 (--tanggal-hitung day 2); 1 SAP-C sold on day 1 at 16:00: 6 - 1 = 5
+    const hitung = berkas("h-ulang-lama.xlsx", hitungan({ nama: "Hitung", baris: [["SAP-C", 6, "15:00", H1], ["SAP-B", 5, "09:00", H2]] }));
+    const jalankan = (nama, tgl) => muat(["--hitung", hitung, "--stok-toqoo", stokToqoo, "--tanggal-hitung", H2, "--stok-tambahan", "--penjualan",
+      jualNota(nama, [...["I-1", "I-2", "I-3"].flatMap((inv) => Array(2).fill(["10:00", inv, "Lis Sap Uji", 1, tgl])), ["16:00", "I-4", "Lis Sap Uji", 1]])]);
+    const lama = jalankan("jual-ulang-lama.xlsx", "2026-11-02");
+    assert.equal(lama.status, 0, lama.semua);
+    assert.match(lama.keluar, /SAP-C: 6 - 1 = 5 {3}\(Penjualan!8\)\n/);
+    assert.match(lama.keluar, /; 6 baris hari lain \(diabaikan\)/);
+    assert.ok(lama.keluar.includes(`\n${saldo.AWALAN_PENJUALAN_TIDAK_DIKURANGI}0\n`), lama.keluar);
+    assert.doesNotMatch(lama.keluar, /semua baris(nya| nota)/);
+    const kini = jalankan("jual-ulang-kini.xlsx", H1);
+    assert.equal(kini.status, 1, kini.semua);
+    assert.match(kini.keluar, /\n {2}Penjualan: ada 3 nota yang semua barisnya muncul dua kali atau lebih: /);
   });
 });
 

@@ -37,7 +37,7 @@ import { AKAR, adalahSkripUtama } from "./lib/koneksi.mjs";
 import { tolakBukanJobManual } from "./lib/kosongkan.mjs";
 import { LINGKUNGAN_AWAN, idProyek } from "./lib/rilis.mjs";
 import {
-  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
+  AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, AWALAN_KEMBAR_SEBELUM, AWALAN_LEMBAR_TIDAK_DIBACA, AWALAN_PENJUALAN_DIKURANGI, AWALAN_PENJUALAN_TIDAK_DIKURANGI, KELUAR_SUDAH_DIMUAT, KELUAR_TIDAK_DIKETAHUI, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TANPA_BARIS, TANDA_TIDAK_DIKETAHUI,
 } from "./lib/saldo-awal.mjs";
 import { GalatWadah, bukaWadah } from "./lib/wadah.mjs";
 
@@ -355,13 +355,21 @@ export async function utama(argv, o = {}) {
     const hasil = a.muat ? /** @type {number} */ (keadaan.hasil) : h.kode;
     /** [rev 3.56] The number in the load tool's own line `<awalan><n>`; null when that line is not there. */
     const angka = (awalan) => baris.find((t) => t.startsWith(awalan) && /^\d+$/.test(t.slice(awalan.length)))?.slice(awalan.length) ?? null;
+    /** The advice behind a count of what the owner must look at himself: only when there is any. */
+    const saran = (n) => (Number(n) > 0 ? ". Read the report." : "");
+    // [rev 3.56] never the sheets' names, which stand on the line above it in the report
+    const lembarLain = angka(AWALAN_LEMBAR_TIDAK_DIBACA);
+    if (lembarLain !== null) cetak(`Visible sheets of hitung.xlsx that were NOT read: ${lembarLain}${saran(lembarLain)}`);
     const dilewati = daftar ? angka(AWALAN_BARIS_DILEWATI) : null;
     if (dilewati !== null) cetak(`Rows left out on request (${daftar}): ${dilewati}`);
     // [rev 3.56] two reports that were read do not say that a sale was taken out
     const dikurangi = angka(AWALAN_PENJUALAN_DIKURANGI);
     if (dikurangi !== null) cetak(`Sales rows taken out of the count: ${dikurangi}`);
     const tidakDikurangi = angka(AWALAN_PENJUALAN_TIDAK_DIKURANGI);
-    if (tidakDikurangi !== null) cetak(`Sales rows NOT taken out: ${tidakDikurangi}${Number(tidakDikurangi) > 0 ? ". Read the report." : ""}`);
+    if (tidakDikurangi !== null) cetak(`Sales rows NOT taken out: ${tidakDikurangi}${saran(tidakDikurangi)}`);
+    // [rev 3.56] nor the item codes of the twins, which stand above this one
+    const kembarSebelum = angka(AWALAN_KEMBAR_SEBELUM);
+    if (kembarSebelum !== null) cetak(`Sales rows of a twin item typed before its old stock was counted (not taken out): ${kembarSebelum}${saran(kembarSebelum)}`);
     if (hasil === KELUAR_TIDAK_DIKETAHUI) {
       cetakTidakDiketahui(cetak, h.kode === KELUAR_TIDAK_DIKETAHUI ? TANDA_TIDAK_DIKETAHUI : TERPUTUS);
     } else if (hasil === KELUAR_SUDAH_DIMUAT) {
