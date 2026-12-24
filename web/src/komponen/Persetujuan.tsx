@@ -3,7 +3,7 @@
 // Step 2: an approver (kasir_senior or pemilik of this store) picks their name and types their PIN at
 // the till, or decides from their own phone (Persetujuan screen) and the cashier then continues.
 import type { Jawaban } from "@pos/kontrak";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { kunciBaru } from "../data/kirim.ts";
 import type { Penyetuju } from "../data/jenis.ts";
 import { rupiah } from "../data/waktu.ts";
@@ -110,6 +110,111 @@ export function FormPin({ toko, permintaanId, jenisAksi, onSelesai }: {
   );
 }
 
+const MODAL = '[role="dialog"][aria-modal="true"]';
+const BISA_FOKUS = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+/** Kasir stays mounted, with its dialog, under the other pages. */
+const tampak = (el: Element): boolean => el.closest("[hidden]") === null;
+/** Another modal dialog on show (the screen lock); one that holds `el` (the quick Kasir panel) is not another. */
+const adaModalLain = (el: Element): boolean => [...document.querySelectorAll(MODAL)].some((x) => x !== el && !x.contains(el) && tampak(x));
+
+/**
+ * [rev 3.56] Nothing behind the open dialog can be reached or changed: what is approved is what the caller sends. While it is on show the
+ * rest of the page is `inert` (the side menu too: Batal is the way out), Tab goes round inside, and a focus that lands outside all the same
+ * (komponen/kirim.ts puts it in a red money box) comes back. Another modal dialog (the screen lock) is never made inert and keeps the focus
+ * and the keys. Hidden with its page (Kasir stays mounted under the other pages) the dialog holds nothing.
+ * Not useBelakangInert: that one leaves the side menu open and frees the page only a moment after the close, too late for a caller that
+ * gives the focus back at once (a browser gives an inert box no focus).
+ * `lakukan` runs a callback of the caller with the page already free; a dialog the caller keeps open after it holds the page again.
+ * `terbuka`: still mounted, on show, and no such callback made.
+ */
+function useKunciHalaman(ref: RefObject<HTMLDivElement | null>, tutup: () => void) {
+  const terpasang = useRef(false);
+  const dilepas = useRef(false);
+  const bebaskan = useRef<() => void>(() => undefined);
+  const fokusLalu = useRef<HTMLElement | null>(null);
+  const tutupKini = useRef(tutup);
+  const [kali, setKali] = useState(0);
+
+  useLayoutEffect(() => { tutupKini.current = tutup; });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    terpasang.current = true;
+    dilepas.current = false;
+    let ditandai: Element[] = [];
+    const berlaku = () => !dilepas.current && tampak(el) && !adaModalLain(el);
+    const bebas = () => { for (const s of ditandai) s.removeAttribute("inert"); ditandai = []; };
+    const tandai = () => {
+      for (let n: Element = el; n.parentElement && n.parentElement !== document.documentElement; n = n.parentElement) {
+        for (const s of n.parentElement.children) {
+          if (s === n || s.tagName === "SCRIPT" || s.hasAttribute("inert") || s.matches(MODAL) || s.querySelector(MODAL)) continue;
+          s.setAttribute("inert", "");
+          ditandai.push(s);
+        }
+      }
+    };
+    const keDalam = () => {
+      const f = fokusLalu.current;
+      (f && el.contains(f) && !f.matches(":disabled") ? f : el).focus();
+    };
+    const cocokkan = () => {
+      if (dilepas.current) return;
+      if (!tampak(el)) { el.removeAttribute("aria-modal"); bebas(); return; }
+      el.setAttribute("aria-modal", "true");
+      tandai();
+      // the screen lock was opened, or the page came back: the focus had nowhere to go
+      if (berlaku() && (document.activeElement === null || document.activeElement === document.body)) keDalam();
+    };
+    const fokusMasuk = (e: FocusEvent) => {
+      if (!(e.target instanceof HTMLElement)) return;
+      if (el.contains(e.target)) fokusLalu.current = e.target;
+      else if (berlaku()) keDalam();
+    };
+    // a press outside the panel does not take the focus out of it
+    const tekan = (e: MouseEvent) => {
+      if (e.target instanceof Node && (e.target === el || !el.contains(e.target)) && berlaku()) e.preventDefault();
+    };
+    const tombol = (e: KeyboardEvent) => {
+      if (e.isComposing || !berlaku()) return;
+      if (e.key === "Tab") {
+        const f = [...el.querySelectorAll<HTMLElement>(BISA_FOKUS)].filter((x) => !x.matches(":disabled"));
+        const di = f.findIndex((x) => x === document.activeElement);
+        if (di >= 0 && di !== (e.shiftKey ? 0 : f.length - 1)) return;   // between the ends: the browser's own step
+        e.preventDefault();
+        f[e.shiftKey ? f.length - 1 : 0]?.focus();
+      } else if (e.key === "Escape" && !e.defaultPrevented && e.target instanceof Node && !el.contains(e.target)) {
+        // the focus fell on the page (a pressed button that was switched off): Escape still belongs to the dialog
+        e.preventDefault();
+        tutupKini.current();
+      }
+    };
+    bebaskan.current = bebas;
+    cocokkan();
+    const pengamat = new MutationObserver(cocokkan);
+    for (let n: Element | null = el; n; n = n.parentElement) pengamat.observe(n, { childList: n !== el, attributes: true, attributeFilter: ["hidden"] });
+    document.addEventListener("focusin", fokusMasuk);
+    document.addEventListener("mousedown", tekan, true);
+    document.addEventListener("keydown", tombol);
+    return () => {
+      terpasang.current = false;
+      pengamat.disconnect();
+      document.removeEventListener("focusin", fokusMasuk);
+      document.removeEventListener("mousedown", tekan, true);
+      document.removeEventListener("keydown", tombol);
+      bebas();
+    };
+  }, [ref, kali]);
+
+  const terbuka = () => terpasang.current && !dilepas.current && ref.current !== null && tampak(ref.current);
+  const lakukan = (f: () => void) => {
+    dilepas.current = true;
+    bebaskan.current();
+    f();
+    setKali((x) => x + 1);
+  };
+  return { terbuka, lakukan };
+}
+
 /** The whole counter flow: reason -> request -> PIN (or phone) -> approved id back to the caller. */
 export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = null, rincian, keterangan, alasanAwal = "", onDisetujui, onTutup }: {
   toko: string; jenisAksi: string; notaId?: string | null; rincian: Record<string, unknown>; keterangan?: string;
@@ -127,6 +232,17 @@ export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = 
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const kotakAlasan = useRef<HTMLInputElement>(null);
+  const { terbuka, lakukan } = useKunciHalaman(dialog, () => tutup());
+  const tutup = () => lakukan(onTutup);
+  const pakai = (id: string) => lakukan(() => onDisetujui(id));
+  // the first focus: the reason; once the request is sent (its button is gone) the dialog itself. Never taken from the screen lock over it.
+  const adaPermintaan = permintaan !== null;
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (el && tampak(el) && !adaModalLain(el)) (adaPermintaan ? el : kotakAlasan.current)?.focus();
+  }, [adaPermintaan]);
 
   const minta = async () => {
     setTolak(null);
@@ -145,31 +261,36 @@ export function DialogPersetujuan({ toko, jenisAksi, notaId = null, rujukanId = 
   };
 
   return (
-    <div role="dialog" aria-label="Persetujuan" className="dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
-      onKeyDown={(e) => { if (e.key === "Escape") onTutup(); }}>
+    <div ref={dialog} role="dialog" aria-label="Persetujuan" tabIndex={-1} className="outline-none dialog-latar fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={(e) => { if (e.key === "Escape") tutup(); }}>
       <div className="dialog-panel w-full max-w-md rounded bg-white p-4 shadow-xl">
         <h2 className="mb-1 text-lg font-bold">Perlu persetujuan: {JUDUL_JENIS[jenisAksi] ?? jenisAksi}</h2>
         {keterangan ? <p className="mb-2 text-sm text-slate-600">{keterangan}</p> : null}
         {!permintaan ? (
           <div className="flex flex-col gap-2">
             <label className="flex flex-col text-sm">Alasan
-              <input aria-label="Alasan" autoFocus maxLength={200} className="rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} />
+              <input ref={kotakAlasan} aria-label="Alasan" maxLength={200} className="rounded border border-slate-300 px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} />
             </label>
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
             <PesanTolak jawaban={tolak} />
             <div className="flex gap-2">
               <Tombol disabled={sibuk} onClick={minta}>Minta persetujuan</Tombol>
-              <Tombol varian="kedua" onClick={onTutup}>Batal</Tombol>
+              <Tombol varian="kedua" onClick={tutup}>Batal</Tombol>
             </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
             <PesanInfo>Permintaan terkirim{permintaan.nilai !== null ? ` (nilai ${rupiah(permintaan.nilai)})` : ""}. {JENIS_HANYA_PEMILIK.has(jenisAksi) ? "Pemilik" : "Penyetuju"} ketik PIN di sini, atau setujui dari ponsel. Berlaku 30 menit.</PesanInfo>
             <FormPin toko={toko} permintaanId={permintaan.id} jenisAksi={jenisAksi}
-              onSelesai={(k) => (k === "disetujui" ? onDisetujui(permintaan.id) : (setInfo("Permintaan ditolak"), setPermintaan(null)))} />
+              onSelesai={(k) => {
+                if (k !== "disetujui") { setInfo("Permintaan ditolak"); setPermintaan(null); return; }
+                // [rev 3.56] a decision that arrives after the dialog was closed, or while its page is not on show, sends nothing. In the
+                // second case the dialog is still there when the page comes back: "Sudah disetujui dari ponsel" goes on with this request.
+                if (terbuka()) pakai(permintaan.id);
+              }} />
             <div className="flex gap-2 border-t pt-2">
-              <Tombol varian="kedua" onClick={() => onDisetujui(permintaan.id)}>Sudah disetujui dari ponsel</Tombol>
-              <Tombol varian="kedua" onClick={onTutup}>Tutup</Tombol>
+              <Tombol varian="kedua" onClick={() => pakai(permintaan.id)}>Sudah disetujui dari ponsel</Tombol>
+              <Tombol varian="kedua" onClick={tutup}>Tutup</Tombol>
             </div>
             {info ? <PesanInfo warna="kuning">{info}</PesanInfo> : null}
           </div>
