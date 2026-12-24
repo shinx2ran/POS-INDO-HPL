@@ -208,7 +208,7 @@ export class OpnamePalsu implements TautanDinamis {
           dipakaiPada: t.dipakai, ditarikPada: t.ditarik,
           baris: t.baris.map((r, i) => {
             const x = this.o.barang.find((c) => c.id === r.barang_id)?.satuan.find((c) => c.id === r.satuan_jual_id);
-            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: r.isi ?? x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null, diketikPada: r.diketik_pada };
+            return { noBaris: i + 1, barangId: r.barang_id, satuanJualId: x ? x.id : null, satuan: x?.satuan ?? null, isi: r.isi ?? x?.isi ?? null, qty: r.qty, area: r.area, qtyDasar: tiga(r.qtyDasar), catatan: r.catatan ?? null, diketikPada: r.diketik_pada, waktuDisesuaikan: r.disesuaikan === true };
           }),
         })),
     };

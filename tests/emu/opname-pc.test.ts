@@ -47,7 +47,8 @@ const kunciSemua = (x: unknown, acc = new Set<string>()): Set<string> => {
 const RAHASIA = /stok(?!_?opname)|sistem|biaya|harga|nilai|hpp|selisih|lapisan|mutasi/i;
 /** [rev 3.22] the keys of a listed link and of its rows: no hash, no code, no uid of another user */
 const KUNCI_TAUTAN = ["area", "barisHitungs_on_tautanHitung", "dipakaiPada", "ditarikPada", "hitungUlang", "id", "namaPenghitung", "stokOpnameId"];
-const KUNCI_BARIS = ["area", "barangId", "catatan", "isi", "noBaris", "qty", "qtyDasar", "satuan", "satuanJualId"];
+// [rev 3.56] diketikPada and waktuDisesuaikan: a revision of the area sends an untouched row back with its own count time and keeps its mark (4.9)
+const KUNCI_BARIS = ["area", "barangId", "catatan", "diketikPada", "isi", "noBaris", "qty", "qtyDasar", "satuan", "satuanJualId", "waktuDisesuaikan"];
 /** [rev 3.22] the keys of an item's selling unit in HitungPc: no price, no cost */
 const KUNCI_SATUAN = ["aktif", "id", "isi", "satuan"];
 
@@ -130,7 +131,8 @@ describe("PC calls recorded through AksiLangsung", () => {
     barisHitungs_on_tautanHitung: (x.barisHitungs_on_tautanHitung as J[]).map((y) => ({ ...y, qtyDasar: Number(y.qtyDasar), qty: Number(y.qty), isi: Number(y.isi) })) });
   /** a row as HitungPc gives it, of EMU counted at 0 in its one unit */
   const nol = (noBaris: number, area: string, catatan: string | null) =>
-    ({ noBaris, barangId: EMU, satuanJualId: EMU_SJ, satuan: "lembar", isi: 1, qty: 0, area, qtyDasar: 0, catatan });
+    ({ noBaris, barangId: EMU, satuanJualId: EMU_SJ, satuan: "lembar", isi: 1, qty: 0, area, qtyDasar: 0, catatan,
+      diketikPada: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/), waktuDisesuaikan: false });   // [rev 3.56] the row's count time and its mark
 
   it("a kasir's call: the kasir reads back its rows, and so do the senior, the konsultan and the owner ([rev 3.22]); the answer holds no stock", async () => {
     const j = await kirimPc(kasir, op, [{ barang_id: EMU, qty: "0", area: "Gudang", catatan: "Rak uji" }, { barang_id: EMU, qty: "0", area: "Gudang" }]);

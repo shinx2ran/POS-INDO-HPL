@@ -27,7 +27,7 @@ const barangUji = (id: string, o: Partial<BarangHitungPc> = {}): BarangHitungPc 
 });
 const isianDasar = (teks: string, catatan = "") => ({ jumlah: { "": teks }, catatan });
 const baris = (noBaris: number, barangId: string, area: string, qtyDasar: string, catatan: string | null = null, satuan: { id: string; satuan: string; isi: string; qty: string } | null = null): BarisKirimanPc => ({
-  noBaris, barangId, satuanJualId: satuan?.id ?? null, satuan: satuan?.satuan ?? null, isi: satuan?.isi ?? null, qty: satuan?.qty ?? null, area, qtyDasar, catatan, diketikPada: null,
+  noBaris, barangId, satuanJualId: satuan?.id ?? null, satuan: satuan?.satuan ?? null, isi: satuan?.isi ?? null, qty: satuan?.qty ?? null, area, qtyDasar, catatan, diketikPada: null, waktuDisesuaikan: false,
 });
 
 const HPL = "HPL Putih Doff 0,8mm";

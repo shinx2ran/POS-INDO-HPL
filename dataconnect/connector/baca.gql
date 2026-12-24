@@ -891,13 +891,13 @@ query HitungPc($toko: UUID!)
       stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
     orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 100) {
     id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
-    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan }
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan diketikPada waktuDisesuaikan }
   }
   ponsels: tautanHitungs(where: { tokoId: { eq: $toko }, penghitungUid: { isNull: true }, dipakaiPada: { isNull: false },
       stokOpname: { kejadianOpnames_on_stokOpname: { exist: { opnameAkhir: { isNull: false } }, count: { eq: 0 } } } },
     orderBy: [{ dipakaiPada: DESC }, { id: DESC }], limit: 30) {
     id stokOpnameId area namaPenghitung hitungUlang dipakaiPada ditarikPada
-    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan }
+    barisHitungs_on_tautanHitung(orderBy: [{ noBaris: ASC }], limit: 1500) { noBaris barangId satuanJualId satuan isi qty area qtyDasar catatan diketikPada waktuDisesuaikan }
   }
   # Retired, kept for app versions released before rev 3.22 (they read the caller's own PC calls here): removing a field of
   # a deployed operation breaks those clients, and the deploy refuses it. New clients read pcs and ponsels.

@@ -396,7 +396,7 @@ describe("the helpers", () => {
 
   it("drafDariKiriman: an item keeps the latest time of its rows, exactly as read; the stored draft gives the times back", () => {
     const r = (noBaris: number, barangId: string, diketikPada: string | null): BarisKirimanPc => ({ noBaris, barangId, satuanJualId: null, satuan: null, isi: null, qty: null,
-      area: "Gudang", qtyDasar: "2.000", catatan: null, diketikPada });
+      area: "Gudang", qtyDasar: "2.000", catatan: null, diketikPada, waktuDisesuaikan: false });
     const { draf } = drafDariKiriman([r(1, "a", "2026-12-07T03:00:00.123456Z"), r(2, "a", "2026-12-07T03:00:00.123457Z"), r(3, "a", "2026-12-07T02:59:00.9Z"), r(4, "b", null)], "Gudang");
     expect(draf).toEqual({ a: { jumlah: { "": "6" }, catatan: "", waktu: { "": "2026-12-07T03:00:00.123457Z" } }, b: { jumlah: { "": "2" }, catatan: "" } });
     const k = kunciDraf("u", "t", "o", "Gudang");
