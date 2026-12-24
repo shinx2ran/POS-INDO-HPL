@@ -163,7 +163,8 @@ describe("impor_barang: an item of a store the caller does not own", () => {
   it("a pemilik of the CV only gets the refusal of the store and nothing else about the item: no Isi, base unit, price or stock", async () => {
     const j = await oleh(PEMILIK_CV, [B("TK-LAIN", { f: "pcs" })], S(1));
     expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Barang:2:E:TOKO_TIDAK_BOLEH_BERUBAH"]]);
-    expect(JSON.stringify(j)).not.toContain("37");
+    // (only the parts that could say anything about the item: the request key and ref_galat are random and may hold "37" by chance)
+    expect(JSON.stringify([j.pesan, j.data, j.rincian, j.peringatan])).not.toContain("37");
     for (const [ket, brg, sh] of [
       ["no price in the file", B("TK-LAIN", { f: "pcs" }), S(1, null)],
       ["another base unit, and the item has stock", B("TK-LAIN", { f: "pak" }), S(1)],

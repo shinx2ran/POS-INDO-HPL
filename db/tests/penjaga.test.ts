@@ -5,7 +5,7 @@
 //   * UPDATE of an append-only table (29, plus permintaan_aksi) is refused HANYA_TAMBAH, inside a routine too;
 //   * DELETE is refused HAPUS_DITOLAK everywhere, also when it comes from an FK cascade;
 //   * TRUNCATE is refused TRUNCATE_DITOLAK (the writer has no TRUNCATE right at all: 42501);
-//   * on the 22 mutable tables a routine may change only the listed columns (KOLOM_TIDAK_BOLEH_DIUBAH).
+//   * on the 23 mutable tables a routine may change only the listed columns (KOLOM_TIDAK_BOLEH_DIUBAH).
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BARIS, type Baris, DUNIA, HEX, T1, U1, W2, bangunDunia, dalamCoba, galat, id, kunciDari, perbarui, sisip } from "./dunia.ts";
@@ -51,6 +51,7 @@ const UBAH: [string, Baris, Baris, string][] = [
   ["AT1", { nama: "Mobil Uji Lama", harga_perolehan: 150000000 }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.45
   ["PJ1", { catatan: "Catatan uji", lunas: false }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.45
   ["KRY1", { nama: "Karyawan Uji Baru", gaji_pokok: 2600000, aktif: false }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.51
+  ["KU1", { urut: 2 }, { urut: 2, kunci: 2 }, "kunci"], // rev 3.56
   ["PRY1", { nama: "Rumah Uji Dua", nama_kunci: "rumah uji dua", aktif: false }, { dibuat_oleh: "uid-lain" }, "dibuat_oleh"], // rev 3.52
 ];
 
@@ -64,6 +65,7 @@ const MUTABLE: Record<string, string[]> = {
   pengguna: ["nama", "aktif", "diubah_pada"],
   keanggotaan_toko: ["peran", "aktif", "diubah_pada", "diubah_oleh"],
   rahasia_pengguna: ["pin_hash", "salah_berturut", "terkunci_sampai", "diubah_pada"],
+  kunci_urut: ["urut"], // [rev 3.56] 2.3.57
   penghitung_nota: ["nomor_terakhir", "diubah_pada"],
   barang: ["nama", "kategori", "merek", "satuan_dasar", "tebal_mm", "ukuran_lembar", "volume_m3", "stok_minimum", "supplier_utama_id",
     "supplier_utama_tertunda", "kode_barang_djp", "qty_pecahan_boleh", "aktif", "diubah_pada", "diubah_oleh", "kembaran_id"],
@@ -123,8 +125,8 @@ async function hapus(klien: pg.Client, tabel: string, baris: Baris): Promise<voi
     WHERE ${kunci.map((k) => `x.${klien.escapeIdentifier(k)} = d.${klien.escapeIdentifier(k)}`).join(" AND ")}`, [JSON.stringify(baris)]);
 }
 
-it("the world covers all 60 tables, and the guard list (_daftar_penjaga) names the same 60 with 37 + 1 + 22 policies", async () => {
-  expect(SEMUA).toHaveLength(60);
+it("the world covers all 61 tables, and the guard list (_daftar_penjaga) names the same 61 with 37 + 1 + 23 policies", async () => {
+  expect(SEMUA).toHaveLength(61);
   const r = await db.klien.query("SELECT tabel, kebijakan FROM _daftar_penjaga() ORDER BY 1");
   expect(r.rows.map((x) => x.tabel)).toEqual(SEMUA);
   const per = (k: string) => r.rows.filter((x) => x.kebijakan === k).map((x) => x.tabel).sort();
@@ -140,7 +142,7 @@ it("every column a mutable table lists exists in that table", async () => {
   expect(r.rows).toEqual([]);
 });
 
-it("the 22 column lists are exactly the Mutable lists of 2.3", async () => {
+it("the 23 column lists are exactly the Mutable lists of 2.3", async () => {
   const r = await db.klien.query("SELECT tabel, kolom FROM _daftar_penjaga() WHERE kebijakan = 'ubah' ORDER BY 1");
   const nyata = Object.fromEntries(r.rows.map((x) => [x.tabel, (x.kolom as string).split(",").sort()]));
   const harap = Object.fromEntries(Object.entries(MUTABLE).map(([t, k]) => [t, [...k].sort()]));
@@ -231,7 +233,7 @@ describe.each(PERAN)("as the %s role", (_peran, klien) => {
     });
   });
 
-  describe("inside a routine, on the 22 mutable tables", () => {
+  describe("inside a routine, on the 23 mutable tables", () => {
     it.each(UBAH.map(([n, sah, salah, kolom]) => [BARIS[n].tabel, n, sah, salah, kolom] as const))(
       "%s: listed columns may change; an unlisted one is refused KOLOM_TIDAK_BOLEH_DIUBAH",
       async (tabel, n, sah, salah, kolom) => {

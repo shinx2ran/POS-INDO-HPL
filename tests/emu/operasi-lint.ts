@@ -22,7 +22,7 @@ export const NATIVE_BOLEH = new Set(["AksiLangsung", "AksiLangsungDml"]);
 /** Object keys that carry a caller identity or a route: never fed by a variable outside server.gql NO_ACCESS. */
 const KUNCI_IDENTITAS = new Set(["uidPemanggil", "jalur", "uid", "penggunaUid", "pengguna", "diubahOleh", "dibuatOleh"]);
 const NAMA_TERLARANG_KLIEN = ["putuskan_persetujuan", "simpan_pengguna", "jalankan_aksi_server", "rahasia_pengguna",
-  "_proses_aksi", "pasang_awal"];
+  "_proses_aksi", "pasang_awal", "kunci_urut"];   // [rev 3.56] kunci_urut: the lock counters (2.3.57), also as _kunci_urut
 const NAMA_TERLARANG = ["_jalankan_aksi_pada", "jalankan_aksi_pipa"];
 /** [rev 3] The keyed hashes of a count link and its devices (7.6): no operation selects them, and only server.gql
  *  NO_ACCESS may filter on one (CariTautan). */

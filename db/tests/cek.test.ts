@@ -815,10 +815,10 @@ async function coba(c: Kasus): Promise<string> {
 }
 
 describe("the world (one valid row or more in every table) is accepted", () => {
-  it("every one of the 60 tables has a row, inserted inside a routine", async () => {
+  it("every one of the 61 tables has a row, inserted inside a routine", async () => {
     const r = await db.klien.query(`SELECT c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::int AS n
       FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> '_migrasi_sql' ORDER BY 1`);
-    expect(r.rows).toHaveLength(60);
+    expect(r.rows).toHaveLength(61);
     expect(r.rows.filter((x) => x.n < 1).map((x) => x.relname)).toEqual([]);
   });
   it("fractional quantities round half up in the row rules (bruto 1.5 x 1001 = 1502, nilai 0.5 x 8001 = 4001)", async () => {

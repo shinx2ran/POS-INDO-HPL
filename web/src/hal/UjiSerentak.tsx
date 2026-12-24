@@ -1,8 +1,9 @@
 // "Uji simpan serentak" (/uji-serentak, no menu entry): go-live check 2, "two cashiers saving at once on the practice copy", run by the owner
 // from the practice app itself. It saves 13 small cash notas of one item through the route Kasir uses (kirimAksi over adapter.aksiSekali),
 // several at the same instant, then reads the numbers, the stock and the drawer back and says LULUS, GAGAL or (when it cannot be judged) BELUM PASTI per line.
-// It also answers 12.3 #4 (the isolation level of the hosted service): under REPEATABLE READ a save that waited for the store lock fails
-// without an answer and succeeds when the same key is sent again (4.2), so every failed attempt and every resend is counted and shown.
+// It also answers 12.3 #4 (the isolation level of the hosted service): under REPEATABLE READ a save that waited for the store lock, or
+// [rev 3.56] (decision 416) one whose picture of the books is older than the last save's commit (kunci_urut), fails without an answer and
+// succeeds when the same key is sent again (4.2), so every failed attempt and every resend is counted and shown.
 // The page ships in the same build as production, so the guard (`bolehUji`) decides everything: without it there is neither a read nor a button.
 import type { Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";

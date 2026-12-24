@@ -58,9 +58,11 @@ DECLARE
     'aset_tetap', 'pinjaman', 'saldo_awal_neraca', 'posisi_awal_lain', 'cek_faktur_masukan', 'pindah_uang',
     'pesanan_pembelian', 'baris_pesanan_pembelian', 'kejadian_po', 'karyawan', 'slip_gaji', 'slip_gaji_batal',
     'proyek',   -- [rev 3.52]
-    'bayar_komisi'];   -- [rev 3.53]
-  -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5)
-  c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna'];
+    'bayar_komisi',   -- [rev 3.53]
+    'kunci_urut'];   -- [rev 3.56] hand-written (0020), 2.3.57
+  -- tables without row rules (no <t>_cek trigger): rahasia_pengguna has its own CHECK (2.3.5), and so has
+  -- [rev 3.56] kunci_urut (2.3.57)
+  c_tanpa_cek CONSTANT text[] := ARRAY['rahasia_pengguna', 'kunci_urut'];
   -- Appendix B functions that exist after this milestone (later milestones add theirs)
   c_fungsi CONSTANT text[] := ARRAY[
     -- [rev 3.45] 8.6 L1 (0480) and its public entries (0300)
@@ -84,7 +86,7 @@ DECLARE
     '_m_desimal(jsonb,text,boolean,text,integer,numeric,numeric)', '_json_baris(jsonb)',
     -- helpers (0200)
     '_matriks_aksi()', '_aksi_dikenal(text)', '_peran_boleh(text)', '_jalur_boleh(text)', '_aksi_rahasia(text)',
-    '_peran_di(text,uuid)', '_cek_pemanggil(jsonb,uuid)', '_kunci_toko(uuid)',
+    '_peran_di(text,uuid)', '_cek_pemanggil(jsonb,uuid)', '_kunci_toko(uuid)', '_kunci_urut(integer,integer)',
     '_nomor_nota_berikut(uuid,date,text,timestamp with time zone)', '_pengaturan_pajak_berlaku(uuid,date)',
     '_harga_berlaku(uuid,text,timestamp with time zone)', '_saldo_tempo(uuid,uuid,date,uuid)', '_dibayar(uuid)',
     '_ambil_stok_fifo(jsonb,uuid,numeric,text,uuid,uuid,jsonb)', '_audit(jsonb,uuid,text,text,jsonb,jsonb)',

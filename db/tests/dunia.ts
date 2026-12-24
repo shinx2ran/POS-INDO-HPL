@@ -1,4 +1,4 @@
-// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55; [rev 3.51] 58; [rev 3.52] 59), inserted in dependency
+// A small, fully valid "world": at least one row in every one of the 46 tables ([rev 3.50] now 55; [rev 3.51] 58; [rev 3.52] 59; [rev 3.56] 61), inserted in dependency
 // order by the owner role inside pos.rutin (as a routine would), so each _cek_<t> accepts it. The rule,
 // guard and unique-index tests start from these rows and change one thing at a time.
 // All data is invented (no real business data, spec 10.2): "Toko Uji", "Supplier Uji", 16-digit
@@ -27,6 +27,7 @@ export const KUNCI: Record<string, string[]> = {
   pengguna: ["uid"],
   keanggotaan_toko: ["pengguna_uid", "toko_id"],
   rahasia_pengguna: ["pengguna_uid"],
+  kunci_urut: ["kelas", "kunci"], // [rev 3.56]
   penghitung_nota: ["toko_id", "tanggal"],
   barang_toqoo: ["kode_kunci"],
   syarat_pelanggan_toko: ["pelanggan_id", "toko_id"],
@@ -265,6 +266,7 @@ export const DUNIA: Langkah[] = [
   r("U1", "pengguna", { uid: U1, nama: "Kasir Uji", aktif: true, dibuat_pada: W, diubah_pada: W }),
   r("KT1", "keanggotaan_toko", { pengguna_uid: U1, toko_id: T1, peran: "kasir", aktif: true, ...ubahOleh }),
   r("RP1", "rahasia_pengguna", { pengguna_uid: U1, pin_hash: null, salah_berturut: 0, terkunci_sampai: null, diubah_pada: W }),
+  r("KU1", "kunci_urut", { kelas: 7102, kunci: 1, urut: 1 }), // [rev 3.56] 2.3.57
   r("PN1", "penghitung_nota", { toko_id: T1, tanggal: TGL, nomor_terakhir: 1, diubah_pada: W }),
   r("S1", "supplier", supplier({ id: S1, nama: "Supplier Uji", nama_kunci: "supplier uji" })),
   r("S2", "supplier", supplier({ id: S2, nama: "Ekspedisi Uji", nama_kunci: "ekspedisi uji", ekspedisi: true, npwp: null })),

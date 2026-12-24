@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { gantiDb, urlDb } from "../lib/koneksi.mjs";
-import { TABEL_DIKOSONGKAN, kosongkan as kosongkanLib, tolakBukanJobManual, tolakKonfirmasi } from "../lib/kosongkan.mjs";
+import { TABEL_DIKOSONGKAN, TABEL_TETAP, kosongkan as kosongkanLib, tolakBukanJobManual, tolakKonfirmasi } from "../lib/kosongkan.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { PEMILIK_UJI, bukaKlien, dbBaru, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
 import { TOKO_ID, UID, aksiPada, buatNotaNyata, dbDunia, salinDb, siapkanNotaNyata } from "./saldo-bantu.mjs";
@@ -63,6 +63,7 @@ async function hitung(url) {
     for (const t of TABEL_DIKOSONGKAN) hasil[t] = (await k.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n;
     hasil.rahasia_pengguna = (await k.query("SELECT count(*)::int AS n FROM rahasia_pengguna")).rows[0].n;
     hasil._migrasi_sql = (await k.query("SELECT count(*)::int AS n FROM _migrasi_sql")).rows[0].n;
+    hasil.kunci_urut = (await k.query("SELECT kelas, kunci, urut::int AS urut FROM kunci_urut ORDER BY 1, 2")).rows; // [rev 3.56] the counters themselves
     return hasil;
   } finally {
     await k.end();
@@ -86,10 +87,10 @@ describe("the guards, as pure rules", () => {
     assert.match(tolakKonfirmasi({ proyek: PROYEK_PRODUKSI, kata: "kosongkan" }, h), /KOSONGKAN/);
     assert.match(tolakKonfirmasi({ proyek: "", kata: "" }, h), /does not match/);
   });
-  it("the list is the 59 tables of schema.gql, without rahasia_pengguna and _migrasi_sql", () => {
+  it("the list is the 59 tables of schema.gql, without rahasia_pengguna, _migrasi_sql and kunci_urut", () => {
     assert.equal(TABEL_DIKOSONGKAN.length, 59);
     assert.equal(new Set(TABEL_DIKOSONGKAN).size, 59);
-    assert.ok(!TABEL_DIKOSONGKAN.includes("rahasia_pengguna"));
+    for (const t of ["rahasia_pengguna", "_migrasi_sql", "kunci_urut"]) assert.ok(!TABEL_DIKOSONGKAN.includes(t) && TABEL_TETAP.includes(t), t);
   });
 });
 
@@ -97,7 +98,7 @@ describe("kosongkan-produksi against a local database", () => {
   it("the list of tables equals the database's tables (nothing missed, nothing extra)", async () => {
     const k = await bukaKlien(dasar.url);
     try {
-      const r = await k.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('rahasia_pengguna', '_migrasi_sql')");
+      const r = await k.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('rahasia_pengguna', '_migrasi_sql', 'kunci_urut')");
       assert.deepEqual(r.rows.map((x) => x.tablename).sort(), [...TABEL_DIKOSONGKAN].sort());
     } finally {
       await k.end();
@@ -110,7 +111,7 @@ describe("kosongkan-produksi against a local database", () => {
       const awal = await hitung(d.url);
       const h = kosongkan(d.url, d.db, ["--coba"]);
       assert.equal(h.status, 0, h.semua);
-      assert.match(h.keluar, /59 tables, \d+ rows would be removed; rahasia_pengguna \(1 PIN rows\) and _migrasi_sql stay/);
+      assert.match(h.keluar, /59 tables, \d+ rows would be removed; rahasia_pengguna \(1 PIN rows\), _migrasi_sql and kunci_urut stay/);
       assert.match(h.keluar, /guard: no nota dated 2027-01-01 or later/);
       assert.match(h.keluar, /--coba done, nothing removed/);
       assert.match(h.keluar, /put back in the same step: 2 stores with their settings, 1 users, 2 memberships/);
@@ -140,7 +141,7 @@ describe("kosongkan-produksi against a local database", () => {
     }
   });
 
-  it("with the right words and --tanpa-pulih it only empties the 59 tables, in one transaction; PIN rows and the migration ledger stay; the rules are intact; the load can start again", async () => {
+  it("with the right words and --tanpa-pulih it only empties the 59 tables, in one transaction; PIN rows, the migration ledger and the lock counters stay; the rules are intact; the load can start again", async () => {
     const d = await salinan("kos_ok");
     try {
       const awal = await hitung(d.url);
@@ -153,6 +154,8 @@ describe("kosongkan-produksi against a local database", () => {
       for (const t of TABEL_DIKOSONGKAN) assert.equal(sesudah[t], t === "pelanggan" ? 1 : 0, t); // pelanggan: the built-in Umum, put back
       assert.equal(sesudah.rahasia_pengguna, awal.rahasia_pengguna);
       assert.equal(sesudah._migrasi_sql, awal._migrasi_sql);
+      assert.ok(awal.kunci_urut.length > 0, "the opening loads took the store lock");
+      assert.deepEqual(sesudah.kunci_urut, awal.kunci_urut, "the lock counters stay as they were");
       const k = await bukaKlien(d.url);
       try {
         const umum = await k.query("SELECT kode, jenis FROM pelanggan");

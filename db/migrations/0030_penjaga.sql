@@ -1,7 +1,7 @@
 -- 0030_penjaga.sql: the guard trigger on every table (spec 2.1 rule 9, 2.2, 2.5).
 --   <t>_penjaga         BEFORE INSERT OR UPDATE OR DELETE, FOR EACH ROW: _penjaga(kebijakan, kolom_boleh)
 --   <t>_tanpa_truncate  BEFORE TRUNCATE, FOR EACH STATEMENT: _tanpa_truncate()
--- on all 60 tables (59 managed + rahasia_pengguna; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek; [rev 3.53] bayar_komisi). Every failure is SQLSTATE PT422 with a guard code
+-- on all 61 tables (59 managed + rahasia_pengguna + [rev 3.56] kunci_urut; [rev 3.45] the four tables of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek; [rev 3.53] bayar_komisi). Every failure is SQLSTATE PT422 with a guard code
 -- (Appendix A "Guard codes"); inside a routine _kode_dari_sqlstate reports it as ATURAN_DILANGGAR.
 -- Re-runnable: CREATE OR REPLACE FUNCTION; DROP TRIGGER IF EXISTS + CREATE TRIGGER.
 
@@ -19,6 +19,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('pengguna', 'ubah', 'nama,aktif,diubah_pada'),
     ('keanggotaan_toko', 'ubah', 'peran,aktif,diubah_pada,diubah_oleh'),
     ('rahasia_pengguna', 'ubah', 'pin_hash,salah_berturut,terkunci_sampai,diubah_pada'),
+    ('kunci_urut', 'ubah', 'urut'),   -- [rev 3.56] 2.3.57: written by _kunci_urut only (0200)
     ('penghitung_nota', 'ubah', 'nomor_terakhir,diubah_pada'),
     ('barang', 'ubah', 'nama,kategori,merek,satuan_dasar,tebal_mm,ukuran_lembar,volume_m3,stok_minimum,supplier_utama_id,supplier_utama_tertunda,kode_barang_djp,qty_pecahan_boleh,aktif,diubah_pada,diubah_oleh,kembaran_id'),   -- kembaran_id: rev 3.28
     ('barang_toqoo', 'ubah', 'kode_toqoo,nama_toqoo,barang_id,diubah_pada,diubah_oleh'),

@@ -119,7 +119,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 $$;
 
 -- The global supplier lock (4.6 step 2, 4.7 lock order 2a), always after the store locks. Under
--- REPEATABLE READ or SERIALIZABLE a wait is a 40001, as for _kunci_toko.
+-- REPEATABLE READ or SERIALIZABLE a wait is a 40001, as for _kunci_toko, and [rev 3.56] (decision 416) so is a
+-- snapshot older than the last holder's commit (_kunci_urut).
 CREATE OR REPLACE FUNCTION _kunci_supplier() RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -130,6 +131,7 @@ BEGIN
         MESSAGE = 'could not serialize access: the supplier list was busy';
     END IF;
   END IF;
+  PERFORM _kunci_urut(7103, 0);
 END $$;
 
 -- [rev 3.13] Printed text the owner types (toko.merek_cetak, toko.pesan_nota): split at any line break

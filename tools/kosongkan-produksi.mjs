@@ -18,7 +18,8 @@
 //   5. no nota dated 2027-01-01 or later (the 1 Jan test nota closes the window), checked again inside the
 //      deleting transaction.
 // Then, in one transaction, as the owner role: the 49 tables of schema.gql are emptied, periksa_aturan runs.
-// Firebase Auth and rahasia_pengguna (PIN hashes) and _migrasi_sql are not touched, so users and PINs survive.
+// Firebase Auth and rahasia_pengguna (PIN hashes), _migrasi_sql and [rev 3.56] kunci_urut (the lock counters) are not touched, so users
+// and PINs survive.
 // In that same transaction the staff (users, memberships) and the stores (same ids, same settings) are put back, unless
 // --tanpa-pulih is given or the database has no active owner. What does not come back: the rehearsal nota header, the
 // tax settings (one fresh non-PKP row per store) and mulai jual (2027-01-01). A failure there undoes the emptying too.
@@ -71,7 +72,7 @@ async function utama(argv, env = process.env) {
     if (s.kurang.length) throw new Error(`the database lacks table(s) of schema.gql: ${s.kurang.join(", ")} (is this the right database?)`);
     if (s.lebih.length) throw new Error(`the database has table(s) this tool does not know: ${s.lebih.join(", ")}: refusing to empty it`);
     const baris = Object.values(s.jumlah).reduce((x, y) => x + y, 0);
-    console.log(`  ${TABEL_DIKOSONGKAN.length} tables, ${baris} rows would be removed; rahasia_pengguna (${s.pin} PIN rows) and _migrasi_sql stay`);
+    console.log(`  ${TABEL_DIKOSONGKAN.length} tables, ${baris} rows would be removed; rahasia_pengguna (${s.pin} PIN rows), _migrasi_sql and kunci_urut stay`);
     for (const [t, n] of Object.entries(s.jumlah)) if (n > 0) console.log(`    ${t}: ${n}`);
     if (s.notaNyata > 0) {
       throw new Error(`refusing: ${s.notaNyata} nota dated 2027-01-01 or later exist (e.g. ${s.contohNota}); production can no longer be emptied`);

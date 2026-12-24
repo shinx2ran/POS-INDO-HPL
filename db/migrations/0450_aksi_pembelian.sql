@@ -57,7 +57,8 @@ END $$;
 -- (an invoice, or an ekspedisi bill) is one store's, but the two stores' purchases are written under different store
 -- locks, so the other-store check (DOKUMEN_ADA_DI_TOKO_LAIN) needs a lock both share. Keyed on the supplier, the kind
 -- ('pembelian' | 'ongkir') and the number's key; taken after the store lock and before the check. Under REPEATABLE
--- READ or SERIALIZABLE a wait is a 40001, as for _kunci_toko (decision 171).
+-- READ or SERIALIZABLE a wait is a 40001, as for _kunci_toko (decision 171), and [rev 3.56] (decision 416) so is a
+-- snapshot older than the last holder's commit (_kunci_urut; one row per document key that was ever locked).
 CREATE OR REPLACE FUNCTION _kunci_dokumen_supplier(p_supplier uuid, p_jenis text, p_nomor_kunci text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE v_k int := hashtext(p_supplier::text || ':' || p_jenis || ':' || p_nomor_kunci);
@@ -69,6 +70,7 @@ BEGIN
         MESSAGE = 'could not serialize access: the supplier document was busy';
     END IF;
   END IF;
+  PERFORM _kunci_urut(7104, v_k);
 END $$;
 
 -- The supplier name as stored (2.3.29): trimmed of U+0020, inner runs of U+0020 made one.

@@ -81,13 +81,16 @@ describe("the stripper itself", () => {
   });
 });
 
+/** The hand-written tables (0020_tabel_tangan.sql): rahasia_pengguna (2.3.5) and [rev 3.56] kunci_urut (2.3.57). */
+const TABEL_TANGAN = ["rahasia_pengguna", "kunci_urut"];
+
 describe("file rules (1.5): every file is re-runnable and never reshapes a managed table", () => {
   it.each(SEMUA.map((f) => [nama(f), f]))("%s", (_n, f) => {
     const s = tanpaString(teks.get(f)!);
     const salah: string[] = [];
     if (/\bDROP\s+TABLE\b/i.test(s)) salah.push("DROP TABLE");
-    // CHECK / UNIQUE / FK / ADD CONSTRAINT only inside the one hand-written table's CREATE TABLE
-    const tanpaTabelTangan = s.replace(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+rahasia_pengguna\s*\([\s\S]*?\n\);/i, "");
+    // CHECK / UNIQUE / FK / ADD CONSTRAINT only inside a hand-written table's CREATE TABLE
+    const tanpaTabelTangan = TABEL_TANGAN.reduce((x, t) => x.replace(new RegExp(`CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${t}\\s*\\([\\s\\S]*?\\n\\);`, "i"), ""), s);
     for (const [label, re] of [["ADD CONSTRAINT", /\bADD\s+CONSTRAINT\b/i], ["CHECK (", /\bCHECK\s*\(/i],
       ["UNIQUE constraint", /\bUNIQUE\s*\(/i], ["FOREIGN KEY", /\bFOREIGN\s+KEY\b/i], ["REFERENCES", /\bREFERENCES\b/i],
       ["ALTER CONSTRAINT / DROP CONSTRAINT", /\b(ALTER|DROP)\s+CONSTRAINT\b/i]] as const) {
@@ -97,7 +100,7 @@ describe("file rules (1.5): every file is re-runnable and never reshapes a manag
     for (const m of s.matchAll(/\bCREATE\s+(?!OR\s+REPLACE\b)(?:(?!TRIGGER\b|EXECUTE\b)\w+\s+)*?FUNCTION\b/gi)) salah.push(`not OR REPLACE: ${m[0]}`);
     for (const m of s.matchAll(/\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS\b)(\w+)/gi)) salah.push(`index without IF NOT EXISTS: ${m[1]}`);
     for (const m of s.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/gi)) {
-      if (!/IF\s+NOT\s+EXISTS/i.test(m[0]) || m[1] !== "rahasia_pengguna") salah.push(`CREATE TABLE ${m[1]}`);
+      if (!/IF\s+NOT\s+EXISTS/i.test(m[0]) || !TABEL_TANGAN.includes(m[1]!)) salah.push(`CREATE TABLE ${m[1]}`);
     }
     // a literal CREATE TRIGGER x ON t is preceded by DROP TRIGGER IF EXISTS x ON t (dynamic %I ones are in DO loops)
     for (const m of s.matchAll(/\bCREATE\s+TRIGGER\s+([a-z_0-9]+)\s[\s\S]*?\bON\s+(?:public\.)?([a-z_0-9]+)/gi)) {
@@ -108,7 +111,7 @@ describe("file rules (1.5): every file is re-runnable and never reshapes a manag
     }
     expect(salah).toEqual([]);
   });
-  it("only 0020_tabel_tangan.sql creates a table, and it holds the one CHECK", () => {
+  it("only 0020_tabel_tangan.sql creates a table, and it holds the only CHECKs", () => {
     const pembuat = SEMUA.filter((f) => /\bCREATE\s+TABLE\b/i.test(tanpaString(teks.get(f)!))).map(nama);
     expect(pembuat).toEqual([path.join("db", "migrations", "0020_tabel_tangan.sql")]);
   });

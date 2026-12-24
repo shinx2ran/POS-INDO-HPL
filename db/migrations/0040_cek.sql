@@ -1,6 +1,6 @@
 -- 0040_cek.sql: the row rules (spec 2.1 rules 2 and 8, the field comments and _cek_ notes of 2.3).
 -- One function _cek_<tabel>() and one trigger <tabel>_cek (BEFORE INSERT OR UPDATE, FOR EACH ROW) per
--- managed table: 59 of the 60 tables (rahasia_pengguna has its own CHECK, 2.3.5; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek; [rev 3.53] bayar_komisi). A failure raises
+-- managed table: 59 of the 61 tables (rahasia_pengguna and [rev 3.56] kunci_urut have their own CHECK, 2.3.5 and 2.3.57; [rev 3.45] the four of 8.6 included; [rev 3.48] cek_faktur_masukan; [rev 3.49] pindah_uang; [rev 3.50] the three PO tables; [rev 3.51] the three payroll tables; [rev 3.52] proyek; [rev 3.53] bayar_komisi). A failure raises
 -- SQLSTATE PT422 with the message ATURAN:<tabel>:<aturan>; inside a routine that is a bug signal,
 -- reported as ATURAN_DILANGGAR (_kode_dari_sqlstate). Routines validate first and refuse with their
 -- own Appendix A codes; these triggers are the backstop.
@@ -1980,7 +1980,7 @@ DROP TRIGGER IF EXISTS mutasi_uang_pindah_pasangan ON mutasi_uang;
 CREATE CONSTRAINT TRIGGER mutasi_uang_pindah_pasangan AFTER INSERT ON mutasi_uang DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (NEW.pindah_uang_id IS NOT NULL) EXECUTE FUNCTION _pasangan_pindah_uang();
 
--- Attach <t>_cek to every managed table (all but rahasia_pengguna), and pin each _cek_<t>()'s search_path
+-- Attach <t>_cek to every managed table (all but the hand-written ones), and pin each _cek_<t>()'s search_path
 -- (CREATE OR REPLACE above resets it, so it is set again on every run).
 DO $$
 DECLARE t text;

@@ -171,10 +171,32 @@ BEGIN
   RETURN v_peran;                                                                     -- 5
 END $$;
 
+-- [rev 3.56] (decision 416) The row twin of an advisory lock (kunci_urut, 0020; spec 2.3.57 and 4.3 "Stale
+-- snapshots"): called by the lock helpers once they HOLD the lock (p_kelas, p_kunci), at every isolation level,
+-- so a READ COMMITTED holder leaves its mark for the others too. It counts the row up. Under REPEATABLE READ or
+-- SERIALIZABLE a caller whose snapshot is older than the newest count (another holder committed after the
+-- snapshot was taken; the wait check of the lock helpers cannot see that when the lock was free again) fails
+-- here with 40001 "could not serialize access due to concurrent update": the upsert finds a row version its
+-- snapshot cannot see, whether that version was inserted or updated. _proses_aksi re-raises it, unlogged, and
+-- the device resends (4.2). The ON CONFLICT form is needed: a plain INSERT would answer 23505 for a first row.
+-- The guard of kunci_urut wants a routine (pos.rutin); a caller outside one (a tool that takes the store locks
+-- before it calls its routines, a test) is given the helper's own name for this one statement.
+CREATE OR REPLACE FUNCTION _kunci_urut(p_kelas integer, p_kunci integer) RETURNS void
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE v_luar boolean := coalesce(current_setting('pos.rutin', true), '') = '';
+BEGIN
+  IF v_luar THEN PERFORM set_config('pos.rutin', '_kunci_urut', true); END IF;
+  INSERT INTO kunci_urut AS k (kelas, kunci, urut) VALUES (p_kelas, p_kunci, 1)
+  ON CONFLICT (kelas, kunci) DO UPDATE SET urut = k.urut + 1;
+  IF v_luar THEN PERFORM set_config('pos.rutin', '', true); END IF;
+END $$;
+
 -- Store lock (4.3), step 2 of the fixed lock order. Under REPEATABLE READ or SERIALIZABLE a call that
 -- waited fails with 40001 (its snapshot predates the holder's commit), re-raised by _proses_aksi, unlogged;
 -- the device resends (4.2, E3/E4). [Builder decision] Raised on the wait itself, so every routine behaves
 -- as simpan_nota does at the counter upsert, not only the ones that reach an ON CONFLICT.
+-- [rev 3.56] (decision 416) A call that did NOT wait can be stale as well (the holder committed between this
+-- call's snapshot and its lock): _kunci_urut stops it. The wait check stays: it answers earlier and says why.
 CREATE OR REPLACE FUNCTION _kunci_toko(p_toko uuid) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -185,6 +207,7 @@ BEGIN
         MESSAGE = 'could not serialize access: the store was busy';
     END IF;
   END IF;
+  PERFORM _kunci_urut(7102, hashtext(p_toko::text));
 END $$;
 
 -- Next nota number (4.3): {nomor, nomor_urut}. Called after every check, under the store lock.

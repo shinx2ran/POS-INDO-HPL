@@ -86,9 +86,10 @@ async function siapkan(nama) {
 /** Every row of a table as JSON text, by id or key; `tanpa` lists columns left out of the comparison. */
 const isiTabel = async (k, tabel, tanpa = []) =>
   (await k.query(`SELECT (to_jsonb(t) - $1::text[])::text AS x FROM ${tabel} t ORDER BY 1`, [tanpa])).rows.map((r) => r.x);
-/** One fingerprint per table of the whole database. */
+/** One fingerprint per table of the whole database; [rev 3.56] not kunci_urut, which counts every taking of a store lock,
+ *  a run that adds nothing too. */
 async function sidik(k) {
-  const t = (await k.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1")).rows;
+  const t = (await k.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'kunci_urut' ORDER BY 1")).rows;
   const r = {};
   for (const { t: nama } of t) {
     const baris = await isiTabel(k, `"${nama}"`);

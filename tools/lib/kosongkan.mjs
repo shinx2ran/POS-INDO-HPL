@@ -25,8 +25,9 @@ export const TABEL_DIKOSONGKAN = /** @type {const} */ ([
   "proyek", // rev 3.52, spec 2.3.55
   "bayar_komisi", // rev 3.53, spec 2.3.56
 ]);
-/** Never touched: the PIN hashes (spec 11.2 step 3) and the migration ledger. */
-export const TABEL_TETAP = ["rahasia_pengguna", "_migrasi_sql"];
+/** Never touched: the PIN hashes (spec 11.2 step 3), the migration ledger and [rev 3.56] the lock counters
+ *  (kunci_urut, spec 2.3.57: they mean nothing by themselves and must never go back). */
+export const TABEL_TETAP = ["rahasia_pengguna", "_migrasi_sql", "kunci_urut"];
 /** The first real selling day of any store: a nota dated on or after it closes the emptying window. */
 export const AWAL_NOTA_NYATA = "2027-01-01";
 export const KATA_KONFIRMASI = "KOSONGKAN";
