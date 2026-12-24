@@ -25,7 +25,8 @@ export interface BarisKeranjang {
   hargaBagi?: { besar: string; tingkat: TingkatHarga; harga: number };
   /**
    * [rev 3.56] Only on a half of a unit "filled from both" whose price the cashier typed (`hargaBagi`, the split's own price, is gone then): the big
-   * unit it came from, still sent as `satuan_asal_id`. It goes when the unit or the quantity is changed by hand, and when the line is no half any more.
+   * unit it came from, still sent as `satuan_asal_id`. It goes when the unit or the quantity is changed by hand, and it counts only while the partner half
+   * is in the cart and the two make whole big units (`lepasAsalYatim`, data/kembaran.ts: judged on the whole cart, a store's part does not hold the partner).
    */
   satuanAsal?: string;
 }

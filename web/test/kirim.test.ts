@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Jawaban } from "@pos/kontrak";
 import { GalatTransport, type Adapter } from "../src/data/adapter.ts";
-import { BATAS_TRY_BAWAAN, denganBatas, kirimAksi, kunciBaru, pesanJawaban } from "../src/data/kirim.ts";
+import { BATAS_KIRIM_BAWAAN, BATAS_TRY_BAWAAN, denganBatas, kirimAksi, kunciBaru, pesanJawaban } from "../src/data/kirim.ts";
 import { kirimBuatTautan, type MasukanBuatTautan } from "../src/data/opname.ts";
 import { CV, muatanTunai, palsuMasuk, satuanDari } from "./bantu.ts";
 
@@ -51,6 +51,23 @@ describe("kirimAksi", () => {
     const h = await kirimAksi(a, "minta_cetak", CV, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: kunciBaru(), salinan: null, perangkat: null });
     expect(h).toEqual({ jenis: "masuk_ulang" });
     expect(n).toBe(1);
+  });
+
+  it("[rev 3.56] `lanjut` is asked before every resend, never before the first try; false ends the loop as \"periksa\" with nothing more sent", async () => {
+    const catat: string[] = [];
+    const a = { penggunaKini: () => "u", aksiSekali: async () => { catat.push("kirim"); throw new GalatTransport("Failed to fetch"); } } as unknown as Adapter;
+    const m = { versi: 1, jenis_dokumen: "nota", nota_id: kunciBaru(), salinan: null, perangkat: null };
+    let boleh = 2;
+    const h = await kirimAksi(a, "minta_cetak", CV, kunciBaru(), m, { ...tanpaTidur([]), lanjut: () => { catat.push("tanya"); return boleh-- > 0; } });
+    expect(h).toEqual({ jenis: "periksa", galat: "Failed to fetch" });
+    expect(catat).toEqual(["kirim", "tanya", "kirim", "tanya", "kirim", "tanya"]);
+    catat.length = 0;
+    await kirimAksi(a, "minta_cetak", CV, kunciBaru(), m, tanpaTidur([]));
+    expect(catat).toEqual(["kirim", "kirim", "kirim", "kirim"]);
+  });
+
+  it("[rev 3.56] the longest a whole send can take: four tries of 30 s, the waits of 1, 2 and 4 s and their 0-500 ms", () => {
+    expect(BATAS_KIRIM_BAWAAN).toBe(4 * 30_000 + 7_000 + 3 * 500);
   });
 
   it("shows the Indonesian text of a code", () => {

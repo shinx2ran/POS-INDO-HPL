@@ -41,7 +41,8 @@ const AKSI_KASIR: ReadonlySet<string> = new Set(["simpan_nota", "simpan_keranjan
 export function useKirim() {
   const { adapter, tandaiKoneksi, katalog } = useApp();
   return useCallback(
-    async <T = Record<string, unknown>>(aksi: Aksi, toko: string, kunci: string, muatan: Record<string, unknown>): Promise<HasilKirim<T>> => {
+    // [rev 3.56] `tambahan`: what one caller adds to the options for this send only (the till's `lanjut`, data/kirim.ts rule 8)
+    async <T = Record<string, unknown>>(aksi: Aksi, toko: string, kunci: string, muatan: Record<string, unknown>, tambahan?: Pick<OpsiKirim, "lanjut">): Promise<HasilKirim<T>> => {
       const sidik = JSON.stringify(muatan);
       // [rev 3.56] a money box on show holds text that is not an amount: the payload has its last accepted amount, not what is on the screen.
       // Nothing is sent. The focus goes to the box once the screen has unlocked its form again.
@@ -49,7 +50,7 @@ export function useKirim() {
         setTimeout(fokusUangSalah, 0);
         return { jenis: "jawaban", jawaban: jawabanLokal<T>(aksi, kunci, "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }) };
       }
-      const h = await kirimAksi<T>(adapter, aksi, toko, kunci, muatan, pengaturanKirim.opsi);
+      const h = await kirimAksi<T>(adapter, aksi, toko, kunci, muatan, tambahan ? { ...pengaturanKirim.opsi, ...tambahan } : pengaturanKirim.opsi);
       if (h.jenis !== "jawaban" || h.jawaban.kode === "KUNCI_SUDAH_DIPAKAI") takPasti.set(kunci, sidik);
       else takPasti.delete(kunci);
       tandaiKoneksi(h.jenis === "periksa");

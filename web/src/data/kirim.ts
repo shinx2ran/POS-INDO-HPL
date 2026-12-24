@@ -10,6 +10,7 @@
 //      A late answer of a given-up try is ignored; the same key makes a duplicate a replay on the server.
 //   7. [rev 3.54] a resend goes out only while the user who started it is the one signed in: after another user signed in
 //      in the same tab (or nobody is) it would be recorded under the wrong name, so it stops as "Masuk ulang".
+//   8. [rev 3.56] a caller may pass `lanjut`: asked before every resend, false ends the loop as "periksa" (the outcome is unknown).
 // The payload is checked with zod first (skemaMuatan); a malformed one is answered locally as
 // MUATAN_TIDAK_VALID and never sent.
 import { type Aksi, type Jawaban, PESAN_KODE } from "@pos/kontrak";
@@ -29,6 +30,8 @@ export interface OpsiKirim {
   tidur?: (ms: number) => Promise<void>;
   /** how long one try may take before it is given up, ms (default 30 s; tests pass small ones) */
   batasTry?: number;
+  /** [rev 3.56] asked before every resend, never before the first try: false = send nothing more ("periksa"). Only the till's saves pass it. */
+  lanjut?: () => boolean;
 }
 
 /** One try's time limit (decision 281). */
@@ -52,6 +55,8 @@ export function denganBatas<T>(mulai: () => Promise<T>, batasMs: number): Promis
 }
 
 const JEDA_BAWAAN = [1000, 2000, 4000] as const;
+/** [rev 3.56] The longest a whole send can take, ms: every try up to its limit, and the longest wait before each resend. */
+export const BATAS_KIRIM_BAWAAN = (JEDA_BAWAAN.length + 1) * BATAS_TRY_BAWAAN + JEDA_BAWAAN.reduce((a, j) => a + j + 500, 0);
 const tidurBawaan = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** A new request key (6.3 rule 1). */
@@ -89,6 +94,7 @@ export async function kirimAksi<T = Record<string, unknown>>(
   for (let percobaan = 0; percobaan <= jeda.length; percobaan++) {
     if (percobaan > 0) await tidur(jeda[percobaan - 1]! + Math.floor(acak() * 500));
     if (adapter.penggunaKini() !== pengirim) return { jenis: "masuk_ulang" };
+    if (percobaan > 0 && opsi.lanjut && !opsi.lanjut()) break;
     try {
       const j = (await denganBatas(() => adapter.aksiSekali(aksi, toko, kunci, muatan), batasTry)) as Jawaban<T>;
       return { jenis: "jawaban", jawaban: j };

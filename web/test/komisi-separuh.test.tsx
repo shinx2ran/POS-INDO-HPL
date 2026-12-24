@@ -25,8 +25,8 @@ const [X_DUS, X_PCS, Y_DUS, Y_PCS] = [id(9010, "5"), id(9011, "5"), id(9020, "5"
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: FEB }); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-/** The twin pair "Papan Uji 12mm" (dus of 10): 4 pieces of old stock in Toko Dua, 100 in the CV; Pak Andi's tier is Tukang in both stores. */
-async function siap(o: { pcs?: Harga; dus?: Harga } = {}) {
+/** The twin pair "Papan Uji 12mm" (dus of 10): 4 pieces (`stok`) of old stock in Toko Dua, 100 in the CV; Pak Andi's tier is Tukang in both stores. */
+async function siap(o: { pcs?: Harga; dus?: Harga; stok?: string } = {}) {
   const u = userEvent.setup();
   const a = new AdapterPalsu({ sekarang: () => new Date() });
   const dalam = a as unknown as { barang: BarangPalsu[]; pelanggan: { id: string; syarat: Record<string, unknown> }[] };
@@ -36,7 +36,7 @@ async function siap(o: { pcs?: Harga; dus?: Harga } = {}) {
     satuan: [{ id: id(n * 10, "5"), satuan: "dus", isi: "10", urutan: 1, harga: { standar: 1_150_000, tukang: 1_100_000, ...o.dus }, aktif: true },
       { id: id(n * 10 + 1, "5"), satuan: "pcs", isi: "1", urutan: 2, harga: { standar: 130_000, tukang: 118_000, ...o.pcs }, aktif: true }],
   });
-  dalam.barang.push({ ...buat(901, TOKO2, "UJI-P", "4"), kembaranId: Y_ID }, buat(902, CV, "UJI", "100"));
+  dalam.barang.push({ ...buat(901, TOKO2, "UJI-P", o.stok ?? "4"), kembaranId: Y_ID }, buat(902, CV, "UJI", "100"));
   const andi = dalam.pelanggan.find((p) => p.id === ANDI)!;
   andi.syarat = { ...andi.syarat, [TOKO2]: { tingkat: "tukang", tempoBoleh: false, limit: null, hari: null } };
   await a.masuk("kasir@contoh.test", "sandi123");
@@ -127,7 +127,7 @@ describe("1 dus at 1.150.000 (Standar), Pak Andi's dus price 1.100.000, 4 pieces
     expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 20_000 });
   }, 30_000);
 
-  it("a price typed on a half: it still names its dus and is measured against the dus price, 4 x (120.000 - 110.000) = 40.000", async () => {
+  it("the CV half removed (✕), then 120.000 typed on the 4 old pieces: they are loose pieces, 4 x (120.000 - 118.000) = 8.000", async () => {
     const { u, a } = await siap();
     await u.click(screen.getByRole("button", { name: "Hapus baris 2" }));
     await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1));
@@ -136,8 +136,8 @@ describe("1 dus at 1.150.000 (Standar), Pak Andi's dus price 1.100.000, 4 pieces
     await proses(u, a, "simpan_nota");
     await screen.findByTestId("nomor-nota");
     const m = log(a, "simpan_nota")[0]!.muatan as M & { baris: M[] };
-    expect(m.baris[0]).toMatchObject({ harga_manual: { harga: 120_000 }, satuan_asal_id: X_DUS });
-    expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 40_000 });
+    expect(m.baris).toEqual([{ barang_id: X_ID, satuan_jual_id: X_PCS, qty: "4", harga_manual: { harga: 120_000 } }]);
+    expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 8_000 });
   }, 30_000);
 
   it("a negotiated 1.140.000 (114.000 typed on each half): the tukang keeps his dus difference, 16.000 and 21.622", async () => {
@@ -241,6 +241,122 @@ describe("1 dus at 1.150.000 (Standar), Pak Andi's dus price 1.100.000, 4 pieces
     await screen.findByTestId("nomor-nota");
     const [satu, dua] = log(a, "simpan_keranjang");
     expect(dua!.kunci).toBe(satu!.kunci);
+  }, 30_000);
+});
+
+// [rev 3.56] The dus stays the commission base of a half with a typed price only while its other half is in the cart. Piece price 130.000 / 118.000 (Tukang):
+// 4 loose pieces at 130.000 give 4 x 12.000 = 48.000; measured against the dus (110.000 a piece) it would be 80.000, 32.000 too much in cash.
+describe("a half with a typed price whose other half goes", () => {
+  const LEPAS = { barang_id: X_ID, satuan_jual_id: X_PCS, qty: "4", harga_manual: { harga: 130_000 } };   // no satuan_asal_id
+  const hapus = async (u: U, baris: number, sisa: number) => {
+    await u.click(screen.getByRole("button", { name: `Hapus baris ${baris}` }));
+    await waitFor(() => expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(sisa));
+  };
+  const ketikHargaBaris = async (u: U, baris: number, teks: string, tampil: string) => {
+    await hargaManual(u, screen.getAllByTitle("Harga manual")[baris - 1]!, teks);
+    await waitFor(() => expect(harga()[baris - 1]).toBe(tampil));
+  };
+  const ketikQty = async (u: U, baris: number, qty: string) => {
+    const q = screen.getByLabelText(`Qty baris ${baris}`);
+    await u.clear(q);
+    await u.type(q, `${qty}{Enter}`);
+  };
+  /** The commission the till shows after "Lihat": of one store, or the total and its parts [CV, store 2]. */
+  const lihat = async (u: U, jumlah: string, toko?: [cv: string, toko2: string]) => {
+    if (screen.queryByRole("button", { name: "Lihat" })) await u.click(screen.getByRole("button", { name: "Lihat" }));
+    // read in one string: a wrong amount shows in the failure itself
+    const tampil = () => ["komisi-hitung", "komisi-toko"].flatMap((t) => screen.queryAllByTestId(t).map((x) => x.textContent)).join(" | ");
+    const mau = `Komisi Pak Andi Tukang: Rp ${jumlah} (tidak dicetak)${toko ? ` | Per toko: CV Contoh Jaya Rp ${toko[0]} · Toko Contoh Dua Rp ${toko[1]}` : ""}`;
+    await waitFor(() => expect(tampil()).toBe(mau));
+  };
+  /** The lines sent per store and what the fake backend saved: [store 2, CV]. */
+  const terkirim = async (a: AdapterPalsu) => {
+    await screen.findByTestId("nomor-nota");
+    const l = log(a, "simpan_keranjang").at(-1)!;
+    const bagian = l.muatan.bagian as (M & { toko_id: string; baris: M[] })[];
+    const nota = await Promise.all([TOKO2, CV].map(async (t) => (await a.notaByKunci(t, l.kunci))[0]!));
+    return { baris: [TOKO2, CV].map((t) => bagian.find((b) => b.toko_id === t)!.baris), komisi: nota.map((n) => n.komisi?.jumlah ?? 0) };
+  };
+
+  for (const [nama, dulu] of [["the CV half removed first, 130.000 typed after", "hapus"], ["130.000 typed first, the CV half removed after", "ketik"]] as const) {
+    it(`${nama}: 4 loose pieces, 48.000 shown, sent and saved`, async () => {
+      const { u, a } = await siap();
+      if (dulu === "hapus") await hapus(u, 2, 1);
+      await ketikHargaBaris(u, 1, "130000", "130.000");
+      if (dulu === "ketik") await hapus(u, 2, 1);
+      expect(total()).toBe("Total Rp 520.000");
+      await lihat(u, "48.000");
+      await proses(u, a, "simpan_nota");
+      await screen.findByTestId("nomor-nota");
+      const l = log(a, "simpan_nota")[0]!;
+      expect(l.muatan.baris).toEqual([LEPAS]);
+      expect(l.muatan.komisi).toEqual({ penerima_id: ANDI, jumlah: 48_000 });
+      expect((await a.notaByKunci(TOKO2, l.kunci))[0]!.komisi).toEqual({ penerima_id: ANDI, jumlah: 48_000 });
+    }, 30_000);
+  }
+
+  it("the CV half turned into whole dus: 48.000 for the 4 pieces, and the 6 dus their own 6 x 50.000 without PPN = 270.270", async () => {
+    const { u, a } = await siap();
+    await ketikHargaBaris(u, 1, "130000", "130.000");
+    await u.selectOptions(screen.getByLabelText("Satuan baris 2"), Y_DUS);
+    await waitFor(() => expect(total()).toBe("Total Rp 7.420.000"));
+    await lihat(u, "318.270", ["270.270", "48.000"]);
+    await proses(u, a, "simpan_keranjang");
+    expect(await terkirim(a)).toEqual({ baris: [[LEPAS], [{ barang_id: Y_ID, satuan_jual_id: Y_DUS, qty: "6", harga_manual: null }]], komisi: [48_000, 270_270] });
+  }, 30_000);
+
+  it("the other half typed from 6 to 5, then back to 6: loose pieces at the piece price, no dus comes back", async () => {
+    const { u, a } = await siap();
+    await ketikHargaBaris(u, 1, "130000", "130.000");
+    await ketikQty(u, 2, "5");
+    // the CV's 5 pieces are at their list price: 5 x 12.000 = 60.000, without PPN 54.054
+    await waitFor(() => expect(total()).toBe("Total Rp 1.170.000"));
+    await lihat(u, "102.054", ["54.054", "48.000"]);
+    await ketikQty(u, 2, "6");
+    await waitFor(() => expect(total()).toBe("Total Rp 1.300.000"));
+    await proses(u, a, "simpan_keranjang");
+    expect(await terkirim(a)).toEqual({ baris: [[LEPAS], [{ barang_id: Y_ID, satuan_jual_id: Y_PCS, qty: "6", harga_manual: null }]], komisi: [48_000, 64_865] });
+  }, 30_000);
+
+  it("2 dus with 8 old pieces (8 + 2 and a whole CV dus): 160.000 while the 2 are there, 8 x 12.000 = 96.000 once they are removed", async () => {
+    const { u, a } = await siap({ stok: "8" });
+    await tambahBarang(u, "UJI-P", 3);
+    expect(harga()).toEqual(["1.150.000", "115.000", "115.000"]);
+    await ketikHargaBaris(u, 2, "130000", "130.000");
+    // the CV: the dus 50.000 + 2 x 5.000 = 60.000, without PPN 54.054
+    await lihat(u, "214.054", ["54.054", "160.000"]);
+    await hapus(u, 3, 2);
+    await lihat(u, "141.045", ["45.045", "96.000"]);
+    await proses(u, a, "simpan_keranjang");
+    expect(await terkirim(a)).toEqual({ baris: [[{ ...LEPAS, qty: "8" }], [{ barang_id: Y_ID, satuan_jual_id: Y_DUS, qty: "1", harga_manual: null }]], komisi: [96_000, 45_045] });
+  }, 30_000);
+
+  it("the typed half removed, a paper nota of the CV: the 6 pieces left at the split's 115.000 keep their dus, 30.000 without PPN = 27.027", async () => {
+    const { u, a } = await siap();
+    await ketikHargaBaris(u, 1, "130000", "130.000");
+    await hapus(u, 1, 1);
+    await modeKertas(u, "CVB-79");
+    await lihat(u, "27.027");
+    await prosesKertas(u);
+    expect(await screen.findByText(/CVB-79 tersimpan/)).toBeTruthy();
+    const m = log(a, "simpan_nota_kertas")[0]!.muatan.nota as M & { baris: M[] };
+    expect(m.baris).toEqual([kosong({ barang_id: Y_ID, satuan_jual_id: Y_PCS, qty: "6", satuan_asal_id: Y_DUS })]);
+    expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 27_027 });
+  }, 30_000);
+
+  it("both prices typed and one half removed, a paper nota of the CV: 6 loose pieces, 6 x 12.000 without PPN = 64.865", async () => {
+    const { u, a } = await siap();
+    await ketikHargaBaris(u, 1, "130000", "130.000");
+    await ketikHargaBaris(u, 2, "130000", "130.000");
+    await hapus(u, 1, 1);
+    await modeKertas(u, "CVB-80");
+    expect(total()).toBe("Total Rp 780.000");
+    await lihat(u, "64.865");
+    await prosesKertas(u);
+    expect(await screen.findByText(/CVB-80 tersimpan/)).toBeTruthy();
+    const m = log(a, "simpan_nota_kertas")[0]!.muatan.nota as M & { baris: M[] };
+    expect(m.baris).toEqual([{ barang_id: Y_ID, satuan_jual_id: Y_PCS, qty: "6", harga_manual: { harga: 130_000 } }]);
+    expect(m.komisi).toEqual({ penerima_id: ANDI, jumlah: 64_865 });
   }, 30_000);
 });
 

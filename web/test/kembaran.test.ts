@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { BarisKatalog } from "../src/data/jenis.ts";
 import {
-  hargaiUlangBagi, type ItemKembaran, ketikHarga, lepasBagi, menahanKembaran, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
+  hargaiUlangBagi, type ItemKembaran, ketikHarga, lepasAsalYatim, lepasBagi, menahanKembaran, pasanganKembaran, rapikanKembaran, type SumberKembaran, stokLamaDasar, tampilKembaran,
 } from "../src/data/kembaran.ts";
 import { asalBaris, type BarisKeranjang, hitungKeranjang, keranjangKosong, muatanNota, tambahBaris } from "../src/data/keranjang.ts";
 import type { TingkatHarga } from "../src/data/jenis.ts";
@@ -498,6 +498,43 @@ describe("[rev 3.56] a price typed on a half of a unit filled from both", () => 
     expect(tetap.keranjang).toBe(x);
     // the pair is not in the way: it stays, whatever the refusal was about
     expect(rapikanKembaran(t, katalogUji(dus(), { stokX: "7" }).sumber, { tingkat: standar, stokDitolak: true }).keranjang).toBe(t);
+  });
+
+  it("lepasAsalYatim: the dus counts only while the partner half is in the cart and the two make whole dus", () => {
+    const { k, r } = mulai();
+    const [satuKetik, duaKetik] = [ketik(r, 0, 13_000), ketik(ketik(r, 0, 13_000), 1, 13_500)];
+    const nilai = (t: ReturnType<typeof cart>) => asal(lepasAsalYatim(t, k.sumber));
+    // whole: the same cart object, one price typed or both
+    for (const t of [r, satuKetik, duaKetik]) expect(lepasAsalYatim(t, k.sumber)).toBe(t);
+    // the partner deleted; the typed price stays, the line is an ordinary one
+    const sendiri = lepasAsalYatim({ ...satuKetik, baris: [satuKetik.baris[0]!] }, k.sumber);
+    expect(sendiri.baris).toEqual([garis("x-pcs", TX, X, "7", { hargaManual: { harga: 13_000 } })]);
+    // the typed half deleted: the one still at the split's price keeps its dus (the buyer pays the dus rate)
+    const sisa = { ...satuKetik, baris: [satuKetik.baris[1]!] };
+    expect(lepasAsalYatim(sisa, k.sumber)).toBe(sisa);
+    // the partner in another unit, or a piece short, then right again
+    const ganti = (t: ReturnType<typeof cart>, i: number, o: Partial<BarisKeranjang>) => ({ ...t, baris: t.baris.map((b, j) => (j === i ? { ...b, ...o } : b)) });
+    expect(nilai({ ...satuKetik, baris: [satuKetik.baris[0]!, garis("y-dus", TY, Y, "1")] })).toEqual([null, null]);
+    expect(nilai(ganti(duaKetik, 1, { qty: "2" }))).toEqual([null, null]);
+    expect(nilai(ganti(ganti(duaKetik, 1, { qty: "2" }), 1, { qty: "3" }))).toEqual(["x-dus", "y-dus"]);
+    // two whole dus (8 + 12), and 8 + 11
+    expect(nilai(ganti(ganti(duaKetik, 0, { qty: "8" }), 1, { qty: "12" }))).toEqual(["x-dus", "y-dus"]);
+    expect(nilai(ganti(ganti(duaKetik, 0, { qty: "8" }), 1, { qty: "11" }))).toEqual([null, null]);
+    // plain pieces that happen to fill the dus are no partner half
+    expect(nilai({ ...satuKetik, baris: [satuKetik.baris[0]!, garis("y-pcs", TY, Y, "3")] })).toEqual([null, null]);
+    // the dus switched off in the catalogue is not judged here: the database's refusal says it (Kasir `lepasBesarMati`)
+    const mati = katalogUji(dus().map((b) => ({ ...b, aktif: b.isi === "1" })), { stokX: "7" });
+    expect(lepasAsalYatim(duaKetik, mati.sumber)).toBe(duaKetik);
+  });
+
+  it("the half of another item's dus is no partner, also when the units have the same name and the numbers fit", () => {
+    const { k, r } = mulai();
+    const lain = [satu("item-v", "v-pcs", "pcs", "1", 13_000), satu("item-v", "v-dus", "dus", "10", 125_000)];
+    const v: SumberKembaran = { ...k.sumber,
+      pasangan: () => [...k.sumber.pasangan(), { x: item("item-u", TX, { kembaranId: "item-v" }), y: item("item-v", TY) }],
+      barisSatuan: (id) => k.sumber.barisSatuan(id) ?? lain.find((b) => b.satuanJualId === id) ?? null };
+    const t = cart([ketik(r, 0, 13_000).baris[0]!, garis("v-pcs", TY, "item-v", "3", { hargaManual: { harga: 13_000 }, satuanAsal: "v-dus" })]);
+    expect(asal(lepasAsalYatim(t, v))).toEqual([null, null]);
   });
 
   it("another tier: the half at the dus price follows it, the typed one does not", () => {

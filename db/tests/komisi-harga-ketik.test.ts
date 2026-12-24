@@ -7,8 +7,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { DbUji } from "./hitung-bantu.ts";
 import { CV, KASIR, PEMILIK, PLG1, TOKO2, W0, aksi, aksiOk, isiUji } from "./isi-uji.ts";
 import { isiStok } from "./jual-bantu.ts";
-import { ketikHarga, rapikanKembaran } from "../../web/src/data/kembaran.ts";
-import { hitungKeranjang, jumlahKomisi, keranjangKosong, komisiKeranjang, muatanKeranjang, pecahKeranjang, tambahBaris } from "../../web/src/data/keranjang.ts";
+import { ketikHarga, lepasAsalYatim, rapikanKembaran } from "../../web/src/data/kembaran.ts";
+import { hitungKeranjang, jumlahKomisi, keranjangKosong, komisiKeranjang, muatanKeranjang, muatanNota, pecahKeranjang, tambahBaris } from "../../web/src/data/keranjang.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = Record<string, any>;
@@ -32,8 +32,8 @@ async function buat(toko: string, kode: string, isi: number, harga: Harga, stok:
   return { ...b, baris: [baris("pcs"), baris("dus")] };
 }
 
-/** One dus chosen at the till at Standar with the tukang as recipient, split 4 + 6, then the prices typed on the halves (null: left alone). */
-async function jual(kode: string, ketik: { x: number | null; y: number | null }) {
+/** One dus chosen at the till at Standar with the tukang as recipient, split 4 + 6. */
+async function belahDus(kode: string) {
   const harga: Harga = { pcs: [130000, 118000], dus: [1150000, 1100000] };
   const y = await buat(CV, `${kode}-Y`, 10, harga, "100");
   const x = await buat(TOKO2, `${kode}-X`, 10, harga, "4", { kembaran_kode: `${kode}-Y` });
@@ -44,12 +44,18 @@ async function jual(kode: string, ketik: { x: number | null; y: number | null })
   const awal = { ...keranjangKosong(randomUUID(), randomUUID()), baris: tambahBaris([], { barangId: x.id, satuanJualId: x.dus, tokoId: TOKO2, qty: "1" }),
     komisiUntuk: { id: PLG1, nama: "Tukang Uji", tingkat: { [CV]: "tukang" as const, [TOKO2]: "tukang" as const } } };
   const belah = rapikanKembaran(awal, sumber, { tingkat: () => "standar" }).keranjang;
+  const pajak = (t: string) => ({ pajak: { pkp: t === CV, aturan_pembulatan: "urutan_coretax" as const, tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12 },
+    selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "x" });
+  return { x, y, cari, sumber, belah, pajak };
+}
+
+/** The dus split 4 + 6, then the prices typed on the halves (null: left alone), saved as a two-store cart. */
+async function jual(kode: string, ketik: { x: number | null; y: number | null }) {
+  const { x, y, cari, sumber, belah, pajak } = await belahDus(kode);
   const diketik = { ...belah, baris: belah.baris.map((b) => { const n = b.barangId === x.id ? ketik.x : ketik.y; return n === null ? b : ketikHarga(b, n); }) };
   // whatever is added to the cart next, the pairs are made right again
   const kr = rapikanKembaran(diketik, sumber, { tingkat: () => "standar" }).keranjang;
   const bagian = pecahKeranjang(kr, cari, () => null);
-  const pajak = (t: string) => ({ pajak: { pkp: t === CV, aturan_pembulatan: "urutan_coretax" as const, tarif_ppn_bp: 1200, dpp_pembilang: 11, dpp_penyebut: 12 },
-    selisihPenuh: false, dasarPersen: 50, tarifBp: 500, kunci: "x" });
   const hasil = komisiKeranjang(kr, hitungKeranjang(kr, cari), bagian, cari, pajak, null);
   const muatan = muatanKeranjang(kr, bagian, { mintaCetak: false, perangkat: null, komisi: jumlahKomisi(hasil) });
   const j = await aksi(k, KASIR, CV, "simpan_keranjang", muatan, { waktu: W2 });
@@ -77,3 +83,19 @@ it("a price typed on the CV half only: the other half keeps 115,000 and its dus:
   expect(await jual("KHK-B", { x: null, y: 114000 })).toEqual({ asal: [["4", 115000, "dus X"], ["6", 114000, "dus Y"]],
     toko2: { total: 460000, komisi: 20000 }, cv: { total: 684000, komisi: 21622 } });
 });
+
+for (const [nama, kode, dulu] of [["the CV half removed, then 130,000 typed", "KHK-C", "hapus"], ["130,000 typed, then the CV half removed", "KHK-D", "ketik"]] as const) {
+  it(`${nama}: the 4 old pieces are loose pieces, 4 x (130,000 - 118,000) = 48,000 and no origin unit`, async () => {
+    const { x, cari, sumber, belah, pajak } = await belahDus(kode);
+    // the till reads its cart through lepasAsalYatim after every edit (web/src/hal/Kasir.tsx)
+    const hapus = (c: typeof belah) => lepasAsalYatim({ ...c, baris: c.baris.filter((b) => b.barangId === x.id) }, sumber);
+    const ketik = (c: typeof belah) => lepasAsalYatim({ ...c, baris: c.baris.map((b) => (b.barangId === x.id ? ketikHarga(b, 130000) : b)) }, sumber);
+    const kr = dulu === "hapus" ? ketik(hapus(belah)) : hapus(ketik(belah));
+    const h = hitungKeranjang(kr, cari);
+    const m = muatanNota(kr, h, { mintaCetak: false, perangkat: null, komisi: jumlahKomisi(komisiKeranjang(kr, h, [], cari, pajak, null))[TOKO2] ?? null });
+    expect(m.baris).toEqual([{ barang_id: x.id, satuan_jual_id: x.pcs, qty: "4", harga_manual: { harga: 130000 } }]);
+    const j = await aksi(k, KASIR, TOKO2, "simpan_nota", m as J, { waktu: W2 });
+    expect(j.ok, JSON.stringify([j.kode, j.rincian])).toBe(true);
+    expect((await k.query("SELECT total::int, komisi_jumlah::int AS komisi FROM nota WHERE id = $1", [j.data.nota.id])).rows[0]).toEqual({ total: 520000, komisi: 48000 });
+  });
+}

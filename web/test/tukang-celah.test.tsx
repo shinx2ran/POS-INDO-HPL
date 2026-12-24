@@ -770,7 +770,7 @@ it("Coba lagi for a held cart's project gives the focus back to the item search"
   expect(qty()).toBe("2");
 }, 15_000);
 
-it.each([["senior@contoh.test", false], ["kasir@contoh.test", true]])("a sale answered on the sign-in screen, then %s signs in: the print view is there for the one who sold, the till for another", async (email, dia) => {
+it.each([["senior@contoh.test", false], ["kasir@contoh.test", true]])("a sale answered on the sign-in screen, then %s signs in: the one who sold finds the till blocked and Periksa shows the nota, another one gets the till", async (email, dia) => {
   const u = userEvent.setup();
   const a = await siap();
   pasang(a);
@@ -782,8 +782,12 @@ it.each([["senior@contoh.test", false], ["kasir@contoh.test", true]])("a sale an
   g.lepas();
   await jeda(50);
   await act(async () => { await a.masuk(email, "sandi123"); });
-  if (dia) expect((await screen.findByTestId("nomor-nota")).textContent).toBe(isiNota(a)[0]!.nomor);
-  else expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
+  expect(await screen.findByRole("textbox", { name: "Cari barang" })).toBeTruthy();
+  expect(screen.queryByTestId("nomor-nota")).toBeNull();
+  if (dia) {
+    await u.click(await screen.findByRole("button", { name: "Periksa nota ini" }));
+    expect((await screen.findByTestId("nomor-nota")).textContent).toBe(isiNota(a)[0]!.nomor);
+  } else expect(screen.queryByRole("button", { name: "Periksa nota ini" })).toBeNull();
   expect(isiNota(a)).toHaveLength(1);
 });
 

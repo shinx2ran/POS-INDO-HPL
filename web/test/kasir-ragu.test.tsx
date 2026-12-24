@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { kunciBaru } from "../src/data/kirim.ts";
+import { BATAS_KIRIM_BAWAAN, kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
 import { hapusRagu } from "../src/data/ragu.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
@@ -141,7 +141,7 @@ describe("a reload while a sale is in doubt", () => {
     await terblokir();
   }, 30_000);
 
-  it("the power goes during the send: the record was written before it; Periksa says not saved, then Kirim ulang saves it once", async () => {
+  it("the power goes during the send: the record was written before it; Periksa says to wait while that send could still be under way, then not saved, and Kirim ulang saves it once", async () => {
     const { u, a, keadaan } = await siap("mati");
     await tambah(u);
     await u.click(screen.getByRole("button", { name: /^Proses/ }));
@@ -153,6 +153,10 @@ describe("a reload while a sale is in doubt", () => {
     await muatUlang(a);
     await terblokir();
     expect(screen.queryByRole("button", { name: "Masukkan dari awal" })).toBeNull();   // offered only once the database said it is not there
+    await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
+    await screen.findByText("Nota ini masih dalam pengiriman. Tunggu sebentar, lalu tekan Periksa nota ini lagi.");
+    expect(screen.queryByRole("button", { name: "Masukkan dari awal" })).toBeNull();
+    vi.setSystemTime(new Date(FEB.getTime() + BATAS_KIRIM_BAWAAN));
     await u.click(screen.getByRole("button", { name: "Periksa nota ini" }));
     await screen.findByText(/Nota itu belum tersimpan/);
     expect(screen.getByRole("button", { name: "Masukkan dari awal" })).toBeTruthy();

@@ -62,10 +62,10 @@ import {
 import type { BarisKeranjang, KomisiBayar, ProyekKeranjang } from "../data/keranjang.ts";
 import { dibayarSejakNota, teksCekPembayaran, teksPeringatan, useVersiKabar } from "../data/kabar-komisi.ts";
 import { denganBatas, type HasilKirim, kunciBaru } from "../data/kirim.ts";
-import { type AksiRagu, catatRagu, daftarRagu, dengarRagu, hapusRagu, kembalikanRagu, type NotaRagu, raguKunci } from "../data/ragu.ts";
+import { akhiriKirim, type AksiRagu, catatRagu, daftarRagu, dengarRagu, hapusRagu, kembalikanRagu, type NotaRagu, raguKunci, samaKiriman, sampaiKirim, sedangDikirim } from "../data/ragu.ts";
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
 import { BATAS_BACA, bacaDenganUlang } from "../data/ulang.ts";
-import { hargaiUlangBagi, ketikHarga, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
+import { hargaiUlangBagi, ketikHarga, lepasAsalYatim, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
 import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib, uangMasukan, waktuTampil } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
@@ -124,6 +124,10 @@ const pesanBayarDua = (m: MetodeKasir): string => (m === "campur" ? "Keranjang j
 const PESAN_ISIAN_LEPAS = "Diskon nota dan ongkos kirim per toko dilepas karena keranjang kembali satu toko. Isi lagi bila perlu.";
 /** [rev 3.56] a Tahan whose answer never came: pressing Tahan again sends the same request, so the cart is held once */
 const PESAN_TAHAN_RAGU = "Hasil Tahan belum diketahui. Keranjang ini mungkin sudah masuk daftar Ditahan. Tekan Tahan lagi untuk memeriksa.";
+/** [rev 3.56] Periksa does not find a sale that another page may still be sending: not found says nothing yet */
+const PESAN_MASIH_DIKIRIM = "Nota ini masih dalam pengiriman. Tunggu sebentar, lalu tekan Periksa nota ini lagi.";
+/** [rev 3.56] a resend answered KUNCI_SUDAH_DIPAKAI: an earlier send of the key landed */
+const PESAN_SUDAH_LEBIH_DULU = "Penjualan ini sudah tersimpan lebih dulu. Tekan Periksa nota ini.";
 /** [rev 3.56] the cart moved to a store without the customer's terms: the tier the cashier had chosen is gone with him */
 const PESAN_TINGKAT_SENDIRI = "Tingkat harga kembali ke Sendiri. Periksa total.";
 /** [rev 3.56] a refresh of the catalogue changed the price of a line in the open cart */
@@ -309,7 +313,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   const cariRef = useRef<CariBarangRef>(null);
   const uid = saya?.uid ?? "";
   const [riwayat, setRiwayat] = useState<RiwayatCari>(() => bacaRiwayatLokal(uid));
-  const [k, setK] = useState<Keranjang>(() => keranjangKosong(kunciBaru()));
+  const [kIsi, setK] = useState<Keranjang>(() => keranjangKosong(kunciBaru()));
+  // [rev 3.56] the one place that judges whether a half with a typed price still is part of its big unit: the commission shown, its fingerprint and every
+  // payload read `k`, so no edit of the cart (✕, unit, quantity, price, or one added later) can leave a lone half on the big unit's commission base
+  // (the catalogue object stays the same when its content is refreshed: its version number says that the pairs and units may be others now)
+  const k = useMemo(() => lepasAsalYatim(kIsi, katalog), [kIsi, katalog, katalog.nomorVersi]);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [periksa, setPeriksa] = useState(false);
@@ -423,6 +431,9 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /** [rev 3.56] A send (from its start to the end of its last try) and a Periksa never run together. Refs: a second press may come before the screen is drawn again. */
   const sedangKirim = useRef(false);
   const sedangPeriksa = useRef(false);
+  /** [rev 3.56] This Kasir is still there (also while hidden behind another page): a send may outlive it, after Keluar */
+  const terpasang = useRef(false);
+  useEffect(() => { terpasang.current = true; return () => { terpasang.current = false; }; }, []);
   /**
    * [rev 3.56] The sales of this user left in doubt elsewhere: when Kasir last went (a reload, a power cut, Keluar), by another tab, or under an
    * earlier key of this page (Kosongkan after Periksa found nothing: the request may still land). Until each is settled nothing is sold here. The
@@ -976,11 +987,11 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    */
   const sisaTukang = (n: NotaLengkap, peringatan: Jawaban["peringatan"]): { id: string; nama: string } | null =>
     (!n.komisi || k.komisiUntuk?.id !== n.komisi.penerima_id || k.komisiUntuk.badan || peringatan.some((p) => p.kode === "KOMISI_LEBIH_BAYAR") ? null : k.komisiUntuk);
-  /** Another user is signed in by now (this save was answered late): his screen and his print are left alone; the nota is in Riwayat. */
-  const orangLainMasuk = (): boolean => { const x = adapter.penggunaKini(); return x !== null && x !== uid; };
-
-  /** [rev 3.56] The user of this page is still the one signed in. Nobody signed in counts as not: an outcome that comes then may be seen by nobody. */
-  const masihMasuk = (): boolean => adapter.penggunaKini() === uid;
+  /**
+   * [rev 3.56] This page can still show an outcome: its Kasir is there and its user is the one signed in. If not (signed out, another user, or the same
+   * cashier signed in again on a new page), nothing is shown or printed and the record stays: Periksa on the page that is there now shows the nota.
+   */
+  const masihMasuk = (): boolean => terpasang.current && adapter.penggunaKini() === uid;
 
   /** To the print view of this user's nota. Signed out meanwhile: the same user signing in again finds it there, another one goes on to the till (Cetak). */
   const keCetak = () => { navigate("/cetak", { state: { untuk: uid } }); };
@@ -1000,7 +1011,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    * for: no payment is offered in the print view, only where it can be looked after. `catatan`: what Periksa has to say about it (Riwayat, after a Koreksi).
    */
   const selesai = (nota: NotaLengkap, peringatan: Jawaban["peringatan"], dari: NotaRagu | null = null, catatan: string | null = null) => {
-    if (orangLainMasuk()) return;
+    if (!masihMasuk()) return;
     const dariKoreksi = dari ? dari.aksi === "koreksi_nota" : koreksi !== null;
     const pcs = peringatan.map(teksPeringatan).join("; ");
     const sisa = !dari && (koreksi || kertas || nota.asal === "kertas") ? sisaTukang(nota, peringatan) : null;
@@ -1023,21 +1034,32 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     keCetak();
   };
 
+  /** kirim() whose resends ask `lanjut` first (data/kirim.ts, rule 8). */
+  const kirimSelama = <T,>(r: NotaRagu, lanjut: () => boolean): Promise<HasilKirim<T>> => kirim<T>(r.aksi, r.toko, r.kunci, r.muatan, { lanjut });
   /**
    * [rev 3.56] The send of every save of the till. The request is written down (data/ragu.ts) before its first send, and goes only at a definite
    * answer: ok, or a refusal of the database. A lost answer and "Masuk ulang" (an earlier try may have landed) keep it, and so does
    * KUNCI_SUDAH_DIPAKAI (an earlier send of the key did land). A payload refused on the device was not sent: it leaves things as they were. An
-   * answer that comes while another user or nobody is signed in keeps the record too: the cashier checks it when he is back.
+   * answer that comes when this page cannot show it (masihMasuk) keeps the record too: the cashier checks it when he is back. A refusal ends the
+   * doubt of the request it refused only: when an earlier, different request of the key is in doubt (`lama`), the record is that one again.
+   * A resend goes out only while this Kasir is there and the record is: it was settled or released otherwise, and the sale may be typed again by now.
+   * A record that went meanwhile is never written back.
    */
   const kirimTercatat = async <T,>(r: NotaRagu): Promise<HasilKirim<T>> => {
     const lama = raguKunci(uid, r.kunci);
-    catatRagu(uid, r);
+    const sampai = sampaiKirim();
+    catatRagu(uid, { ...r, sampai });
+    const adaCatatan = () => raguKunci(uid, r.kunci) !== null;
+    const tercatat = adaCatatan();   // (storage full or off: no record from the start, and the sale goes on as before)
     sedangKirim.current = true;
-    const hsl = await kirim<T>(r.aksi, r.toko, r.kunci, r.muatan).finally(() => { sedangKirim.current = false; });
+    const hsl = await kirimSelama<T>(r, () => terpasang.current && (!tercatat || adaCatatan())).finally(() => { sedangKirim.current = false; });
     const j = hsl.jenis === "jawaban" ? hsl.jawaban : null;
     if ((j?.rincian as { lokal?: unknown } | null | undefined)?.lokal) kembalikanRagu(uid, r.kunci, lama);
-    else if (j && masihMasuk() && (j.ok || j.kode !== "KUNCI_SUDAH_DIPAKAI")) hapusRagu(uid, r.kunci);
-    else catatRagu(uid, r);   // (a check in another tab may have dropped it meanwhile)
+    else if (!j || !masihMasuk() || j.kode === "KUNCI_SUDAH_DIPAKAI") akhiriKirim(uid, r.kunci, sampai, lama?.sampai);
+    else if (!j.ok && lama && !samaKiriman(lama, r)) {
+      if (adaCatatan()) kembalikanRagu(uid, r.kunci, lama);
+      muatRagu.current();   // Periksa stays on offer for it, also when none was pressed yet
+    } else hapusRagu(uid, r.kunci);
     if (hsl.jenis === "masuk_ulang") setInfo("Masuk ulang");
     return hsl;
   };
@@ -1353,7 +1375,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
    */
   const peringatanDua = (b: readonly DataKeranjang["bagian"][number][]): string => b.flatMap((x) => x.peringatan.map((p) => `${namaToko(x.toko_id)}: ${teksPeringatan(p)}`)).join("; ");
   const selesaiDua = (notas: NotaLengkap[], pcs: string, dari: NotaRagu | null = null) => {
-    if (orangLainMasuk()) return;
+    if (!masihMasuk()) return;
     const [n1, n2] = [...notas].sort((a, b) => (a.toko_id < b.toko_id ? -1 : 1));
     if (!n1) return;
     const salinan = (n: NotaLengkap) => tokoJual.find((t) => t.toko.id === n.toko_id)?.toko.salinanCetak ?? 1;
@@ -1644,12 +1666,15 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
   /**
    * [rev 3.56] The sale an earlier page left in doubt (`pulih`), under its own key and stores. Periksa: found = finished and printed as after its
    * answer; not there = the block stays until the cashier says what to do (send it again, or enter it anew); no connection = nothing changes.
+   * Not there while another page may still be sending it (`sampai` in the record, as it was before the read or is now) says nothing yet: he waits.
    */
   const periksaPulih = async () => {
     if (!pulih || sibuk || sedangPeriksa.current || sedangKirim.current) return;
     sedangPeriksa.current = true;
     pulihKu.current = true;
     setInfo(null);
+    const dikirim = () => sedangDikirim(raguKunci(uid, pulih.kunci));
+    const tadiDikirim = dikirim();
     try {
       const hasil = await cariNota(pulih.kunci, pulih.tokos, () => false);
       if (!masihMasuk()) return;
@@ -1657,6 +1682,7 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
         hapusRagu(uid, pulih.kunci);
         return selesaiDitemukan(hasil, pulih);
       }
+      if (tadiDikirim || dikirim()) { setPulihKosong(null); return setInfo(PESAN_MASIH_DIKIRIM); }
       setPulihKosong(pulih.kunci);
     } catch {
       tandaiKoneksi(true);
@@ -1677,12 +1703,16 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
     const j = hsl.jawaban;
     const n = j.data?.nota ?? j.data?.nota_baru;
     if (j.ok && n) return selesaiDitemukan({ notas: Array.isArray(n) ? n : [n], jawaban: j, satuDariDua: false }, pulih);
-    setTolak(j.rincian ? { ...j, rincian: { ...j.rincian, baris: undefined } } : j);   // (its line numbers are not those of the cart on the screen)
-    if (j.kode !== "KUNCI_SUDAH_DIPAKAI" && !(j.rincian as { lokal?: unknown } | null)?.lokal) setInfo("Nota tadi ditolak, jadi belum tersimpan. Masukkan lagi penjualannya.");
+    // (its line number is not one of the cart on the screen; a list there is what pesanKertasKurang names)
+    setTolak(typeof j.rincian?.baris === "number" ? { ...j, rincian: { ...j.rincian, baris: undefined } } : j);
+    if (j.kode === "KUNCI_SUDAH_DIPAKAI") { setPulihKosong(null); setInfo(PESAN_SUDAH_LEBIH_DULU); }   // [rev 3.56] it is in the books: only Periksa is left
+    else if (!(j.rincian as { lokal?: unknown } | null)?.lokal) setInfo("Nota tadi ditolak, jadi belum tersimpan. Masukkan lagi penjualannya.");
   };
   /** Not in the books (Periksa has just read them) and the cashier enters it again, or the buyer is gone. */
   const lepasPulih = () => {
     if (!pulih || sibuk || sedangPeriksa.current || sedangKirim.current || pulihKosong !== pulih.kunci) return;
+    // [rev 3.56] another page began to send it again since Periksa read the books: that try may land, so nothing is released yet
+    if (sedangDikirim(raguKunci(uid, pulih.kunci))) { setPulihKosong(null); return setInfo(PESAN_MASIH_DIKIRIM); }
     pulihKu.current = true;
     hapusRagu(uid, pulih.kunci);
     pulihKu.current = false;

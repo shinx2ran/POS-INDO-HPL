@@ -240,6 +240,50 @@ export function rapikanKembaran(k: Keranjang, sumber: SumberKembaran, opsi: Opsi
   return { keranjang: { ...k, baris }, berubah, terbagi, sisa };
 }
 
+/**
+ * [rev 3.56] The lines of pair {x, y} that still are one big unit together with a typed price: a typed half (`satuanAsal`) and its partner, the line of the
+ * other item that came from the same big unit, both in the base unit. Two typed halves make whole big units; a partner still at the split's own price is a
+ * half of exactly one (a number typed on it is split again). `campuran`: such a partner counts too, else only a pair with both prices typed.
+ * `sah`: which big units count (all of them, unless the caller says otherwise).
+ */
+function separuhKetik(
+  baris: readonly BarisKeranjang[], { x, y }: PasanganKembaran, sumber: Pick<SumberKembaran, "barisSatuan">, campuran: boolean, sah: (besar: BarisKatalog) => boolean = () => true,
+): Set<BarisKeranjang> {
+  const besarDari = (b: BarisKeranjang): BarisKatalog | null => {
+    const id = b.barangId === x.id || b.barangId === y.id ? asalBaris(b) : null;
+    const besar = id ? sumber.barisSatuan(id) : null;
+    if (!besar || besar.barangId !== b.barangId || milliAman(sumber.barisSatuan(b.satuanJualId)?.isi) !== 1000n) return null;
+    return milliAman(besar.isi) > 0n && milliAman(b.qty) > 0n && sah(besar) ? besar : null;
+  };
+  const ketik = new Set<BarisKeranjang>();
+  for (const b of baris) {
+    const besar = b.satuanAsal && !ketik.has(b) ? besarDari(b) : null;
+    if (!besar) continue;
+    const isi = milliAman(besar.isi);
+    const cocok = baris.filter((o) => {
+      const lain = !ketik.has(o) && o.barangId !== b.barangId ? besarDari(o) : null;
+      const jumlah = milliAman(o.qty) + milliAman(b.qty);
+      return !!lain && kunciSatuan(lain) === kunciSatuan(besar) && (o.satuanAsal ? jumlah % isi === 0n : jumlah === isi);
+    });
+    const pasangannya = cocok.find((o) => o.satuanAsal) ?? (campuran ? cocok[0] : undefined);
+    if (pasangannya) ketik.add(b).add(pasangannya);
+  }
+  return ketik;
+}
+
+/**
+ * [rev 3.56] The cart with the big unit of a typed half (`satuanAsal`) only where it still counts: its partner half is in the cart and the two make whole
+ * big units. Without it (deleted, another unit or quantity) the line keeps its typed price and is an ordinary line of its own unit: its commission is
+ * measured against that unit and no `satuan_asal_id` is sent. The till reads its cart through this (Kasir.tsx), whichever edit changed it. A half still at
+ * the split's own price (`hargaBagi`) is not touched: the buyer pays the big unit's rate. The same object when nothing changes.
+ */
+export function lepasAsalYatim(k: Keranjang, sumber: Pick<SumberKembaran, "pasangan" | "barisSatuan">): Keranjang {
+  if (!k.baris.some((b) => b.satuanAsal)) return k;
+  const utuh = new Set(sumber.pasangan().flatMap((p) => [...separuhKetik(k.baris, p, sumber, true)]));
+  const yatim = (b: BarisKeranjang): boolean => !!b.satuanAsal && !utuh.has(b);
+  return k.baris.some(yatim) ? { ...k, baris: k.baris.map((b) => (yatim(b) ? tanpaTandaBagi(b) : b)) } : k;
+}
+
 interface HasilPasangan { baris: BarisKeranjang[]; terbagi: boolean; sisa: boolean }
 
 /** [rev 3.56] The database would refuse these lines for the pair's stock: they take more of X than there is, or sell Y while X still holds it back. */
@@ -276,21 +320,7 @@ function susunPasangan(
   const kunciKolam = [...kunciX.keys()].filter((c) => kunciY.has(c));
 
   // [rev 3.56] the halves of a pair with a typed price: kept as they are, whatever happens to the other lines
-  const kunciAsal = (b: BarisKeranjang): string | null => {
-    const id = sisiDari(b) ? asalBaris(b) : null;
-    const besar = id ? sumber.barisSatuan(id) : null;
-    if (!besar || !besar.aktif || besar.barangId !== b.barangId || milliAman(sumber.barisSatuan(b.satuanJualId)?.isi) !== 1000n) return null;
-    return kunciKolam.includes(kunciSatuan(besar)) ? kunciSatuan(besar) : null;
-  };
-  const ketik = new Set<BarisKeranjang>();
-  for (const b of asal) {
-    const kunci = b.satuanAsal && !ketik.has(b) ? kunciAsal(b) : null;
-    if (!kunci) continue;
-    const isi = milliAman(kunciX.get(kunci)!.isi);
-    const cocok = asal.filter((o) => !ketik.has(o) && sisiDari(o) !== sisiDari(b) && kunciAsal(o) === kunci && milliAman(o.qty) > 0n && milliAman(o.qty) + milliAman(b.qty) === isi);
-    const pasangannya = cocok.find((o) => o.satuanAsal) ?? (campuran ? cocok[0] : undefined);
-    if (pasangannya && milliAman(b.qty) > 0n) ketik.add(b).add(pasangannya);
-  }
+  const ketik = separuhKetik(asal, p, sumber, campuran, (besar) => besar.aktif && kunciKolam.includes(kunciSatuan(besar)));
 
   // 0. a number typed on a plain X line is the total wanted of that unit's pool: what the split made in THAT pool is dropped (it is made
   //    again below); the other pools keep their lines. A half belongs to the pool of its big unit. Any other typed line is just a number.

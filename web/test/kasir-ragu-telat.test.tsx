@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { GalatTransport } from "../src/data/adapter.ts";
 import { PenyimpanMemori } from "../src/data/katalog.ts";
-import { kunciBaru } from "../src/data/kirim.ts";
+import { BATAS_KIRIM_BAWAAN, kunciBaru } from "../src/data/kirim.ts";
 import { AdapterPalsu } from "../src/data/palsu.ts";
-import { catatRagu, daftarRagu, kembalikanRagu, type NotaRagu, raguKunci } from "../src/data/ragu.ts";
+import { catatRagu, daftarRagu, hapusRagu, kembalikanRagu, type NotaRagu, raguKunci } from "../src/data/ragu.ts";
+import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, TOKO2, muatanTunai, satuanDari } from "./bantu.ts";
 
@@ -585,7 +586,7 @@ describe("Keluar saja during a send, then the answer comes", () => {
     expect(await buku(a)).toEqual(hasil === "saved" ? [95_000] : []);
   }, 30_000);
 
-  it("the same cashier signs straight back in: he sees the nota, and one Periksa frees the till", async () => {
+  it("the same cashier signs straight back in: nothing is shown by itself, the till is blocked, and one Periksa shows the nota and frees it", async () => {
     const { u, a, s } = await siap({ cara: "gantung" });
     await tambah(u);
     await u.click(tombolProses());
@@ -594,12 +595,12 @@ describe("Keluar saja during a send, then the answer comes", () => {
     await keluarSaja(u);
     await act(async () => { s.jawab!(j); });
     await masuk(a, "kasir");
-    expect((await screen.findByTestId("nomor-nota")).textContent).toContain("TK2-270202-001");
-    expect(catatan()).toHaveLength(1);
-    await u.click(screen.getByRole("link", { name: /^Kasir/ }));
+    await cari();
     await terblokir();
+    expect(screen.queryByTestId("nomor-nota")).toBeNull();
+    expect(catatan()).toHaveLength(1);
     await u.click(tombolPeriksa());
-    await screen.findByTestId("nomor-nota");
+    expect((await screen.findByTestId("nomor-nota")).textContent).toContain("TK2-270202-001");
     expect(catatan()).toEqual([]);
     expect(await buku(a)).toEqual([95_000]);
   }, 30_000);
@@ -633,3 +634,409 @@ describe("Keluar saja during a send, then the answer comes", () => {
     expect(catatan()).toEqual([]);
   }, 30_000);
 });
+
+const KIRIM = "Nota ini masih dalam pengiriman. Tunggu sebentar, lalu tekan Periksa nota ini lagi.";
+const KOSONG = "Nota itu belum tersimpan. Kirim ulang, atau masukkan dari awal.";
+const tombolAwal = () => screen.queryByRole("button", { name: "Masukkan dari awal" });
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+/** another tab of the same cashier drops the record (Periksa found the nota there, or "Masukkan dari awal") */
+const lepasDiTabLain = (kunci: string) => act(() => {
+  const nama = `pos:ragu:${UID}:${kunci}`;
+  localStorage.removeItem(nama);
+  window.dispatchEvent(new StorageEvent("storage", { key: nama }));
+});
+/**
+ * The sale of 95.000 is sent and try number `ke` hangs until `putuskan()` (no answer) or `jawab()`; the tries before it are lost, those after it
+ * go as `sesudah`. `resend()`: the moment after `putuskan()` at which the loop sends again, if it does.
+ */
+async function kirimMenggantung(o: { ke?: number; sesudah?: "biasa" | "hilang" } = {}) {
+  const { u, a } = await siap({ cara: "biasa" });
+  const asli = AdapterPalsu.prototype.aksiSekali.bind(a);
+  const x = { n: 0, args: null as null | Parameters<typeof asli>, putuskan: null as null | (() => void), jawab: null as null | ((j: Awaited<ReturnType<typeof asli>>) => void), tidur: 0 };
+  const ke = o.ke ?? 1;
+  vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+    if (!SIMPAN.includes(ak)) return asli(ak, toko, kunci, muatan);
+    x.n++;
+    x.args ??= [ak, toko, kunci, structuredClone(muatan)];
+    if (x.n === ke) return new Promise((res, rej) => { x.jawab = res; x.putuskan = () => rej(new GalatTransport("Failed to fetch")); });
+    if (x.n < ke || o.sesudah === "hilang") throw new GalatTransport("Failed to fetch");
+    return asli(ak, toko, kunci, muatan);
+  });
+  const opsi = pengaturanKirim.opsi;
+  pengaturanKirim.opsi = { ...opsi, tidur: async () => { x.tidur++; } };
+  lepasOpsi = () => { pengaturanKirim.opsi = opsi; };
+  await tambah(u);
+  await u.click(tombolProses());
+  await waitFor(() => expect(x.putuskan).not.toBeNull());
+  return { u, a, x, kunci: x.args![2], tiba: () => asli(...x.args!), putuskan: async () => {
+    const t = x.tidur;
+    await act(async () => { x.putuskan!(); });
+    if (ke < 4) await waitFor(() => expect(x.tidur).toBeGreaterThan(t));
+    await flush();
+  } };
+}
+let lepasOpsi: () => void = () => undefined;
+afterEach(() => { lepasOpsi(); });
+const keluarMasukLagi = async (u: U, a: AdapterPalsu) => { await keluarSaja(u); await masuk(a, "kasir"); await cari(); await terblokir(); };
+
+describe("a send that outlives its page or its record (K7-1)", () => {
+  it("the cashier signs out and in during a send: the page that was left sends nothing more, and the sale typed again is the only one in the books", async () => {
+    const { u, a, x, putuskan } = await kirimMenggantung();
+    await keluarMasukLagi(u, a);
+    await putuskan();
+    expect(x.n).toBe(1);
+    expect(await buku(a)).toEqual([]);
+    expect(catatan()).toHaveLength(1);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);   // that send has ended: nothing is under way any more
+    await u.click(tombolAwal()!);
+    await tambah(u);
+    await u.click(tombolProses());
+    await screen.findByTestId("nomor-nota");
+    expect(await buku(a)).toEqual([95_000]);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("the record goes in another tab during a send: no resend, no record written back, and Proses sends the cart once", async () => {
+    const { u, a, x, kunci, putuskan } = await kirimMenggantung();
+    lepasDiTabLain(kunci);
+    await putuskan();
+    expect(x.n).toBe(1);
+    expect(catatan()).toEqual([]);
+    expect(await buku(a)).toEqual([]);
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    await tidakAda(u);
+    await u.click(tombolProses());
+    await screen.findByTestId("nomor-nota");
+    expect(await buku(a)).toEqual([95_000]);
+  }, 30_000);
+
+  it("the page is there and so is the record: the four tries go out as before; also when the browser keeps no record at all", async () => {
+    const { x, putuskan } = await kirimMenggantung({ sesudah: "hilang" });
+    await putuskan();
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    expect(x.n).toBe(4);
+    cleanup();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    lepasOpsi();
+    const asli = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith("pos:ragu:")) throw new DOMException("full", "QuotaExceededError");
+      asli.call(this, k, v);
+    });
+    const { u, s } = await siap();
+    await tambah(u);
+    await ragukan(u);
+    expect(s.kirim).toHaveLength(4);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("the record goes while the last try is under way, and that try is lost too: it stays gone", async () => {
+    const { x, kunci, putuskan } = await kirimMenggantung({ ke: 4 });
+    lepasDiTabLain(kunci);
+    await putuskan();
+    await screen.findByText(/Hasil simpan belum diketahui/);
+    expect(x.n).toBe(4);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("signed out and in, Periksa finds the nota; the page that was left then gives up: the sale stays settled", async () => {
+    const { u, a, tiba, putuskan } = await kirimMenggantung({ sesudah: "hilang" });
+    expect((await tiba()).ok).toBe(true);
+    await keluarMasukLagi(u, a);
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    expect(catatan()).toEqual([]);
+    await u.click(screen.getByRole("link", { name: /^Kasir/ }));
+    await tambah(u, "HPL-0001");
+    await putuskan();
+    expect(catatan()).toEqual([]);
+    expect(await buku(a)).toEqual([95_000]);
+    // (its last try had no answer, which marks the connection as lost: the page that is there now reads the catalogue again and goes on)
+    await waitFor(() => expect(mati(tombolProses())).toBe(false));
+    expect(layar()).not.toContain("Tidak ada koneksi");
+  }, 30_000);
+
+  it.each(["saved", "refused"])("the answer (%s) comes after the same cashier signed in again: nothing is shown over his till, the record stays, Periksa settles it", async (hasil) => {
+    const { u, a, x, tiba } = await kirimMenggantung();
+    if (hasil === "refused") a.ubahHarga("CAT-0005", 99_000);
+    const j = await tiba();
+    expect(j.ok).toBe(hasil === "saved");
+    await keluarMasukLagi(u, a);
+    await act(async () => { x.jawab!(j); });
+    await flush();
+    expect(screen.queryByTestId("nomor-nota")).toBeNull();
+    expect(layar()).not.toMatch(/HARGA_BERUBAH/);
+    await terblokir();
+    expect(catatan()).toHaveLength(1);
+    await u.click(tombolPeriksa());
+    if (hasil === "saved") await screen.findByTestId("nomor-nota");
+    else await screen.findByText(KOSONG);
+    expect(catatan()).toHaveLength(hasil === "saved" ? 0 : 1);
+  }, 30_000);
+
+  it("Kasir only hidden behind another page still counts: the loop goes on and its answer is shown and ends the doubt", async () => {
+    const { u, a, x, putuskan } = await kirimMenggantung();
+    await u.click(screen.getByRole("link", { name: /^Riwayat/ }));
+    await putuskan();
+    await screen.findByTestId("nomor-nota");
+    expect(x.n).toBe(2);
+    expect(await buku(a)).toEqual([95_000]);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+});
+
+describe("Periksa while a send of that sale may still be under way elsewhere (K7-1 d)", () => {
+  const nanti = (ms: number) => { vi.setSystemTime(new Date(FEB.getTime() + ms)); };
+  /** a sale of another page of this cashier, not in the books */
+  const catatanLain = async (a: AdapterPalsu, sampai?: string): Promise<NotaRagu> => {
+    const r: NotaRagu = { aksi: "simpan_nota", toko: TOKO2, tokos: [TOKO2], kunci: kunciBaru(), muatan: muatanTunai(await satuanDari(a, TOKO2, "CAT-0005"), "1", 95_000), baris: 1, total: 95_000, waktu: FEB.toISOString(), ...(sampai ? { sampai } : {}) };
+    catatRagu(UID, r);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await terblokir();
+    return r;
+  };
+
+  it("not found: it says to wait and does not offer the sale to be typed again; once the longest send is over it does", async () => {
+    const { u, a, x } = await kirimMenggantung();
+    expect(catatan()[0]!.sampai).toBe(new Date(FEB.getTime() + BATAS_KIRIM_BAWAAN).toISOString());
+    await keluarMasukLagi(u, a);
+    nanti(BATAS_KIRIM_BAWAAN - 1);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KIRIM);
+    expect(layar()).not.toContain("belum tersimpan");
+    expect(tombolAwal()).toBeNull();
+    await terblokir();
+    nanti(BATAS_KIRIM_BAWAAN);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    expect(tombolAwal()).not.toBeNull();
+    expect(screen.queryByText(KIRIM)).toBeNull();
+    expect(x.n).toBe(1);
+  }, 30_000);
+
+  it("found: shown at once, however new the send is", async () => {
+    const { u, a, tiba } = await kirimMenggantung();
+    await keluarMasukLagi(u, a);
+    await tiba();
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("a record of the released version (no time in it) and a time further away than any send takes (the clock was put back) do not hold it", async () => {
+    const { u, a } = await siap();
+    const r = await catatanLain(a);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    act(() => { hapusRagu(UID, r.kunci); });
+    await catatanLain(a, new Date(FEB.getTime() + 86_400_000).toISOString());
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+  }, 30_000);
+
+  it("another tab sends it again after 'not found' here: the next Periksa takes 'Masukkan dari awal' away", async () => {
+    const { u, a } = await siap();
+    const r = await catatanLain(a);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    catatRagu(UID, { ...r, sampai: new Date(FEB.getTime() + BATAS_KIRIM_BAWAAN).toISOString() });
+    await u.click(tombolPeriksa());
+    await screen.findByText(KIRIM);
+    expect(tombolAwal()).toBeNull();
+  }, 30_000);
+
+  it("another tab sends it again after 'not found' here: 'Masukkan dari awal', pressed without a new Periksa, releases nothing", async () => {
+    const { u, a } = await siap();
+    const r = await catatanLain(a);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    catatRagu(UID, { ...r, sampai: new Date(FEB.getTime() + BATAS_KIRIM_BAWAAN).toISOString() });   // "Kirim ulang" in the other tab
+    await u.click(tombolAwal()!);
+    await screen.findByText(KIRIM);
+    expect(catatan().map((x) => x.kunci)).toEqual([r.kunci]);
+    expect(tombolAwal()).toBeNull();
+    expect(layar()).not.toContain("belum tersimpan");
+    // once that send is over and Periksa has read the books again, the sale can be released
+    nanti(BATAS_KIRIM_BAWAAN);
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+    await u.click(tombolAwal()!);
+    await waitFor(() => expect(catatan()).toEqual([]));
+  }, 30_000);
+
+  it("the send elsewhere ends while the books are read: that read says nothing about it yet", async () => {
+    const { u, a } = await siap();
+    const r = await catatanLain(a, new Date(FEB.getTime() + BATAS_KIRIM_BAWAAN).toISOString());
+    const asli = a.notaByKunci.bind(a);
+    const baca = vi.spyOn(a, "notaByKunci").mockImplementation(async (t, k) => { const n = await asli(t, k); kembalikanRagu(UID, r.kunci, { ...r, sampai: undefined }); return n; });
+    await u.click(tombolPeriksa());
+    await screen.findByText(KIRIM);
+    baca.mockRestore();
+    await u.click(tombolPeriksa());
+    await screen.findByText(KOSONG);
+  }, 30_000);
+
+  it("Kirim ulang that ends without an answer clears its own time only: a send that was under way before it still holds Periksa", async () => {
+    const { u, a, s } = await siap();
+    const r = await catatanLain(a);
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(s.kirim).toHaveLength(4));
+    await waitFor(() => expect(catatan()[0]!.sampai).toBeUndefined());
+    const sampai = new Date(FEB.getTime() + 60_000).toISOString();
+    catatRagu(UID, { ...r, sampai });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(mati(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+    await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+    await waitFor(() => expect(s.kirim).toHaveLength(8));
+    await waitFor(() => expect(catatan()[0]!.sampai).toBe(sampai));
+  }, 30_000);
+});
+
+it("Kirim ulang answered KUNCI_SUDAH_DIPAKAI: an earlier send landed, so only Periksa is left and it shows the nota (K7-2)", async () => {
+  const { u, a, s, tiba } = await siap();
+  await tambah(u);
+  await ragukan(u); await online(); await tidakAda(u);
+  const q = screen.getByLabelText("Qty baris 1");
+  await u.clear(q); await u.type(q, "2{Enter}");
+  await ragukan(u);
+  await muatUlang(a);
+  await terblokir();
+  await u.click(tombolPeriksa());
+  await screen.findByText(KOSONG);
+  await tiba();             // the first request (1 piece) lands now
+  s.cara = "biasa";
+  await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+  await waitFor(() => expect(layar()).toContain("KUNCI_SUDAH_DIPAKAI"));
+  expect(layar()).not.toContain("Nota itu belum tersimpan");
+  expect(tombolAwal()).toBeNull();
+  expect(screen.getByText("Penjualan ini sudah tersimpan lebih dulu. Tekan Periksa nota ini.")).toBeTruthy();
+  expect(screen.getByText("Hasil simpan belum diketahui. Periksa nota ini.")).toBeTruthy();
+  await terblokir();
+  await u.click(tombolPeriksa());
+  await screen.findByTestId("nomor-nota");
+  expect(await buku(a)).toEqual([95_000]);
+  expect(catatan()).toEqual([]);
+}, 30_000);
+
+describe("a changed cart is refused while the first request is still in doubt (K7-3)", () => {
+  /** 95.000 lost and not found; HPL-0001 added; refused, because the first item costs 99.000 by now */
+  async function ditolakSesudahDiubah() {
+    const x = await siap();
+    const { u, a, s } = x;
+    await tambah(u);
+    await ragukan(u); await online(); await tidakAda(u);
+    const pertama = catatan()[0]!;
+    a.ubahHarga("CAT-0005", 99_000);
+    s.cara = "biasa";
+    await tambah(u, "HPL-0001", 2);
+    await u.click(tombolProses());
+    await waitFor(() => expect(layar()).toMatch(/HARGA_BERUBAH/));
+    a.ubahHarga("CAT-0005", 95_000);   // (the first request was sent at the old price: it can land)
+    return { ...x, pertama };
+  }
+
+  it("the record is the first request again and Periksa stays on offer; it finds the nota that landed meanwhile", async () => {
+    const { u, a, tiba, pertama } = await ditolakSesudahDiubah();
+    expect(catatan()).toEqual([pertama]);
+    await waitFor(() => expect(mati(tombolPeriksa())).toBe(false));
+    expect(mati(tombolProses())).toBe(false);
+    await tiba();
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    expect(await buku(a)).toEqual([95_000]);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("Kosongkan after the refusal: the till is blocked for the first request, and Periksa shows it when it has landed", async () => {
+    const { u, a, tiba } = await ditolakSesudahDiubah();
+    await u.click(screen.getByRole("button", { name: "Kosongkan" }));
+    await tiba();
+    await terblokir();
+    expect(screen.getByTestId("ragu-ringkas").textContent).toContain("1 baris, total Rp 95.000");
+    await u.click(tombolPeriksa());
+    await screen.findByTestId("nomor-nota");
+    expect(await buku(a)).toEqual([95_000]);
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("the first request is settled in another tab while the changed cart is under way: the refusal does not bring its record back", async () => {
+    const { u, a, s } = await siap();
+    await tambah(u);
+    await ragukan(u); await online(); await tidakAda(u);
+    s.cara = "gantung"; s.tahan = null;
+    a.ubahHarga("CAT-0005", 99_000);
+    await tambah(u, "HPL-0001", 2);
+    await u.click(tombolProses());
+    await waitFor(() => expect(s.jawab).not.toBeNull());
+    lepasDiTabLain(s.kirim[0]!.kunci);
+    const j = await s.tahan!();
+    expect(j.kode).toBe("HARGA_BERUBAH");
+    await act(async () => { s.jawab!(j); });
+    await waitFor(() => expect(layar()).toMatch(/HARGA_BERUBAH/));
+    expect(catatan()).toEqual([]);
+  }, 30_000);
+
+  it("the cart was repriced by a catalogue refresh while in doubt (no Periksa pressed before) and is refused: Periksa is still offered", async () => {
+    const { u, a, s } = await siap();
+    await tambah(u);
+    a.ubahHarga("CAT-0005", 99_000);
+    await ragukan(u); await online();
+    const pertama = catatan()[0]!;
+    await waitFor(() => expect(screen.getByTestId("total").textContent).toContain("99.000"));
+    a.ubahHarga("CAT-0005", 101_000);
+    s.cara = "biasa";
+    await u.click(tombolProses());
+    await waitFor(() => expect(layar()).toMatch(/HARGA_BERUBAH/));
+    expect(catatan()).toEqual([pertama]);
+    await waitFor(() => expect(mati(tombolPeriksa())).toBe(false));
+  }, 30_000);
+});
+
+it("a paper nota refused for stock in a Blokir store through Kirim ulang: the reason and what is short are said (K7-4)", async () => {
+  const { u, a, s } = await siap();
+  const toko = (a as unknown as { toko: { id: string; stokMinus: string }[] }).toko.find((t) => t.id === TOKO2)!;
+  await tambah(u);
+  const q = await screen.findByLabelText("Qty baris 1");
+  await u.clear(q); await u.type(q, "13{Enter}");
+  await u.click(screen.getByRole("button", { name: "Nota kertas" }));
+  await u.type(screen.getByLabelText("Nomor nota kertas"), "PK-501");
+  await u.type(screen.getByLabelText("Tanggal nota kertas"), "2027-02-02");
+  await u.click(tombolProses());
+  await setujui(u);
+  await screen.findByText(/Hasil simpan belum diketahui/);
+  toko.stokMinus = "blokir";
+  s.cara = "biasa";
+  await muatUlang(a);
+  await u.click(await screen.findByRole("button", { name: "Kirim ulang" }));
+  const t = await screen.findByRole("alert");
+  expect(t.textContent).toContain("Stok tidak cukup untuk nota kertas ini (CAT-0005 kurang 1) dan toko ini memakai Blokir. Nota kertas seperti ini hanya boleh disetujui Pemilik.");
+  expect(t.textContent).toContain("PERSETUJUAN_SENDIRI_DILARANG");
+}, 30_000);
+
+it("Kirim ulang refused for one line: its number is not put on a line of the cart that is being typed (K7-4)", async () => {
+  const { u, a, s } = await siap();
+  await tambah(u);
+  await ragukan(u); await online(); await tidakAda(u);
+  await u.click(screen.getByRole("button", { name: "Kosongkan" }));
+  await terblokir();
+  cleanup();
+  // the same record in a tab where a cart is being typed
+  const isi = Object.entries(localStorage).filter(([k]) => k.startsWith("pos:ragu:"));
+  for (const [k] of isi) localStorage.removeItem(k);
+  pasang(a);
+  await tambah(u, "HPL-0001");
+  for (const [k, v] of isi) localStorage.setItem(k, v as string);
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  await terblokir();
+  s.cara = "biasa";
+  const lama = a.aksiSekali.bind(a);
+  vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, t, kunci, m) => (ak === "simpan_nota"
+    ? { ok: false, kode: "BARANG_NONAKTIF", pesan: "", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: { baris: 1 }, peringatan: [] } : lama(ak, t, kunci, m)));
+  await waitFor(() => expect(mati(screen.getByRole("button", { name: "Kirim ulang" }))).toBe(false));
+  await u.click(screen.getByRole("button", { name: "Kirim ulang" }));
+  await waitFor(() => expect(layar()).toContain("BARANG_NONAKTIF"));
+  expect(screen.queryByTestId("tolak-baris")).toBeNull();
+  expect(screen.getAllByTestId("baris-keranjang")).toHaveLength(1);
+}, 30_000);
