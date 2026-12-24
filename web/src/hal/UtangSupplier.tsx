@@ -20,6 +20,7 @@ import { bidangTanggal, saring } from "../data/saring.ts";
 import { rupiah, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, periksaNiat, statusTagihan } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
@@ -44,6 +45,8 @@ const SEBUTAN: Record<Nama, string> = { bayar: "pembayaran", kredit: "pemakaian 
 interface Tampil {
   label: string;
   supplierId: string;
+  /** [rev 3.56] the supplier's name, for a refusal told after the screen was left */
+  supplier?: string;
   jumlah: number;
   tempat?: Tempat;
   /** a payment the owner approved for a kasir_senior (its answer text is the shorter one) */
@@ -78,7 +81,7 @@ function IsiUtang() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "utang" });
+  const niat = useNiat(toko, { simpan: "utang", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const pemilik = tokoAktif!.peran === "pemilik";
   // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
   const admin = tokoAktif!.peran === "admin";
@@ -109,6 +112,8 @@ function IsiUtang() {
   const [cari, setCari] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
   const [batal, setBatal] = useState<Batal | null>(null);
@@ -171,6 +176,11 @@ function IsiUtang() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label, (x.tampil as Tampil | undefined)?.supplier));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -199,7 +209,7 @@ function IsiUtang() {
   };
 
   /** The form as it is now, kept with the intent (a screen opened again shows it, locked, when the outcome is unknown). */
-  const salinan = (label: string, lain: Partial<Tampil>): Tampil => ({ label, supplierId: pilih, jumlah, tempat, isi, referensi, catatan, kredit, ...lain });
+  const salinan = (label: string, lain: Partial<Tampil>): Tampil => ({ label, supplierId: pilih, supplier: sup?.supplierNama, jumlah, tempat, isi, referensi, catatan, kredit, ...lain });
 
   const kirimBayar = async (nama: "bayar" | "kredit", m: M, tampil: Tampil) => {
     setTolak(null);
@@ -208,6 +218,7 @@ function IsiUtang() {
   };
 
   const bayar = () => {
+    if (niat.tertutup("bayar")) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second payment
     setPesan(null);
     setHasil(null);
     if (jumlah <= 0) return setPesan("Isi jumlah yang dibayar pada tagihan");
@@ -217,6 +228,7 @@ function IsiUtang() {
   };
 
   const pindahKredit = () => {
+    if (niat.tertutup("kredit")) return;
     setPesan(null);
     setHasil(null);
     const dari = tagihan.find((t) => t.tagihanId === kredit.dari);
@@ -235,11 +247,12 @@ function IsiUtang() {
   };
 
   const kirimBatal = async (b: Batal, pid: string, tarik: BarisTarik[] | null) => {
+    if (niat.tertutup("batal")) return;
     setTolak(null);
     setPesan(null);
     // the approval dialog and the tarik form give way to the banner while the request is on its way or frozen
     setBatal({ ...b, tahap: "kirim" });
-    const tampil: Tampil = { label: `Pembatalan pembayaran ${rupiah(b.p.jumlah)}`, supplierId: b.p.supplierId, jumlah: b.p.jumlah, tempat: b.p.tempat };
+    const tampil: Tampil = { label: `Pembatalan pembayaran ${rupiah(b.p.jumlah)}`, supplierId: b.p.supplierId, supplier: sup?.supplierNama, jumlah: b.p.jumlah, tempat: b.p.tempat };
     await urus("batal", await niat.tulis("batal", "batalkan_pembayaran_supplier", {
       versi: 1, pembayaran_supplier_id: b.p.id, alasan: b.alasan.trim(), persetujuan_id: pid,
       ...(tarik ? { tarik: tarik.filter((t) => t.jumlah > 0).map((t) => ({ ...dokTagihan(t), jumlah: t.jumlah })) } : {}),
@@ -274,6 +287,8 @@ function IsiUtang() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
       ) : null}
+      {/* [rev 3.56] a refusal that landed while this screen was closed: no supplier is open yet, so it stands above the list */}
+      {pilih ? null : <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>}
       {saldo?.length ? <SaringDaftar nilai={cari} ubah={setCari} placeholder="Cari supplier, jumlah, jatuh tempo" hasil={{ tampil: tampilSaldo.length, total: saldo.length }} /> : null}
       <table className="w-full bg-white text-sm" aria-label="Saldo supplier">
         <thead><tr className="border-b text-left"><th className="p-1">Supplier</th><th className="text-right">Utang</th><th className="text-right">Kredit</th><th className="text-right">Lewat jatuh tempo</th><th>Tagihan</th><th>Jatuh tempo terdekat</th><th /></tr></thead>
@@ -365,7 +380,7 @@ function IsiUtang() {
                 <Tombol varian="kedua" onClick={pindahKredit}>Pakai kredit</Tombol>
               </div>
             ) : null}
-            <PesanTolak jawaban={tolak} />
+            <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
 
             <h2 className="mt-3 font-semibold">Pembayaran (12 bulan terakhir)</h2>
             <table className="w-full" aria-label="Pembayaran supplier">

@@ -65,7 +65,7 @@ import { type AksiRagu, catatRagu, daftarRagu, dengarRagu, hapusRagu, type NotaR
 import { titipPeringatan } from "../data/titipan-peringatan.ts";
 import { BATAS_BACA, bacaDenganUlang } from "../data/ulang.ts";
 import { hargaiUlangBagi, lepasBagi, milliAman, rapikanKembaran, type HasilRapikan, tanpaTandaBagi } from "../data/kembaran.ts";
-import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
+import { angka, qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib, uangMasukan, waktuTampil } from "../data/waktu.ts";
 import { bacaRiwayatLokal, CariBarang, type CariBarangRef, type PilihanBarang, simpanRiwayatLokal } from "../komponen/CariBarang.tsx";
 import { useKirim } from "../komponen/kirim.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
@@ -1674,7 +1674,8 @@ export function Kasir({ aktif = true, kembaliKe, onBaris, onSebab, onToko }: { a
       riwayatKetik.current = [{ t: akhir - 301, teks: lama.teks }];
       return;
     }
-    const n = teks.trim() === "" ? null : Number(teks.replace(/\./g, ""));
+    // [rev 3.56] read as every money box reads (uangMasukan): "50.5" and "125000.00" are no price; text without a digit ("Rp") is none either
+    const n = teks.trim() === "" ? null : /\d/.test(teks) ? (uangMasukan(teks) ?? NaN) : NaN;
     tutupHargaManual();
     if (n !== null && !(Number.isSafeInteger(n) && n >= 0 && n <= HARGA_MANUAL_MAKS)) setInfo(PESAN_KODE.HARGA_TIDAK_VALID ?? "Harga tidak valid");
     else if (n !== null) // only the line it was opened for: a cart that changed meanwhile never takes the price

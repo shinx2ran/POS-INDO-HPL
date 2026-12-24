@@ -18,6 +18,7 @@ import { rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { bolehKantor } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { AngkaUtama, Kartu } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -49,7 +50,7 @@ function KasKantorToko() {
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
   const pemilik = tokoAktif!.peran === "pemilik";
-  const niat = useNiat(toko, { simpan: "kas-kantor" });
+  const niat = useNiat(toko, { simpan: "kas-kantor", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const namaUid = useNamaAnggota(toko);
   // a member's name where the device knows it; an id it cannot name is never shown raw
   const petugas = useCallback((uid: string) => { const n = namaUid(uid); return n === uid && uid.length >= 20 && !uid.includes(" ") ? "Petugas lain" : n; }, [namaUid]);
@@ -64,6 +65,8 @@ function KasKantorToko() {
   const [form, setForm] = useState<FormPindah | null>(pulih?.form ?? null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
   const beku = niat.tidakPasti(NAMA) ? NAMA : null;
   const kunciForm = beku !== null || niat.sibuk;
@@ -100,8 +103,14 @@ function KasKantorToko() {
   };
   // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
   useEffect(() => {
-    if (!niat.hasilTertunda(NAMA)) return;
+    const x = niat.hasilTertunda(NAMA);
+    if (!x) return;
     niat.buangHasilTertunda(NAMA);
+    if (x.tolak) {
+      const t = x.tampil as Tampil | undefined;
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, t?.label, t?.form?.catatan));
+    }
     tampilkanHasil();
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -120,7 +129,7 @@ function KasKantorToko() {
   };
 
   const kirim = async () => {
-    if (!form) return;
+    if (!form || niat.tertutup(NAMA)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, sends nothing and wipes no message
     setTolak(null);
     setHasil(null);
     setPesan(null);
@@ -154,7 +163,7 @@ function KasKantorToko() {
         <BannerBelumPasti label={(niat.tampilnya(NAMA) as Tampil | undefined)?.label} sebutan="pindah uang" sibuk={niat.sibuk}
           onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <Kartu aria-label="Saldo kas kantor">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <AngkaUtama label="Saldo kas kantor" catatan={saldo?.terakhir ? `Mutasi terakhir ${waktuTampil(saldo.terakhir)}` : undefined}>

@@ -105,9 +105,10 @@ export function useUbahDitahan(o: {
   const uid = saya?.uid ?? "";
   const kirim = useKirim();
   const sedang = useRef(false);   // a press is being answered (the state below is one render late)
+  const beres = useRef(new Set<string>());   // [rev 3.56] carts finished here: their rows are still in the list until it is read again
   const [tolak, setTolak] = useState<Jawaban | null>(null);
   const ubah = async (d: NotaDitahan, status: StatusUbah) => {
-    if (!toko || sedang.current || kasir.serah) return;
+    if (!toko || sedang.current || kasir.serah || beres.current.has(d.id)) return;
     setTolak(null);
     setPesan(null);
     setPenuh(false);
@@ -128,6 +129,7 @@ export function useUbahDitahan(o: {
       const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunci, { versi: 1, nota_ditahan_id: d.id, status });
       if (h.jenis === "jawaban") belumDijawab.delete(nama);
       if (h.jenis === "jawaban" && h.jawaban.ok) {
+        beres.current.add(d.id);
         if (status === "dilanjutkan") {
           diserahkan = true;
           serahkan(h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko);

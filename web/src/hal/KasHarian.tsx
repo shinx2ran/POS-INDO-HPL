@@ -20,16 +20,16 @@ import { perluPersetujuanBiaya } from "../data/biaya.ts";
 import { type FormUangPemilik, formUangPemilikKosong, JENIS_PAJAK, JENIS_UANG_PEMILIK, type JenisUangPemilik, muatanUangPemilik, type Pinjaman, SUMBER_KAS_MASUK } from "../data/keuangan.ts";
 import { saring } from "../data/saring.ts";
 import { type KelompokKas as Kelompok, kelompokJenisKas as kelompokJenis, labelJenisKas } from "../data/sesi-kas.ts";
-import { angka, rupiah, tanggalWib, uangMasukan, waktuTampil } from "../data/waktu.ts";
+import { angka, rupiah, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { DaftarPeringatan } from "../komponen/beli.tsx";
 import { bolehSemuaNota } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
-import { KotakUang } from "../komponen/KotakUang.tsx";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useAdaNiatTerbuka, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { AngkaUtama, Bantuan, BarisRincian, ChipSaring, Kartu, Lencana, Rincian, ThUrut, type Urutan, type WarnaLencana } from "../komponen/tampil.tsx";
-import { InputUang, Judul, PesanInfo, PesanTolak, Tombol, useUangSalah } from "../komponen/umum.tsx";
+import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useNamaAnggota } from "../komponen/useNamaAnggota.ts";
 import { TransaksiHariIni } from "../komponen/TransaksiHariIni.tsx";
 import { useApp } from "../konteks.tsx";
@@ -117,7 +117,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   const { adapter, perangkat, aturCetakan, tokoJual, pilihToko, tokoAktif } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const niat = useNiat(toko, { simpan: "kas" });
+  const niat = useNiat(toko, { simpan: "kas", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   // [rev 3.41] a drawer row names its nota; the number is a link only for a member who may open any nota of the store (decision 304)
   const tautNota = bolehSemuaNota(tokoAktif);
   const [laci, setLaci] = useState<KeadaanLaci | null>(null);
@@ -134,6 +134,8 @@ function KasHarianToko({ toko }: { toko: string }) {
   const [peringatan, setPeringatan] = useState<Jawaban["peringatan"]>([]);
   const setPesan = (teks: string | null, ok = false, p: Jawaban["peringatan"] = []) => { setPesan0(teks); setPesanOk(ok); setPeringatan(p); };
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] a refusal that landed while this screen was closed: what was refused, under the refusal */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   // an entry restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
     const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
@@ -231,7 +233,8 @@ function KasHarianToko({ toko }: { toko: string }) {
     setForm(null);
     setUangPemilik(null);
     setMintaPindah(null);
-    if (nama === "buka") setBukaBaru(false);
+    // [rev 3.56] the opening card stays until the drawer is read again: without its amount its button is off, so it cannot be sent a second time
+    if (nama === "buka") { setBukaBaru(false); setJumlah(null); }
     void muat();
     if (nama === "tutup" && jawaban.data) {
       // the slip's first line; this screen is keyed by store, so it is the store whose drawer was closed
@@ -251,6 +254,13 @@ function KasHarianToko({ toko }: { toko: string }) {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        // [rev 3.56] a refusal that landed meanwhile: nothing was recorded, and what it was is no longer on screen
+        const t = x.tampil as Tampil | undefined;
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, t?.label, t?.uangPemilik ? t.uangPemilik.catatan : t?.catatan));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -265,7 +275,9 @@ function KasHarianToko({ toko }: { toko: string }) {
     // "periksa": the entry is frozen; the banner offers the same request again
   };
 
-  const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Tampil) => {
+  const kirimLaci = async (nama: Nama, aksi: Aksi, muatan: Record<string, unknown>, tampil: Tampil): Promise<HasilTulis<Record<string, unknown>>> => {
+    // [rev 3.56] a press right after the ok, while the old form is still there, is not a second entry (and wipes no message)
+    if (niat.tertutup(nama)) return { jenis: "sibuk" };
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
@@ -276,7 +288,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
 
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     const nama = beku;
@@ -287,7 +299,7 @@ function KasHarianToko({ toko }: { toko: string }) {
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     try {
@@ -390,7 +402,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       {duaToko ? <KasPerToko kartu={kartu} aktif={toko} pindah={pilihToko} /> : null}
       {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
       {peringatan.length ? <div className="mt-2"><DaftarPeringatan peringatan={peringatan} /></div> : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {beku ? (
         <div className="mt-2">
           <PesanInfo warna="kuning">
@@ -416,7 +428,7 @@ function KasHarianToko({ toko }: { toko: string }) {
       {(laci && !s) || (basi && bukaBaru) ? (
         <Kartu className="mt-3 flex max-w-md flex-col gap-3" aria-label="Buka laci" judul="Buka laci">
           <p className="ds-keterangan">Laci belum dibuka hari ini. Hitung uang yang ada di laci, lalu isi sebagai modal awal.</p>
-          <InputJumlah id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
+          <InputUang bolehKosong autoFocus id="modal" label="Modal awal (uang di laci)" nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
           {jumlah === null ? <p className="text-sm text-slate-600">Isi modal awal (ketik 0 bila laci kosong).</p> : null}
           {beku ? null : <Tombol disabled={niat.sibuk || jumlah === null} onClick={() => kirimLaci("buka", "buka_sesi_kas", { modal_awal: jumlah, catatan: null }, { label: `Pembukaan laci, modal awal ${rupiah(jumlah ?? 0)}` })}>Buka laci</Tombol>}
         </Kartu>
@@ -473,7 +485,7 @@ function KasHarianToko({ toko }: { toko: string }) {
                   ) : null}
                 </>
               ) : null}
-              <InputJumlah key={form} id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
+              <InputUang bolehKosong autoFocus key={form} id="jumlah-kas" label={form === "tutup" ? "Uang dihitung di laci" : "Jumlah"} nilai={jumlah} ubah={setJumlah} disabled={kunciForm} />
               {form === "keluar" && jenis === "kas_keluar_lain" ? (
                 <label className="text-sm">Utang lama{" "}
                   <select aria-label="Utang lama" className="rounded border px-1" disabled={kunciForm} value={utangLama} onChange={(e) => setUtangLama(e.target.value as UtangLama)}>
@@ -568,48 +580,6 @@ function KasHarianToko({ toko }: { toko: string }) {
           keterangan={`Pindah ke kas kantor ${rupiah(Number(mintaPindah.jumlah ?? 0))}${mintaPindah.catatan ? `: ${String(mintaPindah.catatan)}` : ""}`}
           onDisetujui={(id) => void pindahKeKas(mintaPindah, id)} onTutup={() => setMintaPindah(null)} />
       ) : null}
-    </div>
-  );
-}
-
-/** What the text of InputJumlah means: an amount, null (nothing typed), or not an amount. */
-const bacaJumlah = (t: string): number | null | "salah" => { const n = uangMasukan(t); return n === null ? "salah" : /\d/.test(t) ? n : null; };
-
-/**
- * [rev 3.56] The amount box of this screen: as InputUang (text that is not an amount stays, red, and holds every save back), but an empty box
- * is null ("not filled") and a typed 0 stays visible as 0. InputUang shows both as an empty box and reports 0 for both.
- */
-function InputJumlah({ nilai, ubah, label, id, disabled }: { nilai: number | null; ubah: (n: number | null) => void; label: string; id: string; disabled?: boolean }) {
-  const [teks, setTeks] = useState<string | null>(null);
-  const [nilaiLalu, setNilaiLalu] = useState(nilai);
-  if (nilai !== nilaiLalu) {
-    setNilaiLalu(nilai);
-    if (teks !== null && bacaJumlah(teks) !== nilai) setTeks(null);
-  }
-  const salah = teks !== null && bacaJumlah(teks) === "salah";
-  const wadah = useUangSalah(salah);
-  return (
-    <div ref={wadah} className="flex flex-col gap-1 text-sm">
-      <label htmlFor={id} className="flex flex-col gap-1">
-        <span>{label}</span>
-        <KotakUang
-          id={id}
-          autoFocus
-          disabled={disabled}
-          aria-invalid={salah || undefined}
-          aria-describedby={salah ? `${id}-salah` : undefined}
-          className={`rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
-          terima={(t) => bacaJumlah(t) !== "salah"}
-          value={teks ?? (nilai === null ? "" : angka(nilai))}
-          onTeks={(t) => {
-            setTeks(t);
-            const n = bacaJumlah(t);
-            if (n !== "salah") ubah(n);
-          }}
-          onBlur={() => setTeks((t) => (t !== null && bacaJumlah(t) === "salah" ? t : null))}
-        />
-      </label>
-      {salah ? <span id={`${id}-salah`} className="text-xs text-red-700">Angka tidak terbaca. Tulis angka saja, misalnya 50000.</span> : null}
     </div>
   );
 }

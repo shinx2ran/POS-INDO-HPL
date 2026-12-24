@@ -60,7 +60,7 @@ export interface KabarBayarNilai {
 export function useKabarBayar(toko: string, niatSaldo: PenulisNiat, muatUlang: () => void, terbayar: (namaNiat: string) => void): KabarBayarNilai {
   const { saya } = useApp();
   const uid = saya?.uid ?? "";
-  const niatPanel = useNiat(toko, { simpan: NIAT_PANEL });
+  const niatPanel = useNiat(toko, { simpan: NIAT_PANEL, tutupSetelahOk: "sampai-bersih" });
   const versi = useVersiKabar();
   const terpasang = useTerpasang();
   const [kabar, setKabar] = useState<Kabar[]>([]);
@@ -91,6 +91,7 @@ export function useKabarBayar(toko: string, niatSaldo: PenulisNiat, muatUlang: (
     return { nama: x.nama, tukang: t.nama, penerimaId: t.penerimaId, bruto: t.bruto };
   });
   const pastikan = async (x: PanelBeku) => {
+    if (niatPanel.tertutup(x.nama)) return;
     setKabar([]);
     const h = await akhirBayar(niatPanel, x.nama, await niatPanel.ulang<DataBayarKomisi>(x.nama, "bayar_komisi"));
     if (h.jenis === "ok") {

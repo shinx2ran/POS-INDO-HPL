@@ -1,7 +1,7 @@
 // Daftar cetak (print list) on the counter PC: notas, kwitansi and closing summaries that a phone or
 // tablet asked to print. Polled every 10 s while visible; after printing the PC marks the item done.
 import type { Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { kwitansiUntukCetak, notaUntukCetak } from "../data/cetak.ts";
 import type { AntrianCetak as A } from "../data/jenis.ts";
 import { kunciBaru } from "../data/kirim.ts";
@@ -36,9 +36,13 @@ export function AntrianCetak() {
     return () => clearInterval(t);
   }, [muat]);
 
+  // [rev 3.56] a row is marked once: its buttons are still there while the answer is awaited and until the list is read again
+  const ditandai = useRef(new Set<string>());
   const tandai = async (a: A, status: "dicetak" | "dibatalkan") => {
-    if (!toko) return;
+    if (!toko || ditandai.current.has(a.id)) return;
+    ditandai.current.add(a.id);
     const h = await kirim("tandai_cetak", toko, kunciBaru(), { versi: 1, antrian_cetak_id: a.id, status });
+    if (h.jenis !== "jawaban" || !h.jawaban.ok) ditandai.current.delete(a.id);
     if (h.jenis === "jawaban" && !h.jawaban.ok) setTolak(h.jawaban);
     setCetak(null);
     void muat();

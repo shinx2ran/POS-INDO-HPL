@@ -16,6 +16,7 @@ import { bidangTanggal, saring } from "../data/saring.ts";
 import { angka, qtyTampil, rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, PILIHAN_STATUS_TAGIHAN, PilihSupplier, cocokStatusTagihan, periksaNiat, statusTagihan, uang } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
@@ -48,7 +49,7 @@ function DaftarBeli() {
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "daftar-beli" });
+  const niat = useNiat(toko, { simpan: "daftar-beli", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const pemilik = tokoAktif!.peran === "pemilik";
   const hari = tanggalWib(new Date());
   const [dari, setDari] = useState(`${hari.slice(0, 8)}01`);
@@ -61,6 +62,8 @@ function DaftarBeli() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [batal, setBatal] = useState<{ t: TagihanSupplier; alasan: string; minta: boolean; kirim?: boolean } | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan } | null>(null);
 
   // a chosen supplier that no longer occurs in the loaded rows is cleared for good, so it cannot come back with a later reload
@@ -94,6 +97,10 @@ function DaftarBeli() {
     const x = niat.hasilTertunda(NAMA_BATAL_ONGKIR);
     if (!x) return;
     niat.buangHasilTertunda(NAMA_BATAL_ONGKIR);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as TampilOngkir | undefined)?.label));
+    }
     tampilkanHasil(x.jawaban as Jawaban, x.tampil as TampilOngkir | undefined);
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -108,7 +115,7 @@ function DaftarBeli() {
   };
 
   const batalkanOngkir = async (pid: string) => {
-    if (!batal) return;
+    if (!batal || niat.tertutup(NAMA_BATAL_ONGKIR)) return;
     setTolak(null);
     setPesan(null);
     // the approval dialog gives way to the banner while the request is on its way or frozen
@@ -163,7 +170,7 @@ function DaftarBeli() {
         <BannerBelumPasti label={(niat.tampilnya(NAMA_BATAL_ONGKIR) as TampilOngkir | undefined)?.label} sebutan="pembatalan tagihan ongkir" sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <div className="overflow-x-auto rounded bg-white">
         <table className="tabel-daftar w-full text-sm" aria-label="Daftar pembelian">
           <thead><tr className="border-b text-left"><th>Tanggal</th><th>Jenis</th><th>Nomor</th><th>Supplier</th><th className="text-right">Total</th><th className="text-right">Sisa</th><th>Jatuh tempo</th><th>Status</th><th /></tr></thead>
@@ -247,7 +254,7 @@ function DetailBeli() {
   const navigate = useNavigate();
   const { id = "" } = useParams();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: `pembelian-${id}` });
+  const niat = useNiat(toko, { simpan: `pembelian-${id}`, tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const pemilik = tokoAktif!.peran === "pemilik";
   const hari = tanggalWib(new Date());
   const [p, setP] = useState<PembelianDetail | null | undefined>(undefined);
@@ -255,6 +262,8 @@ function DetailBeli() {
   const [kas, setKas] = useState<KasPembelianTunai[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan } | null>(null);
   // a request restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<TampilBeli | null>(() => {
@@ -306,6 +315,11 @@ function DetailBeli() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as TampilBeli | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban);
     }
     // once, when the screen is opened
@@ -323,6 +337,7 @@ function DetailBeli() {
   };
 
   const jalankan = async (nama: NamaBeli, muatan: M, label: string) => {
+    if (niat.tertutup(nama)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, sends nothing and wipes no message
     setTolak(null);
     setHasil(null);
     setPesan(null);
@@ -363,7 +378,7 @@ function DetailBeli() {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {banner}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <section aria-label="Ringkasan" className="grid grid-cols-2 gap-x-6 gap-y-1 rounded bg-white p-3 text-sm sm:grid-cols-4">
         <div>Supplier<div className="font-semibold">{p.supplierNama}</div></div>
         <div>Tanggal nota<div>{tanggalTampil(p.tanggalNota)}</div></div>
@@ -482,7 +497,7 @@ function FormOngkir() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "ongkir" });
+  const niat = useNiat(toko, { simpan: "ongkir", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
   const admin = tokoAktif!.peran === "admin";
   const senior = tokoAktif!.peran === "kasir_senior" || admin;
@@ -495,6 +510,8 @@ function FormOngkir() {
   const [f, setF] = useState<FormOngkirIsi>(() => pulih?.f ?? { supplierId: "", nomor: "", tanggal: hari, jumlah: 0, ppn: "", metode: "",
     caraBayar: "tempo", jatuhTempo: "", catatan: "", pembelian: [], bayar: "", referensi: "" });
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Peringatan; pkp: boolean } | null>(null);
   const [minta, setMinta] = useState<Record<string, unknown> | null>(null);
   // a changed form is not what was refused: the refusal, and with it "Ini nota berbeda", goes
@@ -539,6 +556,10 @@ function FormOngkir() {
     const x = niat.hasilTertunda(NAMA_FORM_ONGKIR);
     if (!x) return;
     niat.buangHasilTertunda(NAMA_FORM_ONGKIR);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as TampilFormOngkir | undefined)?.label));
+    }
     tampilkanHasil(x.jawaban as Jawaban, x.tampil as TampilFormOngkir | undefined);
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -572,6 +593,7 @@ function FormOngkir() {
     selesai(j);
   };
   const simpan = (dokumenLain = false) => {
+    if (niat.tertutup(NAMA_FORM_ONGKIR)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second bill
     setPesan(null);
     if (!f.supplierId || !f.nomor.trim() || f.jumlah <= 0 || !f.pembelian.length) return setPesan("Isi supplier, nomor tagihan, jumlah, dan pilih pembelian");
     const m = muatan(dokumenLain);
@@ -635,7 +657,7 @@ function FormOngkir() {
           ))}
           {beli.length === 0 ? <p className="text-slate-400">Belum ada pembelian</p> : null}
         </section>
-        <PesanTolak jawaban={tolak} />
+        <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
           <PesanInfo warna="kuning">
             Nomor tagihan ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.

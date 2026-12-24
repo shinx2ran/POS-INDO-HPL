@@ -26,6 +26,7 @@ import { type BedaPo, bedaPo, formDariPo, LABEL_BEDA, LABEL_STATUS_PO, type PoDe
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, geserHari, IsianFaktur, judulTolakSupplier, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, niatTersimpan, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { KotakQty } from "../komponen/KotakQty.tsx";
@@ -123,7 +124,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : SIMPAN_BARU });
+  const niat = useNiat(toko, { simpan: lama ? `koreksi-${lama.id}` : SIMPAN_BARU, tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const peran = tokoAktif!.peran;
   // [rev 3.47] (decision 330) the admin is the non-owner path too (the owner's approval first), and never pays from the drawer
   const admin = peran === "admin";
@@ -145,6 +146,8 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   const [cari, setCari] = useState("");
   const [ganda, setGanda] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<Hasil | null>(null);
   const [minta, setMinta] = useState<{ jenis: "pembelian" | "koreksi_pembelian"; rincian: Record<string, unknown>; muatan: Record<string, unknown> } | null>(null);
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
@@ -296,6 +299,10 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     const x = niat.hasilTertunda(NAMA);
     if (!x) return;
     niat.buangHasilTertunda(NAMA);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+    }
     tampilkanHasil(x.jawaban as Jawaban);
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -341,6 +348,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   };
 
   const simpan = async (dokumenLain = false) => {
+    if (niat.tertutup(NAMA)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second purchase
     setPesan(null);
     if (!sup) return setPesan("Pilih supplier");
     if (!f.nomorNota.trim()) return setPesan("Nomor nota wajib diisi");
@@ -551,7 +559,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
         {lama ? (
           <label className="flex flex-col text-sm">Alasan koreksi<input aria-label="Alasan koreksi" maxLength={200} className="rounded border px-2 py-1" value={alasan} onChange={(e) => setAlasan(e.target.value)} /></label>
         ) : null}
-        <PesanTolak jawaban={tolak} judul={judulTolak} />
+        <PesanTolak jawaban={tolak} judul={judulTolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         {tolak?.kode === "DOKUMEN_ADA_DI_TOKO_LAIN" && !senior ? (
           <PesanInfo warna="kuning">
             Nomor nota ini sudah tercatat di toko lain{tolak.rincian?.toko_kode ? ` (${String(tolak.rincian.toko_kode)})` : ""}. Barang dan utang tiap toko terpisah; simpan di toko ini hanya bila memang nota yang berbeda.

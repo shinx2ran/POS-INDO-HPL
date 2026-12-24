@@ -2,6 +2,9 @@
 // gives the text to show and where the caret goes. The parser `uangMasukan` (waktu.ts) decides what is an amount: text it refuses is
 // returned as it is (`sah: false`, the screen shows it red as before), text it accepts is shown as digits grouped by dots.
 //
+// [rev 3.56] Text with a comma is never rewritten while it is typed: dropping the comma of "50.000," would turn "50.000,00" into 5.000.000.
+// It is read as a whole at every change, and `rapikanUang` gives it its dots when the person has finished (the box is left).
+//
 // Caret rule: count the digits left of the caret before reformatting, and put the caret right after the same number of digits in the
 // new text (dots and "Rp" do not count; leading zeros that were dropped do not count). A deletion that removed only a dot (Backspace
 // right after a dot, Delete right before one) removes the neighbouring digit instead, so the key always does something.
@@ -10,12 +13,22 @@ import { uangMasukan } from "./waktu.ts";
 export interface HasilKetik {
   teks: string;
   caret: number;
-  /** the text was an amount and has been formatted; false: shown as typed */
+  /** the text was an amount and has been formatted; false: shown as typed (not an amount, or it holds a comma) */
   sah: boolean;
 }
 
 /** "1250000" -> "1.250.000". */
 export const kelompokRibuan = (digit: string): string => digit.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+
+/** [rev 3.56] The finished text with a comma that is an amount ("50,000", "50.000,00") as the box shows amounts ("50.000"); every other text: null. */
+export function rapikanUang(teks: string): string | null {
+  const n = teks.includes(",") ? uangMasukan(teks) : null;
+  return n === null ? null : kelompokRibuan(String(n));
+}
+
+/** [rev 3.56] Not an amount yet, but more keys can make it one ("50.00" on the way to "50.000"): no reason yet to show the box red. */
+export const uangBelumSelesai = (teks: string): boolean =>
+  uangMasukan(teks) === null && /^\s*(Rp\.?\s*)?\d{1,3}((\.\d{3})*\.\d{0,2}|(,\d{3})*,\d{0,2}|(,\d{3})+\.)$/i.test(teks);
 
 /** Is `teks` digits and dots only, with the dots exactly where thousands dots go? (what this module itself writes) */
 const rapi = (teks: string): boolean => /^[0-9.]*$/.test(teks) && teks === kelompokRibuan(teks.replace(/\D/g, ""));
@@ -54,6 +67,7 @@ export function ketikUang(raw: string, caret: number, sebelum: string, hapus: "m
     && /^\.+$/.test(sebelum.slice(pilihan.awal, pilihan.akhir)) && raw === sebelum.slice(0, pilihan.awal) + sebelum.slice(pilihan.akhir)) {
     return { teks: sebelum, caret: pilihan.akhir, sah: true };
   }
+  if (!longgar && raw.includes(",")) return { teks: raw, caret, sah: false };
   // refused by the field's parser, or no digit at all ("Rp", ".", spaces: the screens judge these themselves): left exactly as typed
   if (!longgar && (!diterima(raw, sebelum, terima) || (raw !== "" && !/\d/.test(raw)))) return { teks: raw, caret, sah: false };
   let digit = raw.replace(/\D/g, "");

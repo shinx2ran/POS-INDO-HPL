@@ -23,6 +23,7 @@ import { rupiahBesar, tanggalTampil, tanggalWib, waktuTampil } from "../data/wak
 import { BannerBelumPasti, DaftarPeringatan, IsianFaktur, periksaNiat } from "../komponen/beli.tsx";
 import { bolehPajak } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -68,7 +69,7 @@ function CekFakturToko() {
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
   const tulis = bolehCekFaktur(tokoAktif);
-  const niat = useNiat(toko, { simpan: "cek-faktur" });
+  const niat = useNiat(toko, { simpan: "cek-faktur", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [param, aturParam] = useSearchParams();
   // a request restored frozen (this screen was left and opened again) shows its row and form, locked, as they were sent
   const [pulih] = useState<TampilCek | null>(() => {
@@ -98,6 +99,9 @@ function CekFakturToko() {
   const [terpotong, setTerpotong] = useState(false);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
+  const [usang, setUsang] = useState(false);   // [rev 3.56] just saved and not read again yet: the opened row still shows its old buttons
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
   const [pilih, setPilih] = useState<string | null>(pulih ? kunciBaris(pulih) : null);
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
@@ -138,7 +142,8 @@ function CekFakturToko() {
     setMintaCatatan(false);
     if (nama === "faktur") setFaktur(null);
     else if (nama === "faktur-batal") setAlasanFaktur("");
-    void muat();
+    setUsang(true);
+    void muat().finally(() => setUsang(false));
   };
   const selesai = (nama: NamaCek, jawaban: Jawaban) => {
     niat.selesai(nama);
@@ -154,6 +159,11 @@ function CekFakturToko() {
       if (t) {
         setPilih(kunciBaris(t));
         if (t.jenis !== jenis) ubahParam("jenis", t.jenis === "ongkir" ? "ongkir" : "");
+      }
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, t?.label));
+        continue;
       }
       tampilkanHasil(nama, x.jawaban as Jawaban);
     }
@@ -174,6 +184,7 @@ function CekFakturToko() {
   };
 
   const jalankan = async (nama: NamaCek, r: BarisCekFaktur, muatan: M, label: string) => {
+    if (niat.tertutup(nama)) return;
     setTolak(null);
     setHasil(null);
     setPesan(null);
@@ -181,13 +192,13 @@ function CekFakturToko() {
     urus(nama, await niat.tulis(nama, AKSI_CEK[nama], muatan, salinan));
   };
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     urus(beku, await niat.ulang(beku, AKSI_CEK[beku]));
   };
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, beku);
@@ -197,7 +208,7 @@ function CekFakturToko() {
   };
 
   const tandai = (r: BarisCekFaktur, h: "cocok" | "beda") => {
-    if (!r.fakturMasukanId) return;
+    if (!r.fakturMasukanId || niat.tertutup("cek")) return;
     // the device's check is a convenience (the database refuses with ALASAN_WAJIB all the same): nothing is sent without a required Catatan
     if (catatanWajib(r, h) && !catatan.trim()) { setMintaCatatan(true); return; }
     void jalankan("cek", r, muatanCek(r.fakturMasukanId, h, catatan), `${h === "cocok" ? "Tandai cocok" : "Tandai beda"} faktur ${r.nomorFaktur ?? ""}`);
@@ -216,7 +227,7 @@ function CekFakturToko() {
       {pesan ? <PesanInfo warna="kuning">{pesan}</PesanInfo> : null}
       {hasil ? <div><PesanInfo warna="hijau">{hasil.teks}</PesanInfo><DaftarPeringatan peringatan={hasil.peringatan} /></div> : null}
       {banner}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <fieldset disabled={kunciForm} className="flex flex-col gap-3">
         <div role="tablist" aria-label="Jenis dokumen" className="flex gap-2">
           {TAB_CEK.map((t) => (
@@ -255,7 +266,7 @@ function CekFakturToko() {
             petunjuk={!catatan.trim() && (terpilih.adaSelisih === true || mintaCatatan)} tandai={(h) => tandai(terpilih, h)}
             faktur={faktur} setFaktur={setFaktur} alasanFaktur={alasanFaktur} setAlasanFaktur={setAlasanFaktur}
             simpanFaktur={() => faktur && void jalankan("faktur", terpilih, muatanFakturDiterima(terpilih, faktur), `Faktur masukan ${faktur.nomor.trim()}`)}
-            batalFaktur={() => void jalankan("faktur-batal", terpilih, muatanFakturBatal(terpilih, alasanFaktur), "Pembatalan faktur masukan")} />
+            batalFaktur={() => void jalankan("faktur-batal", terpilih, muatanFakturBatal(terpilih, alasanFaktur), "Pembatalan faktur masukan")} usang={usang} />
         ) : null}
       </fieldset>
     </div>
@@ -327,7 +338,7 @@ function TabelCek({ daftar, label, pilih, buka }: { daftar: BarisCekFaktur[]; la
 function RincianCek(p: {
   r: BarisCekFaktur; label: string; tulis: boolean; catatan: string; setCatatan: (s: string) => void; petunjuk: boolean; tandai: (h: "cocok" | "beda") => void;
   faktur: FakturForm | null; setFaktur: (f: FakturForm | null) => void; alasanFaktur: string; setAlasanFaktur: (s: string) => void;
-  simpanFaktur: () => void; batalFaktur: () => void;
+  simpanFaktur: () => void; batalFaktur: () => void; usang: boolean;
 }) {
   const { r } = p;
   const hari = tanggalWib(new Date());
@@ -391,8 +402,8 @@ function RincianCek(p: {
           </label>
           {p.petunjuk ? <p role="note" className="text-amber-800">{PETUNJUK_CATATAN}</p> : null}
           <div className="flex gap-2">
-            <Tombol onClick={() => p.tandai("cocok")}>Tandai cocok</Tombol>
-            <Tombol varian="bahaya" onClick={() => p.tandai("beda")}>Tandai beda</Tombol>
+            <Tombol disabled={p.usang} onClick={() => p.tandai("cocok")}>Tandai cocok</Tombol>
+            <Tombol varian="bahaya" disabled={p.usang} onClick={() => p.tandai("beda")}>Tandai beda</Tombol>
           </div>
         </div>
       ) : null}
@@ -406,7 +417,7 @@ function RincianCek(p: {
           </div>
         </div>
       ) : (
-        <div><Tombol varian="kedua" onClick={() => p.setFaktur({ nomor: "", tanggal: hari, dpp: 0, ppn: Number(r.ppnInvoice), npwp: "" })}>Catat faktur diterima</Tombol></div>
+        <div><Tombol varian="kedua" disabled={p.usang} onClick={() => p.setFaktur({ nomor: "", tanggal: hari, dpp: 0, ppn: Number(r.ppnInvoice), npwp: "" })}>Catat faktur diterima</Tombol></div>
       )) : null}
 
       {p.tulis && r.fakturMasukanId ? (
@@ -414,7 +425,7 @@ function RincianCek(p: {
           <label className="flex flex-col">Alasan membatalkan faktur
             <input aria-label="Alasan batal faktur" maxLength={200} className="rounded border px-2 py-1" value={p.alasanFaktur} onChange={(e) => p.setAlasanFaktur(e.target.value)} />
           </label>
-          <Tombol varian="kedua" onClick={p.batalFaktur}>Batalkan faktur</Tombol>
+          <Tombol varian="kedua" disabled={p.usang} onClick={p.batalFaktur}>Batalkan faktur</Tombol>
         </div>
       ) : null}
     </section>

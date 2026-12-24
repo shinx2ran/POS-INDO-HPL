@@ -42,7 +42,8 @@ function DaftarOpname({ toko }: { toko: string }) {
   const { adapter } = useApp();
   const baca = useBaca();
   const navigate = useNavigate();
-  const niat = useNiat(toko);
+  // [rev 3.56] from the ok on nothing more is sent: the count's own page comes next
+  const niat = useNiat(toko, { tutupSetelahOk: true });
   // an answer that comes after the owner has left this screen must not pull the owner back to the new count
   const hidup = useRef(true);
   useEffect(() => {
@@ -85,6 +86,7 @@ function DaftarOpname({ toko }: { toko: string }) {
   };
 
   const mulai = async () => {
+    if (niat.tertutup(NAMA)) return;
     setInfo(null);
     setTolak(null);
     const a = bacaAreaBaris(areaTeks);

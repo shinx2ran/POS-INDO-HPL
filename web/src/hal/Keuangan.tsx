@@ -13,6 +13,7 @@ import {
 } from "../data/keuangan.ts";
 import { rupiah, tanggalTampil } from "../data/waktu.ts";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -43,7 +44,7 @@ export function Keuangan() {
 function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: string; mulaiJual: string }) {
   const { adapter } = useApp();
   const baca = useBaca();
-  const niat = useNiat(toko, { simpan: "keuangan" });
+  const niat = useNiat(toko, { simpan: "keuangan", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [aset, setAset] = useState<AsetTetap[] | null>(null);
   const [pinjaman, setPinjaman] = useState<Pinjaman[] | null>(null);
   const [saldo, setSaldo] = useState<SaldoAwal | null | undefined>(undefined);
@@ -52,6 +53,8 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
   const [pesanOk, setPesanOk] = useState(false);
   const setPesan = (teks: string | null, ok = false) => { setPesan0(teks); setPesanOk(ok); };
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   // an entry restored frozen (this screen was left and opened again) shows its form, locked, as it was sent
   const [pulih] = useState<Tampil | null>(() => {
     const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
@@ -81,10 +84,12 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunciForm = beku !== null || niat.sibuk;
 
+  const [usang, setUsang] = useState(false);   // [rev 3.56] just saved and not read again yet: a loan marked lunas still shows its button
   const tampilkanHasil = (nama: Nama) => {
     setPesan(BERHASIL[nama], true);
     setForm(null);
-    void muat();
+    setUsang(true);
+    void muat().finally(() => setUsang(false));
   };
   /** The entry is done (the answer is ok, from the send or from Periksa): its key ends here. */
   const selesai = (nama: Nama) => {
@@ -94,8 +99,14 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
   // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
   useEffect(() => {
     for (const nama of NAMA_NIAT) {
-      if (!niat.hasilTertunda(nama)) continue;
+      const x = niat.hasilTertunda(nama);
+      if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama);
     }
     // once, when the screen is opened
@@ -110,6 +121,7 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
     // "periksa": the entry is frozen; the banner offers the same request again
   };
   const kirim = async (nama: Nama, muatan: Record<string, unknown>, label: string) => {
+    if (niat.tertutup(nama)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, sends nothing and wipes no message
     setTolak(null);
     setPesan(null);
     // the form as it is now is kept with the intent: a screen opened again shows it, locked, if the outcome is unknown
@@ -117,14 +129,14 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
     urus(nama, await niat.tulis<Record<string, unknown>>(nama, AKSI_KEUANGAN[nama] as Aksi, { versi: 1, ...muatan }, salinan));
   };
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     urus(beku, await niat.ulang<Record<string, unknown>>(beku, AKSI_KEUANGAN[beku] as Aksi));
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     try {
@@ -197,7 +209,7 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
       </p>
       {gagalMuat ? <PesanInfo warna="kuning">{gagalMuat}</PesanInfo> : null}
       {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}</PesanInfo> : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {beku ? (
         <PesanInfo warna="kuning">
           <div className="mb-1 font-semibold">{(niat.tampilnya(beku) as Tampil | undefined)?.label}</div>
@@ -280,7 +292,7 @@ function KeuanganToko({ toko, namaToko, mulaiJual }: { toko: string; namaToko: s
                     <td>{p.lunas ? <Lencana warna="abu">Lunas</Lencana> : <Lencana warna="kuning">Berjalan</Lencana>}</td>
                     <td className="whitespace-nowrap">
                       <Tombol varian="kedua" disabled={kunciForm} aria-label={`Ubah pinjaman ${p.pemberi}`} onClick={() => bukaPinjamanUbah(p)}>Ubah</Tombol>{" "}
-                      {p.lunas ? null : <Tombol varian="kedua" disabled={kunciForm} aria-label={`Tandai lunas ${p.pemberi}`} onClick={() => void tandaiLunas(p)}>Tandai lunas</Tombol>}
+                      {p.lunas ? null : <Tombol varian="kedua" disabled={kunciForm || usang} aria-label={`Tandai lunas ${p.pemberi}`} onClick={() => void tandaiLunas(p)}>Tandai lunas</Tombol>}
                     </td>
                   </tr>
                 ))}

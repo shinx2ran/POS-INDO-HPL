@@ -32,7 +32,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
   // one intent per document and kind of decision (an undo per decision), kept across leaving the screen: an unknown outcome is not dropped,
   // and the form of that document opened again sends the same request under the same key
   const navigasi = useNavigate();
-  const niat = useNiat(toko, { simpan: "ppn-keputusan" });
+  const niat = useNiat(toko, { simpan: "ppn-keputusan", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const NAMA = namaNiatPutuskan(dokumen, jenis, keputusan?.id);
   const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
   const [alasan, setAlasan] = useState(pulih?.alasan ?? "");
@@ -70,6 +70,7 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
     if (!g) setLangkah("yakin");
   };
   const kirim = async () => {
+    if (niat.tertutup(NAMA)) return;   // [rev 3.56] a press right after the ok, while the form is still there, is not a second decision
     setTolak(null);
     setPesan(null);
     const g = periksaAlasan(alasan);
@@ -77,8 +78,9 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
     const salinan: Tampil = { label: `${teks.judul}: ${NAMA_DOKUMEN[dokumen.jenisDokumen]} ${dokumen.nomor}`, alasan, dokumen, jenis, keputusan };
     urus(await niat.tulis<M>(NAMA, "putuskan_ppn_masukan", muatanKeputusan({ dokumen, jenis, keputusanId: keputusan?.id, alasan }), salinan));
   };
-  const ulang = async () => { setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "putuskan_ppn_masukan")); };
+  const ulang = async () => { if (niat.tertutup(NAMA)) return; setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "putuskan_ppn_masukan")); };
   const periksa = async () => {
+    if (niat.tertutup(NAMA)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, NAMA);
@@ -92,6 +94,11 @@ export function PutuskanPpn({ toko, dokumen, jenis, keputusan = null, onTutup, o
     const x = niat.hasilTertunda(NAMA);
     if (!x) return;
     niat.buangHasilTertunda(NAMA);
+    if (x.tolak) {
+      // [rev 3.56] a refusal that landed meanwhile: told with the reason back in the form (its list opens this form by itself)
+      setAlasan((x.tampil as Tampil | undefined)?.alasan ?? "");
+      return setTolak(pesanKeputusan(x.jawaban as Jawaban));
+    }
     onSelesai(x.jawaban as Jawaban, dokumen, jenis);
     // once, when the form is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -17,6 +17,7 @@ import type { BarisKatalog, BiayaTerakhirBarang, Supplier } from "../data/jenis.
 import { angka, rupiah, tanggalTampil } from "../data/waktu.ts";
 import { BannerBelumPasti, DaftarPeringatan, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -104,7 +105,7 @@ function IsiBarang() {
   const { adapter, katalog, tokoAktif, saya } = useApp();
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "barang" });
+  const niat = useNiat(toko, { simpan: "barang", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const versi = useSyncExternalStore((f) => katalog.dengar(f), () => katalog.nomorVersi);
   const [cari, setCari] = useState("");
   const [merekPilih, setMerekPilih] = useState("");
@@ -113,6 +114,8 @@ function IsiBarang() {
   const [galat, setGalat] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<Hasil | null>(null);
   // a save restored frozen (this screen was left and opened again) shows its form or grid, locked, as it was sent
   const [pulih] = useState<{ nama: Nama; tampil: Tampil | null } | null>(() => {
@@ -260,6 +263,11 @@ function IsiBarang() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -280,7 +288,7 @@ function IsiBarang() {
   };
 
   const simpan = async () => {
-    if (!form || kunciForm) return;
+    if (!form || kunciForm || niat.tertutup("simpan")) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second save
     setTolak(null);
     setPesan(null);
     const m = muatanSimpan(form);
@@ -319,21 +327,21 @@ function IsiBarang() {
     }
   };
   const simpanHarga = async () => {
-    if (!panel || kunciForm || panel.perubahan.length === 0) return;
+    if (!panel || kunciForm || panel.perubahan.length === 0 || niat.tertutup("harga")) return;
     setTolak(null);
     setPesan(null);
     urus("harga", await niat.tulis("harga", AKSI_NIAT.harga, muatanHarga(panel.perubahan), { label: `Harga ${panel.kode}, ${panel.perubahan.length} perubahan`, panel } satisfies Tampil));
   };
 
   const ulang = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]));
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, beku);
@@ -375,7 +383,7 @@ function IsiBarang() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {form ? (
         <FormBarangUI form={form} ubah={setForm} kunci={kunciForm} dasarTerkunci={dasarTerkunci} namaToko={tokoAktif!.toko.nama} supplier={supplier} supplierGalat={supplierGalat}
           modal={modalDari(itemForm)} kategori={daftarKategori} merek={daftarMerek} onSimpan={() => void simpan()}

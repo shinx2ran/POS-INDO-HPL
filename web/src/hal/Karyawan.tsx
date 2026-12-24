@@ -13,6 +13,7 @@ import {
 import { rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -39,7 +40,7 @@ function KaryawanToko() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "karyawan" });
+  const niat = useNiat(toko, { simpan: "karyawan", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [pulih] = useState<{ nama: Nama; t: Tampil | null } | null>(() => {
     const n = NAMA_NIAT.find((x) => niat.tidakPasti(x));
     return n ? { nama: n, t: (niat.tampilnya(n) as Tampil | undefined) ?? null } : null;
@@ -48,6 +49,9 @@ function KaryawanToko() {
   const [form, setForm] = useState<FormKaryawan | null>(pulih?.nama === "simpan" ? (pulih.t?.form ?? null) : null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
+  const [usang, setUsang] = useState(false);   // [rev 3.56] just saved and not read again yet: a row still shows its old status and button
   const [hasil, setHasil] = useState<string | null>(null);
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunci = beku !== null || niat.sibuk;
@@ -65,7 +69,8 @@ function KaryawanToko() {
   const tampilkanHasil = (nama: Nama, t: Tampil | undefined) => {
     setHasil(t?.hasil ?? (nama === "simpan" ? "Data karyawan disimpan" : "Status karyawan diubah"));
     if (nama === "simpan") setForm(null);
-    void muat();
+    setUsang(true);
+    void muat().finally(() => setUsang(false));
   };
   const selesai = (nama: Nama) => {
     const t = niat.tampilnya(nama) as Tampil | undefined;
@@ -78,6 +83,11 @@ function KaryawanToko() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -92,7 +102,7 @@ function KaryawanToko() {
   const mulai = () => { setTolak(null); setHasil(null); setPesan(null); };
 
   const simpan = async () => {
-    if (!form) return;
+    if (!form || niat.tertutup("simpan")) return;
     mulai();
     const m = muatanKaryawan(form);
     if (!m.ok) { setPesan(m.pesan); return; }
@@ -100,18 +110,19 @@ function KaryawanToko() {
     urus("simpan", await niat.tulis("simpan", "simpan_karyawan", m.muatan, { label, form, hasil: `Karyawan ${form.nama.trim()} disimpan` } satisfies Tampil));
   };
   const alihAktif = async (k: Karyawan) => {
+    if (niat.tertutup("aktif")) return;
     mulai();
     const kata = k.aktif ? "dinonaktifkan" : "diaktifkan";
     urus("aktif", await niat.tulis("aktif", "simpan_karyawan", muatanAktifKaryawan(k.id, !k.aktif),
       { label: `${k.aktif ? "Nonaktifkan" : "Aktifkan"} ${k.nama}`, hasil: `Karyawan ${k.nama} ${kata}` } satisfies Tampil));
   };
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     urus(beku, await niat.ulang(beku, "simpan_karyawan" satisfies Aksi));
   };
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const j = await periksaNiat(niat, beku);
     if (j === null) return;
@@ -128,7 +139,7 @@ function KaryawanToko() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} judul={judulTolakGaji(tolak)} />
+      <PesanTolak jawaban={tolak} judul={judulTolakGaji(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {form ? (
         <Kartu aria-label="Form karyawan">
           <FormKaryawanUbah f={form} ubah={setForm} kunci={kunci} onSimpan={() => void simpan()} onBatal={() => { setForm(null); setTolak(null); setPesan(null); }} />
@@ -152,8 +163,8 @@ function KaryawanToko() {
                     <td className="ds-angka-kolom">{rupiah(k.uangHadirPerHari)}</td>
                     <td>{k.aktif ? <Lencana warna="hijau">Aktif</Lencana> : <Lencana>Nonaktif</Lencana>}</td>
                     <td className="whitespace-nowrap">
-                      <Tombol varian="kedua" disabled={kunci || form !== null} aria-label={`Ubah ${k.nama}`} onClick={() => { mulai(); setForm(formKaryawanDari(k)); }}>Ubah</Tombol>
-                      <Tombol varian={k.aktif ? "bahaya" : "kedua"} className="ml-1" disabled={kunci || form !== null} aria-label={`${k.aktif ? "Nonaktifkan" : "Aktifkan"} ${k.nama}`}
+                      <Tombol varian="kedua" disabled={kunci || usang || form !== null} aria-label={`Ubah ${k.nama}`} onClick={() => { mulai(); setForm(formKaryawanDari(k)); }}>Ubah</Tombol>
+                      <Tombol varian={k.aktif ? "bahaya" : "kedua"} className="ml-1" disabled={kunci || usang || form !== null} aria-label={`${k.aktif ? "Nonaktifkan" : "Aktifkan"} ${k.nama}`}
                         onClick={() => void alihAktif(k)}>{k.aktif ? "Nonaktifkan" : "Aktifkan"}</Tombol>
                     </td>
                   </tr>

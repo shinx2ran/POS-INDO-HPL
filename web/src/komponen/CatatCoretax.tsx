@@ -27,7 +27,7 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
   // one intent per nota, kept across leaving the screen: an unknown outcome is not dropped, and the form of that nota opened again
   // sends the same request under the same key
   const navigasi = useNavigate();
-  const niat = useNiat(toko, { simpan: "coretax" });
+  const niat = useNiat(toko, { simpan: "coretax", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const NAMA = `catat-${nota.id}`;
   const hari = tanggalWib(new Date());
   const [pulih] = useState<Tampil | null>(() => (niat.tidakPasti(NAMA) ? ((niat.tampilnya(NAMA) as Tampil | undefined) ?? null) : null));
@@ -50,6 +50,7 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
     // "periksa": the form is locked and the banner offers the same request again
   };
   const simpan = async () => {
+    if (niat.tertutup(NAMA)) return;   // [rev 3.56] a press right after the ok, while the form is still there, is not a second record
     setTolak(null);
     setPesan(null);
     const p = periksaCoretax({ nomor, tanggal, status }, nota.tanggal, hari);
@@ -58,8 +59,9 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
     const salinan: Tampil = { label: `Catat Coretax nota ${nota.nomor}, nomor ${p.muatan.coretax_nomor}`, nomor, tanggal, status, notaNomor: nota.nomor };
     urus(await niat.tulis<M>(NAMA, "catat_coretax", { versi: 1, nota_id: nota.id, ...p.muatan }, salinan));
   };
-  const ulang = async () => { setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "catat_coretax")); };
+  const ulang = async () => { if (niat.tertutup(NAMA)) return; setPesan(null); setTolak(null); urus(await niat.ulang<M>(NAMA, "catat_coretax")); };
   const periksa = async () => {
+    if (niat.tertutup(NAMA)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, NAMA);
@@ -73,6 +75,12 @@ export function CatatCoretax({ toko, nota, statusAwal = "", onTutup, onSelesai }
     const x = niat.hasilTertunda(NAMA);
     if (!x) return;
     niat.buangHasilTertunda(NAMA);
+    if (x.tolak) {
+      // [rev 3.56] a refusal that landed meanwhile: told with what was typed back in the form
+      const t = x.tampil as Tampil | undefined;
+      if (t) { setNomor(t.nomor); setTanggal(t.tanggal); setStatus(t.status); }
+      return setTolak(pesanCatatCoretax(x.jawaban as Jawaban));
+    }
     onSelesai(x.jawaban as Jawaban, nota);
     // once, when the form is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps

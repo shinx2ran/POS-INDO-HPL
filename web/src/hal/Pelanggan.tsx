@@ -17,6 +17,7 @@ import { rupiah } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -51,7 +52,7 @@ function IsiPelanggan() {
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
   const pemilik = tokoAktif!.peran === "pemilik";
-  const niat = useNiat(toko, { simpan: "pelanggan" });
+  const niat = useNiat(toko, { simpan: "pelanggan", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [daftar, setDaftar] = useState<PelangganToko[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   /** bumped to read the list again (after a confirmed save) */
@@ -62,6 +63,8 @@ function IsiPelanggan() {
   const [banyak, setBanyak] = useState(HALAMAN);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
   /** "Tutup" was pressed with unsaved edits */
   const [tanyaTutup, setTanyaTutup] = useState(false);
@@ -153,6 +156,11 @@ function IsiPelanggan() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -167,7 +175,7 @@ function IsiPelanggan() {
   };
 
   const simpan = async () => {
-    if (!dlg || kunciForm) return;
+    if (!dlg || kunciForm || niat.tertutup("simpan")) return;   // [rev 3.56] a press right after the ok, before the dialog shows it, is not a second save
     setTolak(null);
     setPesan(null);
     const m = muatanPelanggan(dlg.form);
@@ -176,7 +184,7 @@ function IsiPelanggan() {
     urus("simpan", await niat.tulis("simpan", AKSI_NIAT.simpan, m.muatan, { label: `Pelanggan ${dlg.form.kode.trim()} ${dlg.form.nama.trim()}`, kode: dlg.form.kode.trim(), isi: dlg } satisfies Tampil));
   };
   const simpanSyarat = async () => {
-    if (!dlg?.syarat || !pemilik || kunciForm || !tokoAktif!.toko.tempoAktif) return;
+    if (!dlg?.syarat || !pemilik || kunciForm || !tokoAktif!.toko.tempoAktif || niat.tertutup("syarat")) return;
     setTolak(null);
     setPesan(null);
     const m = muatanSyarat(dlg.syarat);
@@ -185,14 +193,14 @@ function IsiPelanggan() {
   };
 
   const ulang = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]));
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, beku);
@@ -211,7 +219,7 @@ function IsiPelanggan() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} judul={pesanKhususPemilik(tolak)} />
+      <PesanTolak jawaban={tolak} judul={pesanKhususPemilik(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
     </>
   );
 
@@ -230,6 +238,8 @@ function IsiPelanggan() {
       )}>Pelanggan</Judul>
       {galat ? <PesanInfo warna="kuning">{galat}</PesanInfo> : null}
       {hasil && !dlg ? <PesanInfo warna="hijau">{hasil}</PesanInfo> : null}
+      {/* [rev 3.56] a refusal that landed while the screen was closed: no dialog is open to show it */}
+      {dlg ? null : <PesanTolak jawaban={tolak} judul={pesanKhususPemilik(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>}
       {dlg ? (
         <DialogPelanggan isi={dlg} ubah={setDlg} kunci={kunciForm} pemilik={pemilik} namaToko={tokoAktif!.toko.nama} tempoTokoMati={!tokoAktif!.toko.tempoAktif} atas={atas}
           onSimpan={() => void simpan()} onSimpanSyarat={() => void simpanSyarat()} onBatal={() => (kotor ? setTanyaTutup(true) : tutupDialog())} />

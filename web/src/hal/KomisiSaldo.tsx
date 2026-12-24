@@ -54,7 +54,7 @@ export function TabSaldoKomisi() {
   const [info, setInfo] = useState<string | null>(null);
   const [versi, setVersi] = useState(0);
   // kept across leaving the tab: an unknown outcome comes back frozen (same key, same payload) when the tab is opened again
-  const niat = useNiat(toko, { simpan: NIAT_SALDO });
+  const niat = useNiat(toko, { simpan: NIAT_SALDO, tutupSetelahOk: "sampai-bersih" });
   const muatUlang = () => setVersi((v) => v + 1);
   /** closes the dialog of that person only: another one opened meanwhile stays, with what was typed in it (finding 55) */
   const tutupMilik = (penerimaId: string) => setBayar((x) => (x?.penerimaId === penerimaId ? null : x));
@@ -244,7 +244,7 @@ function FormBayarKomisi({ baris, niat, tutup, muatUlang, selesai, hanyaLaci = f
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");   // (an unknown outcome is said below, as long as it lasts)
   };
   const kirim = async () => {
-    if (!potong) return;
+    if (!potong || niat.tertutup(nama)) return;   // [rev 3.56] a press right after the ok, while the dialog is still there, is not a second payment
     setTolak(null);
     setPesan(null);
     setInfo(null);

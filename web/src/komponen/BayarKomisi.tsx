@@ -81,7 +81,7 @@ type Pajak = PajakKomisi | "memuat" | "gagal" | "tidak-ada";
 function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: () => void; tampil: boolean; lapor: (notaId: string, terikat: boolean) => void }) {
   const { adapter, saya } = useApp();
   const uid = saya?.uid ?? "";
-  const niat = useNiat(item.tokoId, { simpan: NIAT_PANEL });
+  const niat = useNiat(item.tokoId, { simpan: NIAT_PANEL, tutupSetelahOk: "sampai-bersih" });
   const terpasang = useTerpasang();
   const versiKabar = useVersiKabar();
   const nama = `bayar:${item.notaId}`;
@@ -181,7 +181,7 @@ function BarisBayar({ item, ubah, tampil, lapor }: { item: KomisiBayar; ubah: ()
   }, [versiKabar]);
 
   const bayar = async () => {
-    if (!potong || ks.status !== "buka" || ditahanDaftar) return;
+    if (!potong || ks.status !== "buka" || ditahanDaftar || niat.tertutup(nama)) return;
     setTolak(null);
     setPesan(null);
     const h = await akhirBayar(niat, nama, await niat.tulis<DataBayarKomisi>(nama, "bayar_komisi", {

@@ -30,7 +30,7 @@ export function TabBelumDibayar() {
   const [versi, setVersi] = useState(0);
   const [bayar, setBayar] = useState<BarisBayarKomisi | null>(null);
   const [isi, setIsi] = useState<BarisKomisiBelumDibayar | null>(null);
-  const niat = useNiat(toko, { simpan: NIAT_SALDO });
+  const niat = useNiat(toko, { simpan: NIAT_SALDO, tutupSetelahOk: "sampai-bersih" });
   const muatUlang = () => setVersi((v) => v + 1);
   /** closes the dialog of that person only: another one opened meanwhile stays, with what was typed in it (finding 55) */
   const tutupMilik = (penerimaId: string) => setBayar((x) => (x?.penerimaId === penerimaId ? null : x));

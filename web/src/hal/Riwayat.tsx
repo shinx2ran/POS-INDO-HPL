@@ -18,6 +18,7 @@ import { Kertas } from "../komponen/Kertas.tsx";
 import { KertasSuratJalan } from "../komponen/KertasSuratJalan.tsx";
 import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { useBaca, useKirim } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
@@ -94,13 +95,16 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   // success notices (reprint queued, nota cancelled) are green; "Masuk ulang" and the like stay yellow
   const [pesanOk, setPesanOk] = useState(false);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [minta, setMinta] = useState(false);
   const [alasan, setAlasan] = useState("");
   /** [rev 3.56] what the cashier must hand back after a Batalkan (the answer's `pengembalian`), under the green message */
   const [kembalikan, setKembalikan] = useState<string | null>(null);
   // [rev 3.56] (6.3 rules 1 and 2) one key per nota until ok; when no answer came the request is frozen with its key and approval, also after
   // the panel is closed and opened again: only "Periksa nota ini" and "Kirim ulang" are left, and the store cannot be switched meanwhile
-  const niat = useNiat(toko, { simpan: `batalkan-nota-${notaId}` });
+  // [rev 3.56] a nota is cancelled once: from the ok on nothing more is sent from this panel, also while the list is read again
+  const niat = useNiat(toko, { simpan: `batalkan-nota-${notaId}`, tutupSetelahOk: true, simpanTolak: true });
   // the warnings of a Batalkan's answer; one about a commission without its amount (decision 410)
   const [peringatan, setPeringatan] = useState<string[]>([]);
   const [caraKembali, setCaraKembali] = useState<"tunai" | "transfer">("tunai");
@@ -138,17 +142,24 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     void baca(() => adapter.catatanCoretax(toko, notaId)).then((h) => (h.ok ? setCoretax(h.nilai) : setCoretax([])));
   }, [adapter, baca, toko, notaId, lihatCoretax, coretaxUlang]);
 
+  /** [rev 3.56] one reprint for one press: off while it is on its way and once it is on the list; the nota opened again can ask another */
+  const [cetakDiminta, setCetakDiminta] = useState(false);
+  const sedangCetak = useRef(false);
   const cetakUlang = async () => {
-    if (!nota) return;
+    if (!nota || sedangCetak.current) return;
     if (perangkat === "PC kasir") {
       aturCetakan({ jenis: "nota", nota, salinan: 1, kembaliKe: "/riwayat" });
       navigate("/cetak");
       return;
     }
     // a phone or tablet puts the reprint on the PC's print list (minta_cetak, cetak_ulang)
+    sedangCetak.current = true;
+    setCetakDiminta(true);
     const h = await kirim("minta_cetak", toko, kunciBaru(), { versi: 1, jenis_dokumen: "nota", nota_id: nota.id, salinan: 1, perangkat });
-    if (h.jenis === "jawaban" && h.jawaban.ok) { setPesan("Masuk daftar cetak PC kasir"); setPesanOk(true); }
-    else if (h.jenis === "jawaban") setTolak(h.jawaban);
+    if (h.jenis === "jawaban" && h.jawaban.ok) { setPesan("Masuk daftar cetak PC kasir"); setPesanOk(true); return; }
+    sedangCetak.current = false;
+    setCetakDiminta(false);
+    if (h.jenis === "jawaban") setTolak(h.jawaban);
     else { setPesan("Tidak ada koneksi"); setPesanOk(false); }
   };
 
@@ -173,6 +184,10 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
     const x = niat.hasilTertunda(NIAT_BATAL);
     if (!x) return;
     niat.buangHasilTertunda(NIAT_BATAL);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, `Pembatalan nota ${baris.nomor}`, (x.tampil as TampilBatal | undefined)?.alasan));
+    }
     selesaiBatal(x.jawaban as Jawaban<DataBatal>, x.tampil as TampilBatal | undefined);
     // once, when the panel is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -202,7 +217,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   const bersihkanPesan = () => { setTolak(null); setPesan(null); setPesanOk(false); };
 
   const batalkan = async (persetujuanId: string) => {
-    if (!nota) return;
+    if (!nota || niat.tertutup(NIAT_BATAL)) return;
     setMinta(false);
     bersihkanPesan();
     const kembali: Pengembalian = { metode: caraKembali, referensi: caraKembali === "transfer" ? (refKembali.trim() || null) : null };
@@ -213,11 +228,13 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
   };
   /** The frozen request again: the same key, the same approval, the same payload. */
   const ulangBatal = async () => {
+    if (niat.tertutup(NIAT_BATAL)) return;
     bersihkanPesan();
     const h = await urusBatal(await niat.ulang<DataBatal>(NIAT_BATAL, "batalkan_nota"));
     if (h.jenis === "tolak") muatUlang();   // e.g. ended at another till meanwhile: the row shows it
   };
   const periksaBatal = async () => {
+    if (niat.tertutup(NIAT_BATAL)) return;
     bersihkanPesan();
     const j = await periksaNiat(niat, NIAT_BATAL);
     if (j === null) return;
@@ -233,7 +250,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
       <div className="dialog-panel-sisi flex h-full w-full max-w-md flex-col gap-2 overflow-auto bg-white p-4">
         <div className="flex gap-2">
           <Tombol varian="kedua" disabled={niat.sibuk} onClick={tutup}>Tutup</Tombol>
-          <Tombol disabled={!nota || kunciPanel} onClick={cetakUlang}>Cetak ulang</Tombol>
+          <Tombol disabled={!nota || kunciPanel || cetakDiminta} onClick={cetakUlang}>Cetak ulang</Tombol>
           {baris.status === "aktif" && perangkat === "PC kasir" ? <Tombol varian="kedua" disabled={!nota || kunciPanel} onClick={suratJalan}>Surat jalan</Tombol> : null}
         </div>
         {beku ? (
@@ -248,7 +265,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
         ) : null}
         {pesan ? <PesanInfo warna={pesanOk ? "hijau" : "kuning"}>{pesan}{pesanOk && kembalikan ? <div className="mt-1 text-base font-bold">{kembalikan}</div> : null}</PesanInfo> : null}
         {peringatan.map((t) => <PesanInfo key={t} warna="kuning">{t}</PesanInfo>)}
-        <PesanTolak jawaban={tolak} />
+        <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         {nota && (proyekId || penerimaId) ? (
           <section aria-label="Proyek dan tukang" className="flex flex-col gap-1 border-b pb-2 text-sm">
             {proyekId ? <p>Proyek: <span className="font-semibold">{namaProyek?.proyek ?? "Memuat…"}</span></p> : null}
@@ -306,7 +323,7 @@ function DetailNota({ toko, baris, tutup, muatUlang }: { toko: string; baris: Ba
             {caraKembali === "transfer" ? (
               <label className="text-sm">Referensi transfer <input aria-label="Referensi pengembalian" disabled={kunciPanel} maxLength={100} className="w-full rounded border border-slate-300 px-2 py-1" value={refKembali} onChange={(e) => setRefKembali(e.target.value)} /></label>
             ) : null}
-            <Tombol varian="bahaya" className="tombol-bahaya-garis mt-2" disabled={!alasan.trim() || kunciPanel} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
+            <Tombol varian="bahaya" className="tombol-bahaya-garis mt-2" disabled={!alasan.trim() || kunciPanel || niat.tertutup(NIAT_BATAL)} onClick={() => setMinta(true)}>Batalkan nota</Tombol>
           </div>
         ) : null}
         {minta && nota ? (

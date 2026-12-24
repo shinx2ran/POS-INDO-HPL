@@ -122,6 +122,24 @@ describe("Bayar tempo: another customer is chosen", () => {
   }, 30000);
 });
 
+describe("Bayar tempo: another bill of the same customer is chosen", () => {
+  it("[rev 3.56] the amount limit of the first bill is not shown in the form of the second", async () => {
+    const { u, a, A } = await mulai();
+    const A2 = await jualTempo(a, "Andi", "3");
+    await u.click(await tombolPelanggan(A));
+    await munculTagihan(A2);
+    const pilih = (x: Pihak) => u.click(within(screen.getByRole("list", { name: "Tagihan" })).getByRole("button", { name: new RegExp(x.nota.nomor) }));
+    await pilih(A);
+    await u.clear(screen.getByLabelText("Jumlah dibayar"));
+    await u.type(screen.getByLabelText("Jumlah dibayar"), "99999999");
+    await u.click(tombolBayar()!);
+    expect((await screen.findByText(/Jumlah 1 sampai/)).textContent).toContain("50.000");
+    await pilih(A2);
+    expect(screen.queryByText(/Jumlah 1 sampai/)).toBeNull();
+    expect(bayaran(a)).toEqual([]);
+  }, 30000);
+});
+
 describe("Bayar tempo: what is typed for one customer does not ride along to the next", () => {
   it("a transfer reference typed for A is gone, and the method is Tunai again, when B is opened; within one customer it stays", async () => {
     const { u, a, A, B } = await mulai();

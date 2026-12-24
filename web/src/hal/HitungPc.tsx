@@ -20,6 +20,7 @@ import { qtyTampil, waktuTampil } from "../data/waktu.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
 import { Konfirmasi } from "../komponen/Konfirmasi.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -55,13 +56,15 @@ export function HalHitungPc() {
 function HitungPc({ toko }: { toko: string }) {
   const { adapter, saya } = useApp();
   const baca = useBaca();
-  const niat = useNiat(toko, { simpan: NAMA_NIAT });
+  const niat = useNiat(toko, { simpan: NAMA_NIAT, tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const uid = saya?.uid ?? "";
   const [param] = useSearchParams();
   const [data, setData] = useState<DataHitungPc | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [opnameId, setOpnameId] = useState<string | null>(param.get("opname"));
   const [areaPilih, setAreaPilih] = useState<string | null>(null);
   const [berhasil, setBerhasil] = useState<Tampil | null>(null);
@@ -96,6 +99,13 @@ function HitungPc({ toko }: { toko: string }) {
       const x = niat.hasilTertunda(nama(opname.stokOpnameId, a));
       if (!x) continue;
       niat.buangHasilTertunda(nama(opname.stokOpnameId, a));
+      if (x.tolak) {
+        // [rev 3.56] a refusal that landed meanwhile: the area's typing is still there (its draft is kept)
+        const t = x.tampil as Tampil | undefined;
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, t ? `Hitungan area ${t.area} (${t.jumlah} barang)` : null));
+        continue;
+      }
       hapusDraf(kunciDraf(uid, toko, opname.stokOpnameId, a));
       const t = x.tampil as Tampil | undefined;
       if (t) setBerhasil(t);
@@ -163,6 +173,7 @@ function HitungPc({ toko }: { toko: string }) {
   };
 
   const kirim = async (r: Rencana) => {
+    if (niat.tertutup(nama(r.opname, r.area))) return;
     setRencana(null);
     setTolak(null);
     setInfo(null);
@@ -260,7 +271,7 @@ function HitungPc({ toko }: { toko: string }) {
         </PesanInfo>
       ))}
       {berhasil ? <PesanInfo warna="hijau">Hitungan area {berhasil.area} terkirim ({berhasil.jumlah} barang). Menunggu persetujuan pemilik.</PesanInfo> : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
 
       {opname.area.length > 1 ? (
         <div role="group" aria-label="Area" className="flex flex-wrap gap-2">

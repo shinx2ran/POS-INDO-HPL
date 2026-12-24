@@ -32,6 +32,7 @@ import { qtyMasukan, qtyTampil, rupiah, tanggalTampil, tanggalWib, waktuTampil }
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, PilihSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, niatTerbukaTersimpan, useNiat } from "../komponen/niat.ts";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
 import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -164,7 +165,7 @@ function FormPoBaru() {
   const baca = useBaca();
   const navigate = useNavigate();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "po-baru" });
+  const niat = useNiat(toko, { simpan: "po-baru", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const hari = tanggalWib(new Date());
   const [supplier, setSupplier] = useState<Supplier[]>([]);
   const [pajak, setPajak] = useState<PengaturanPajakBaris[]>([]);
@@ -177,6 +178,8 @@ function FormPoBaru() {
   const [f, setF] = useState<FormPo>(() => pulih?.f ?? formKosong());
   const [cari, setCari] = useState("");
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<HasilPo | null>(null);
   const beku = niat.tidakPasti(NAMA_SIMPAN);
   const kunciForm = beku || niat.sibuk;
@@ -241,6 +244,10 @@ function FormPoBaru() {
     const x = niat.hasilTertunda(NAMA_SIMPAN);
     if (!x) return;
     niat.buangHasilTertunda(NAMA_SIMPAN);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as TampilPo | undefined)?.label));
+    }
     tampilkanHasil(x.jawaban as Jawaban);
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -252,6 +259,7 @@ function FormPoBaru() {
     // "periksa": frozen, the banner offers the same request again; "tertunda": shown when the screen is opened again
   };
   const simpan = async () => {
+    if (niat.tertutup(NAMA_SIMPAN)) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second PO
     setPesan(null);
     if (!sup) return setPesan("Pilih supplier");
     if (!f.baris.length) return setPesan("Tambahkan barang");
@@ -364,7 +372,7 @@ function FormPoBaru() {
             </dl>
           ) : null}
         </section>
-        <PesanTolak jawaban={tolak} />
+        <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         <div className="flex gap-2">
           <Tombol disabled={!pratinjau?.ok} onClick={() => void simpan()}>Simpan PO</Tombol>
         </div>
@@ -394,10 +402,12 @@ function DetailPo({ id }: { id: string }) {
   const toko = tokoAktif!.toko.id;
   const pemilik = tokoAktif!.peran === "pemilik";
   const tulis = bolehTulisPo(tokoAktif!.peran);
-  const niat = useNiat(toko, { simpan: `po-${id}` });
+  const niat = useNiat(toko, { simpan: `po-${id}`, tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [detail, setDetail] = useState<PoDetail | null | undefined>(undefined);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
   const [pulih] = useState<{ nama: NamaAkhir; t: TampilAkhir | null } | null>(() => {
     const n = NAMA_AKHIR.find((x) => niat.tidakPasti(x));
@@ -427,8 +437,14 @@ function DetailPo({ id }: { id: string }) {
   const selesai = (nama: NamaAkhir) => { niat.selesai(nama); tampilkanHasil(nama); };
   useEffect(() => {
     for (const nama of NAMA_AKHIR) {
-      if (!niat.hasilTertunda(nama)) continue;
+      const x = niat.hasilTertunda(nama);
+      if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as TampilAkhir | undefined)?.label, (x.tampil as TampilAkhir | undefined)?.alasan));
+        continue;
+      }
       tampilkanHasil(nama);
     }
     // once, when the screen is opened
@@ -441,7 +457,7 @@ function DetailPo({ id }: { id: string }) {
   };
   const mulai = () => { setTolak(null); setHasil(null); setPesan(null); };
   const kirimAkhir = async () => {
-    if (!akhir || !detail) return;
+    if (!akhir || !detail || niat.tertutup(akhir.nama)) return;
     mulai();
     if (!akhir.alasan.trim()) { setPesan("Alasan wajib diisi"); return; }
     const aksi = akhir.nama === "batal" ? "batalkan_po" : "tutup_po";
@@ -449,12 +465,12 @@ function DetailPo({ id }: { id: string }) {
       { label: `${JUDUL_AKHIR[akhir.nama]} ${detail.po.nomor}`, alasan: akhir.alasan } satisfies TampilAkhir));
   };
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     urus(beku, await niat.ulang(beku, beku === "batal" ? "batalkan_po" : "tutup_po"));
   };
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const j = await periksaNiat(niat, beku);
     if (j === null) return;
@@ -480,7 +496,7 @@ function DetailPo({ id }: { id: string }) {
           <BannerBelumPasti label={(niat.tampilnya(beku) as TampilAkhir | undefined)?.label} sebutan={beku === "batal" ? "pembatalan PO" : "penutupan PO"}
             sibuk={niat.sibuk} onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
         ) : null}
-        <PesanTolak jawaban={tolak} />
+        <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
         <Kartu aria-label="Data PO">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
             <dt className="text-slate-500">Status</dt><dd data-testid="status-po"><LencanaStatus status={p.status} /></dd>
@@ -524,7 +540,7 @@ function DetailPo({ id }: { id: string }) {
           {tulis && bolehTutupPo(p) ? <Tombol varian="kedua" disabled={kunci} onClick={() => { mulai(); setAkhir({ nama: "tutup", alasan: "" }); }}>Tutup PO</Tombol> : null}
           {bolehTerimaPo(p) ? <Tombol disabled={kunci} onClick={() => navigate(`/pembelian/baru?po=${p.id}`)}>Terima barang</Tombol> : null}
         </div>
-        {pemilik ? <KeputusanPo toko={toko} po={p} onSelesai={(teks) => { mulai(); setHasil(teks); void muat(); }} onTolak={(j) => { setTolak(j); void muat(); }} /> : null}
+        {pemilik ? <KeputusanPo toko={toko} po={p} onSelesai={(teks) => { mulai(); setHasil(teks); void muat(); }} onTolak={(j, untuk) => { setTolak(j); setTolakUntuk(untuk ?? null); void muat(); }} /> : null}
         {akhir && tulis ? (
           <fieldset disabled={kunci} aria-label={JUDUL_AKHIR[akhir.nama]} className="flex max-w-md flex-col gap-2 rounded bg-white p-3">
             <h3 className="font-semibold">{JUDUL_AKHIR[akhir.nama]}</h3>
@@ -650,16 +666,19 @@ export function poPutusTerbuka(uid: string, toko: string): PoRingkas[] {
  * "Periksa"), here and on the other page that shows the same PO. Shown while the PO waits, or while a decision of it is frozen.
  * `onSelesai` gets the sentence to show (the PO leaves the waiting list). [rev 3.50] (decision 365) `onTolak` gets the refusal and the
  * caller shows it (a refused decision usually means the PO is no longer waiting, so this part is gone after the read again); without
- * `onTolak` it is shown here.
+ * `onTolak` it is shown here. [rev 3.56] One decision for one PO: from the ok on nothing more is sent; a refusal that landed after the screen was
+ * left is told when it is opened again (`untuk`: which decision it was).
  */
-export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po: PoRingkas; onSelesai: (teks: string) => void; onTolak?: (j: Jawaban) => void }) {
-  const niat = useNiat(toko, { simpan: `${SIMPAN_PUTUS_PO}${po.id}` });
+export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po: PoRingkas; onSelesai: (teks: string) => void; onTolak?: (j: Jawaban, untuk?: UntukTolak) => void }) {
+  const niat = useNiat(toko, { simpan: `${SIMPAN_PUTUS_PO}${po.id}`, tutupSetelahOk: true, simpanTolak: true });
   const [pulih] = useState(() => (niat.tidakPasti(NAMA_PUTUS) ? ((niat.tampilnya(NAMA_PUTUS) as TampilPutus | undefined) ?? null) : null));
   const [catatan, setCatatan] = useState(pulih?.catatan ?? "");
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const beku = niat.tidakPasti(NAMA_PUTUS);
-  const kunci = beku || niat.sibuk;
+  const kunci = beku || niat.sibuk || niat.tertutup(NAMA_PUTUS);
   const teksHasil = (j: Jawaban) => {
     const d = j.data as DataPo;
     return `PO ${d.pesanan_pembelian.nomor} ${d.pesanan_pembelian.status === "ditolak" ? "ditolak" : "disetujui"}`;
@@ -670,6 +689,12 @@ export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po
     const x = niat.hasilTertunda(NAMA_PUTUS);
     if (!x) return;
     niat.buangHasilTertunda(NAMA_PUTUS);
+    if (x.tolak) {
+      const untuk = untukTolak(x.jawaban as Jawaban, (x.tampil as TampilPutus | undefined)?.label);
+      if (onTolak) return onTolak(x.jawaban as Jawaban, untuk);
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untuk);
+    }
     onSelesai(teksHasil(x.jawaban as Jawaban));
     // once, when shown
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -680,6 +705,7 @@ export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po
     else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
   const putuskan = async (keputusan: "disetujui" | "ditolak") => {
+    if (niat.tertutup(NAMA_PUTUS)) return;
     setTolak(null);
     setPesan(null);
     const tampil: TampilPutus = { label: `${keputusan === "disetujui" ? "Setujui" : "Tolak"} PO ${po.nomor}`, keputusan, catatan, po };
@@ -702,7 +728,7 @@ export function KeputusanPo({ toko, po, onSelesai, onTolak }: { toko: string; po
         <BannerBelumPasti label={(niat.tampilnya(NAMA_PUTUS) as TampilPutus | undefined)?.label} sebutan="keputusan PO" sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       <fieldset disabled={kunci} className="flex flex-wrap items-center gap-2">
         <input aria-label="Catatan" placeholder="Catatan" maxLength={200} className="rounded border px-2 py-1 text-sm" value={catatan} onChange={(e) => setCatatan(e.target.value)} />
         <Tombol onClick={() => void putuskan("disetujui")}>Setujui</Tombol>

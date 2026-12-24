@@ -68,8 +68,9 @@ function TabProyek() {
   /** bumped to read the list again (after a confirmed save) */
   const [ulangBaca, setUlangBaca] = useState(0);
   // per project the last switch-on/off that has no definite answer yet: pressed again it is the same request; the opposite one is a change of its
-  // own, so an old answer is never replayed for it (finding 54)
-  const kunciAktif = useRef(new Map<string, { aktif: boolean; kunci: string }>());
+  // own, so an old answer is never replayed for it (finding 54). [rev 3.56] An answered one (`beres`) stays until the list is read again: its old button
+  // is still there, and a press on it is the same request too
+  const kunciAktif = useRef(new Map<string, { aktif: boolean; kunci: string; beres?: boolean }>());
   useEffect(() => {
     let batal = false;
     const t = setTimeout(() => {
@@ -83,7 +84,7 @@ function TabProyek() {
           }
         });
         if (batal) return;
-        if (h.ok) { setDaftar(h.nilai); setGalat(null); } else setGalat(h.pesan);
+        if (h.ok) { setDaftar(h.nilai); setGalat(null); for (const [id, x] of kunciAktif.current) if (x.beres) kunciAktif.current.delete(id); } else setGalat(h.pesan);
       })();
     }, 150);
     return () => { batal = true; clearTimeout(t); };
@@ -108,8 +109,9 @@ function TabProyek() {
     const j = await simpan(kunci, { versi: 1, proyek: { id: p.proyekId, aktif } });
     setSibuk(null);
     if (!j) return setInfo("Tidak ada koneksi; coba lagi");
+    if (j.ok) return void kunciAktif.current.set(p.proyekId, { aktif, kunci, beres: true });
     kunciAktif.current.delete(p.proyekId);
-    if (!j.ok) setTolak(j);
+    setTolak(j);
   };
 
   return (

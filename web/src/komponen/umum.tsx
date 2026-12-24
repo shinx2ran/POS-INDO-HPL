@@ -2,6 +2,7 @@
 import type { Jawaban } from "@pos/kontrak";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { pesanJawaban } from "../data/kirim.ts";
+import { uangBelumSelesai } from "../data/uang-ketik.ts";
 import { angka, uangMasukan } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { KotakUang } from "./KotakUang.tsx";
@@ -60,7 +61,6 @@ export function Tombol({ children, varian = "utama", className = "", ...p }: Rea
   );
 }
 
-/** A money box that takes "1.250.000" or "1250000" and shows the thousands dots while typing (KotakUang). */
 /** [rev 3.56] The money boxes (their outer element) whose text is not an amount right now. */
 const uangSalah = new Set<HTMLElement>();
 /**
@@ -74,9 +74,11 @@ function kotakUangSalah(): HTMLElement[] {
 }
 /** [rev 3.56] Whether a money box on show holds text that is not an amount: nothing is saved then (useKirim). */
 export const adaUangSalah = (): boolean => kotakUangSalah().length > 0;
-/** Puts the focus in the first such box. */
+/** Puts the focus in the first such box. (Left and entered again: leaving it is what turns a half-typed amount red.) */
 export function fokusUangSalah(): void {
-  kotakUangSalah()[0]?.querySelector("input")?.focus();
+  const kotak = kotakUangSalah()[0]?.querySelector("input");
+  kotak?.blur();
+  kotak?.focus();
 }
 /** Counts the element the returned ref is put on (the one around a money box) as such a box while `salah`. For a box that is not an InputUang too. */
 export function useUangSalah(salah: boolean) {
@@ -90,21 +92,32 @@ export function useUangSalah(salah: boolean) {
   return wadah;
 }
 
+type SifatInputUang = { label: string; id: string; disabled?: boolean; autoFocus?: boolean } & (
+  | { bolehKosong?: false; nilai: number; ubah: (n: number) => void }
+  | { bolehKosong: true; nilai: number | null; ubah: (n: number | null) => void });
+
 /**
- * An amount in whole rupiah. [rev 3.56] Text that is not an amount stays in the box, red and with a message, also after the box is left
- * (`nilai` is then still the last accepted amount, so `useKirim` refuses to send anything until the box is corrected). When `nilai` is
+ * An amount in whole rupiah: "1.250.000" or "1250000", with the thousands dots shown while typing (KotakUang; what a text means: uangMasukan).
+ * [rev 3.56] Text that is not an amount stays in the box, red and with a message, also after the box is left (`nilai` is then still the last
+ * accepted amount, so `useKirim` refuses to send anything until the box is corrected). A text that more keys can still make an amount ("50,00" on
+ * the way to "50,000") holds the saves back too, but turns red only when the box is left. When `nilai` is
  * changed from outside to something else than the typed text means (the cart was emptied after a save), the typed text goes: a browser
  * drops the focus of a box that gets disabled without a blur event, so that cannot be left to onBlur.
+ * `bolehKosong`: an empty box means "nothing typed" (`nilai` null) and a typed 0 stays visible; without it both are 0 and show an empty box.
  */
-export function InputUang({ nilai, ubah, label, id, disabled, autoFocus }: { nilai: number; ubah: (n: number) => void; label: string; id: string; disabled?: boolean; autoFocus?: boolean }) {
+export function InputUang({ label, id, disabled, autoFocus, ...p }: SifatInputUang) {
+  const { nilai, bolehKosong } = p;
   const [teks, setTeks] = useState<string | null>(null);
+  const [lepas, setLepas] = useState(false);
   const [nilaiLalu, setNilaiLalu] = useState(nilai);
+  const baca = (t: string): number | null | "salah" => { const n = uangMasukan(t); return n === null ? "salah" : bolehKosong && !/\d/.test(t) ? null : n; };
   if (nilai !== nilaiLalu) {
     setNilaiLalu(nilai);
-    if (teks !== null && uangMasukan(teks) !== nilai) setTeks(null);
+    if (teks !== null && baca(teks) !== nilai) setTeks(null);
   }
-  const tampil = teks ?? (nilai ? angka(nilai) : "");
-  const salah = teks !== null && uangMasukan(teks) === null;
+  const tampil = teks ?? (nilai === null || (nilai === 0 && !bolehKosong) ? "" : angka(nilai));
+  const salah = teks !== null && baca(teks) === "salah";
+  const merah = salah && (lepas || !uangBelumSelesai(teks));
   const wadah = useUangSalah(salah);
   return (
     <div ref={wadah} className="flex flex-col gap-1 text-sm">
@@ -114,21 +127,24 @@ export function InputUang({ nilai, ubah, label, id, disabled, autoFocus }: { nil
           id={id}
           autoFocus={autoFocus}
           disabled={disabled}
-          aria-invalid={salah || undefined}
-          aria-describedby={salah ? `${id}-salah` : undefined}
-          className={`rounded border px-2 py-1 text-right ${salah ? "border-red-500" : "border-slate-300"}`}
-          terima={(t) => uangMasukan(t) !== null}
+          aria-invalid={merah || undefined}
+          aria-describedby={merah ? `${id}-salah` : undefined}
+          className={`rounded border px-2 py-1 text-right ${merah ? "border-red-500" : "border-slate-300"}`}
+          terima={(t) => baca(t) !== "salah"}
           value={tampil}
-          onTeks={(t) => {
+          onTeks={(t, dirapikan) => {
             setTeks(t);
-            const n = uangMasukan(t);
-            if (n !== null) ubah(n);
+            setLepas(false);
+            const n = baca(t);
+            if (dirapikan || n === "salah") return;
+            if (p.bolehKosong) p.ubah(n);
+            else p.ubah(n ?? 0);
           }}
-          onBlur={() => setTeks((t) => (t !== null && uangMasukan(t) === null ? t : null))}
+          onBlur={() => { setLepas(true); setTeks((t) => (t !== null && baca(t) === "salah" ? t : null)); }}
         />
       </label>
       {/* outside the label: the box keeps its name */}
-      {salah ? <span id={`${id}-salah`} className="text-xs text-red-700">Angka tidak terbaca. Tulis angka saja, misalnya 50000.</span> : null}
+      {merah ? <span id={`${id}-salah`} className="text-xs text-red-700">Angka tidak terbaca. Tulis angka saja, misalnya 50000.</span> : null}
     </div>
   );
 }

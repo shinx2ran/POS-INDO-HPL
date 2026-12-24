@@ -21,6 +21,7 @@ import { rupiah, tanggalTampil, tanggalWib } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { bolehKantor } from "../komponen/Kerangka.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
@@ -70,7 +71,7 @@ function BiayaToko() {
   const toko = tokoAktif!.toko.id;
   const pemilik = tokoAktif!.peran === "pemilik";
   const admin = tokoAktif!.peran === "admin";
-  const niat = useNiat(toko, { simpan: "biaya" });
+  const niat = useNiat(toko, { simpan: "biaya", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const namaUid = useNamaAnggota(toko);
   // a member's name where the device knows it; an id it cannot name is never shown raw
   const petugas = useCallback((uid: string) => { const n = namaUid(uid); return n === uid && uid.length >= 20 && !uid.includes(" ") ? "Petugas lain" : n; }, [namaUid]);
@@ -94,6 +95,8 @@ function BiayaToko() {
   const [minta, setMinta] = useState<{ rincian: M; keterangan: string; form: FormBiaya } | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunci = beku !== null || niat.sibuk;
@@ -130,8 +133,15 @@ function BiayaToko() {
   // an ok answer that arrived while this screen was closed (decision 281): shown once as a finished result, then dropped
   useEffect(() => {
     for (const nama of NAMA_NIAT) {
-      if (!niat.hasilTertunda(nama)) continue;
+      const x = niat.hasilTertunda(nama);
+      if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        const t = x.tampil as Tampil | undefined;
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, t?.label, t?.form?.catatan));
+        continue;
+      }
       tampilkanHasil(nama);
     }
     // once, when the screen is opened
@@ -158,12 +168,13 @@ function BiayaToko() {
   const mulai = () => { setTolak(null); setHasil(null); setPesan(null); };
 
   const kirimCatat = async (m: M, f: FormBiaya) => {
+    if (niat.tertutup("catat")) return;
     mulai();
     const tampil: Tampil = { label: `Biaya ${rupiah(f.jumlah)} dari ${LABEL_TEMPAT[f.tempat]}`, form: f };
     urus("catat", await niat.tulis("catat", "catat_biaya", m, tampil), m, f);
   };
   const catat = () => {
-    if (!form) return;
+    if (!form || niat.tertutup("catat")) return;   // [rev 3.56] a press right after the ok, while the old form is still there, sends nothing and wipes no message
     // a category switched off meanwhile is no longer offered: it counts as not chosen
     const f = aktif.some((k) => k.id === form.kategoriBiayaId) ? form : { ...form, kategoriBiayaId: "" };
     const m = muatanBiaya(f);
@@ -177,7 +188,7 @@ function BiayaToko() {
   };
 
   const kirimTandai = async () => {
-    if (!ubahKat) return;
+    if (!ubahKat || niat.tertutup("tandai")) return;
     mulai();
     // what the select shows is what is sent: a category switched off meanwhile shows (and is sent as) Tanpa kategori
     const pilihan = aktif.some((k) => k.id === ubahKat.kategori) ? ubahKat.kategori : "";
@@ -185,7 +196,7 @@ function BiayaToko() {
     urus("tandai", await niat.tulis("tandai", "tandai_kategori_biaya", { versi: 1, mutasi_uang_id: ubahKat.id, kategori_biaya_id: pilihan || null }, { label }));
   };
   const kirimBatal = async () => {
-    if (!batal) return;
+    if (!batal || niat.tertutup("batal")) return;
     mulai();
     if (!batal.alasan.trim()) { setPesan("Alasan wajib diisi"); return; }
     const b = daftar?.find((x) => x.mutasiUangId === batal.id);
@@ -193,7 +204,7 @@ function BiayaToko() {
       { label: `Pembatalan biaya ${rupiah(b?.jumlah ?? 0)}` }));
   };
   const kirimKategori = async () => {
-    if (!formKat) return;
+    if (!formKat || niat.tertutup("kategori")) return;
     mulai();
     const m = muatanKategori(formKat);
     if (!m.ok) { setPesan(m.pesan); return; }
@@ -201,14 +212,14 @@ function BiayaToko() {
   };
 
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const dikirim = niat.tertahan(beku)?.muatan ?? null;
     urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]), dikirim, (niat.tampilnya(beku) as Tampil | undefined)?.form ?? null);
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const j = await periksaNiat(niat, beku);
     if (j === null) return;
@@ -231,7 +242,7 @@ function BiayaToko() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
 
       {tab === "biaya" ? (
         <>

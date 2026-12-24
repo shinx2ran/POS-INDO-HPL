@@ -46,7 +46,7 @@ export function HalPenyesuaian() {
 
 function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   const { katalog, saya } = useApp();
-  const niat = useNiat(toko, { simpan: "penyesuaian" });
+  const niat = useNiat(toko, { simpan: "penyesuaian", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   useSyncExternalStore((f) => katalog.dengar(f), () => katalog.nomorVersi);
   const uid = saya?.uid ?? "";
   const [riwayat, setRiwayat] = useState<RiwayatCari>(() => bacaRiwayatLokal(uid));
@@ -85,6 +85,11 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
     niat.buangHasilTertunda(NAMA);
     const j = x.jawaban as Jawaban<DataSesuaikanStok>;
     const t = x.tampil as Terkirim | undefined;
+    if (x.tolak) {
+      // [rev 3.56] a refusal that landed meanwhile: told with the adjustment it was about (the form is empty now)
+      setTolak(j);
+      return setDitolak(t ?? null);
+    }
     if (t && j.data) setHasil({ terkirim: t, data: j.data, peringatan: j.peringatan ?? [], pemilik });
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,7 +200,7 @@ function Penyesuaian({ toko, pemilik }: { toko: string; pemilik: boolean }) {
   };
 
   const kirim = async (persetujuanId: string) => {
-    if (!item || !qty || !sidik) return;
+    if (!item || !qty || !sidik || niat.tertutup(NAMA)) return;
     ubahBentuk();
     terkirim.current = { barangId: item.id, kode: item.kode, nama: item.nama, satuan: item.satuanDasar, arah, qty };
     const biaya = pemilik && arah === "tambah" && biayaTeks.trim() ? uangMasukan(biayaTeks) : null;

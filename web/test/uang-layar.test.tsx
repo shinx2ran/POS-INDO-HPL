@@ -166,18 +166,21 @@ describe("InputUang: typing", () => {
 const PESAN_MERAH = "Angka tidak terbaca. Tulis angka saja, misalnya 50000.";
 
 describe("[rev 3.56] InputUang: commas, and text that is not an amount", () => {
-  it("50,000 typed key by key ends with 50.000 shown and 50000 held", async () => {
+  it("50,000 typed key by key holds 50000 and stays as typed; the dots come when the box is left", async () => {
     const u = userEvent.setup();
     render(<Kotak />);
     await u.type(kotak(), "50,000");
-    expect(kotak().value).toBe("50.000");
+    expect(kotak().value).toBe("50,000");
     expect(terakhir).toBe(50_000);
     expect(caret()).toBe(6);
+    await u.tab();
+    expect(kotak().value).toBe("50.000");
+    expect(terakhir).toBe(50_000);
     expect(kotak().getAttribute("aria-invalid")).toBeNull();
     expect(adaUangSalah()).toBe(false);
   });
 
-  it("a box used directly (typed price per unit, cost) takes 50,000 at its last digit and never turns 1,5 into 15", async () => {
+  it("a box used directly (typed price per unit, cost) takes 50,000 when it is left and never turns 1,5 into 15", async () => {
     const u = userEvent.setup();
     function Langsung() {
       const [t, setT] = useState("");
@@ -188,16 +191,17 @@ describe("[rev 3.56] InputUang: commas, and text that is not an amount", () => {
     expect(kotak().value).toBe("1,5");
     await u.clear(kotak());
     await u.type(kotak(), "50,000");
+    await u.tab();
     expect(kotak().value).toBe("50.000");
   });
 
-  it("a pasted 50.000,00 stays in the box, red, with the message, also after the box is left; correcting it ends that", async () => {
+  it("a pasted 50.000,50 stays in the box, red, with the message, also after the box is left; correcting it ends that", async () => {
     const u = userEvent.setup();
     const { unmount } = render(<><Kotak awal={700} /><button>lain</button></>);
     await u.clear(kotak());
-    await u.paste("50.000,00");
+    await u.paste("50.000,50");
     await u.click(screen.getByRole("button", { name: "lain" }));
-    expect(kotak().value).toBe("50.000,00");
+    expect(kotak().value).toBe("50.000,50");
     expect(kotak().className).toContain("border-red-500");
     expect(kotak().getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(kotak().getAttribute("aria-describedby")!)!.textContent).toBe(PESAN_MERAH);
@@ -451,7 +455,7 @@ describe("[rev 3.56] Kasir: commas in the money boxes", () => {
     expect(jual(a)[0]!.pembayaran[0]).toMatchObject({ jumlah: 210_000, uang_diterima: 250_000 });
   });
 
-  it.each([["Diskon nota", "5.000,00"], ["Uang diterima", "200.000,00"]])("a red %s (%s) sends nothing, by the button or F9; corrected it saves", async (label, teks) => {
+  it.each([["Diskon nota", "5.000,50"], ["Uang diterima", "200.000,50"]])("a red %s (%s) sends nothing, by the button or F9; corrected it saves", async (label, teks) => {
     const { a, u } = await siapKasir();
     await u.click(screen.getByLabelText(label));
     await u.paste(teks);

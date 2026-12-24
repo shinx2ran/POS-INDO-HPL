@@ -102,7 +102,7 @@ export function TabPembayaranKomisi() {
   const [batal, setBatal] = useState<BarisBayarKomisi | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [versi, setVersi] = useState(0);
-  const niat = useNiat(toko);
+  const niat = useNiat(toko, { tutupSetelahOk: "sampai-bersih" });
   const rincian = tampilan === "rincian";
   const kelompok: KelompokBayar = rincian ? "tanpa" : kelompokPilih;
   const filter = { dari: rt.dari, sampai: rt.sampai, penerima: tukang || null, status: status || null };
@@ -221,6 +221,7 @@ function DialogBatalBayar({ baris, niat, tutup, muatUlang, selesai }: {
     } else if (h.jenis === "masuk_ulang") setPesan("Masuk ulang");
   };
   const kirim = async () => {
+    if (niat.tertutup(nama)) return;
     setTolak(null);
     setPesan(null);
     urus(await niat.tulis<DataBatalkanBayarKomisi>(nama, "batalkan_bayar_komisi", { versi: 1, bayar_komisi_id: baris.bayarKomisiId, alasan: alasan.trim() },

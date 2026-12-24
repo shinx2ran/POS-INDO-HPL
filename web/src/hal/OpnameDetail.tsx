@@ -43,7 +43,7 @@ type Hasil<T> = HasilTulis<T>;
 function Detail({ toko, id }: { toko: string; id: string }) {
   const { adapter } = useApp();
   const baca = useBaca();
-  const niat = useNiat(toko);
+  const niat = useNiat(toko, { tutupSetelahOk: "sampai-bersih" });
   const [opname, setOpname] = useState<OpnameRingkas | null | undefined>(undefined);
   const [tautan, setTautan] = useState<TautanOpnameBaris[]>([]);
   const [tinjau, setTinjau] = useState<BarisTinjau[]>([]);
@@ -143,11 +143,13 @@ function Detail({ toko, id }: { toko: string; id: string }) {
     const c = catatan2.current.get(nama);
     if (h.jenis === "sibuk") return;
     if (h.jenis === "ok") {
-      niat.selesai(nama);
+      // [rev 3.56] finished only when the page is read again: until then its button may still be there, and a press sends nothing
+      niat.tandai(nama, false);
       c?.tolak(null);
       setInfo(null);
       await c?.ok(h.jawaban as Jawaban);
       await muatRingan(true);
+      niat.selesai(nama);
     } else if (h.jenis === "tolak") {
       c?.tolak(h.jawaban as Jawaban);
       // A refusal can mean the stock changed since the review was read (e.g. an item gained
@@ -159,6 +161,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
 
   const kirim = async <T,>(nama: string, aksi: Aksi, muatan: Record<string, unknown>,
     tolak: (j: Jawaban | null) => void, ok: (j: Jawaban<T>) => Promise<void> | void = () => undefined) => {
+    if (niat.tertutup(nama)) return;
     catatan2.current.set(nama, { aksi, tolak, ok: ok as (j: Jawaban) => Promise<void> | void });
     setInfo(null);
     tolak(null);
@@ -188,9 +191,15 @@ function Detail({ toko, id }: { toko: string; id: string }) {
 
   /** Send the link request `m` (its key is the intent's: made now, or the kept one); `f` is the form it came from. */
   const kirimBuat = async (m: Omit<MasukanBuatTautan, "toko" | "kunci">, f: FormTautan) => {
+    if (niat.tertutup("buat")) return;
     const n = niat.ambil("buat", m);
     const dikirim = { ...(n.muatan as Omit<MasukanBuatTautan, "toko" | "kunci">), toko, kunci: n.kunci };
-    const h = await niat.jaga(() => kirimBuatTautan(adapter, dikirim, pengaturanKirim.opsi));
+    const h = await niat.jaga(async () => {
+      const x = await kirimBuatTautan(adapter, dikirim, pengaturanKirim.opsi);
+      // [rev 3.56] the link exists: a press before the form is empty again must not make a second one
+      if (x.jenis === "hasil" && (x.hasil.jawaban.ok || (x.hasil.kode_hilang && x.hasil.tautan_hitung_id))) niat.tutup("buat");
+      return x;
+    }, "buat");
     if (h === "sibuk") return;
     // an earlier try may have arrived: the request stays frozen until "Kirim ulang" or "Periksa" settles it (as niat.kirimNiat)
     if (h.jenis === "masuk_ulang") { niat.tandai("buat", true); return setInfo("Masuk ulang"); }
@@ -219,7 +228,7 @@ function Detail({ toko, id }: { toko: string; id: string }) {
 
   /** "Buat tautan" (or the new link after a withdrawal: `baruKunci` ends the old intent first, so the key is new). */
   const buat = async (f: FormTautan, baruKunci = false) => {
-    if (!opname) return;
+    if (!opname || niat.tertutup("buat")) return;
     setInfo(null);
     setTolakTautan(null);
     const kini = new Date();

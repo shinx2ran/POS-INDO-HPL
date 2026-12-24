@@ -65,17 +65,26 @@ export function qtyKaliIsi(qty: string, isi: string): string | null {
   return f ? `${u}.${f}` : u;
 }
 
+/** The readable forms of `uangMasukan`, whole rupiah only. The optional comma at the end: the person is still typing. */
+const BENTUK_UANG: readonly RegExp[] = [
+  /^(\d+|\d{1,3}(\.\d{3})+),?$/,         // 50000   50.000   "2,"   "50.000,"
+  /^\d{1,3}(,\d{3})+,?$/,                // 50,000   "2,000,"
+  /^\d{1,3}( \d{3})+$/,                  // 1 250 000
+  /^(\d{4,}|\d{1,3}(\.\d{3})+),0{1,2}$/, // 50.000,00   50000,00 (the whole part cannot be the start of 50,000)
+  /^\d{1,3}(,\d{3})+\.0{1,2}$/,          // 50,000.00
+];
+
 /**
- * Digits typed into a money box ("1.250.000", "Rp 50000") -> 1250000; empty -> 0; anything else -> null.
- * [rev 3.56] A comma or a space counts as a thousands mark only where it cannot be anything else: the whole text in strict groups of three
- * ("50,000", "1 250 000"). One comma right after the last digit ("50,") is dropped, as a dot is. "50.000,00", "1,5" and "50,00" stay refused.
+ * What the FINAL text of a money box means: "1.250.000", "Rp 50000" -> the amount; empty -> 0; anything else -> null.
+ * [rev 3.56] A comma, a dot or a space is a thousands mark only in strict groups of three; decimals are taken only when they are zeros behind an
+ * amount that is certain (BENTUK_UANG). What could be read in two ways is refused: "50,00", "250,0", "1,5", "2.000,000", "50.5", "1.25.000".
  */
 export function uangMasukan(s: string): number | null {
   const u = s.replace(/^\s*Rp\.?\s*/i, "").trim();
-  const t = (/^\d{1,3}([, ]\d{3})+$/.test(u) ? u.replace(/[, ]/g, "") : u.replace(/(\d),$/, "$1")).replace(/\./g, "").trim();
-  if (t === "") return 0;
-  if (!/^[0-9]{1,13}$/.test(t)) return null;
-  return Number(t);
+  if (u === "") return 0;
+  if (!BENTUK_UANG.some((b) => b.test(u))) return null;
+  const digit = u.replace(/[.,]0{1,2}$/, "").replace(/\D/g, "");
+  return digit.length <= 13 ? Number(digit) : null;
 }
 
 /** "07 Des 2026 14:05" in WIB, from an ISO instant. */

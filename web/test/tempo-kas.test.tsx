@@ -1,5 +1,5 @@
 // Bayar tempo and Kas harian: one request key per intent (6.3, decision 281 and the stock-count screens' rule). The key is
-// kept after a refusal (the form may be edited and sent again) and ends only at ok; when the outcome is unknown the request is
+// kept after a refusal (the form may be edited and sent again; [rev 3.56] on Bayar tempo an edited payment gets a new key) and ends only at ok; when the outcome is unknown the request is
 // FROZEN with its key: the amount, the bill, the method, the form's open/close cannot change what is sent, and only "Kirim ulang"
 // (the same request) or "Periksa" (what the database stored under the key) is possible. Every name and number is invented.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -198,7 +198,7 @@ describe("Bayar tempo: one key per payment", () => {
     expect(log(a, "terima_pembayaran_tempo")).toHaveLength(1);
   });
 
-  it("a refusal keeps the key: the amount may be edited and goes under the same key; the debt dropped once", async () => {
+  it("[rev 3.56] after a refusal the amount may be edited: another payment, so it goes under a new key; the debt dropped once", async () => {
     const { u, a, andi, nota } = await mulai(String(10_000));
     // another till pays all but 5.000 meanwhile: the screen's amount is now more than the debt
     const lain = await a.aksiSekali("terima_pembayaran_tempo", CV, kunciBaru(), { versi: 1, nota_id: nota.id, metode: "tunai", jumlah: nota.total - 5_000,
@@ -215,7 +215,7 @@ describe("Bayar tempo: one key per payment", () => {
     await screen.findByTestId("kertas-kwitansi");
     const kirim = log(a, "terima_pembayaran_tempo").filter((x) => x.muatan.jumlah === 10_000 || x.muatan.jumlah === 5_000);
     expect(kirim.map((x) => x.muatan.jumlah)).toEqual([10_000, 5_000]);
-    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(1);
+    expect(new Set(kirim.map((x) => x.kunci)).size).toBe(2);
     expect(await sisaTagihan(a, andi.pelangganId)).toBe(0);
   });
 });

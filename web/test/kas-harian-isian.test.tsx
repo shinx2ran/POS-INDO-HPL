@@ -133,12 +133,12 @@ describe("text that is not an amount", () => {
     const { a, u } = await siap(1_000_000);
     await u.click(tombol("Tutup laci"));
     await u.type(kotak("Uang dihitung di laci"), "2,000,000");
-    expect(kotak("Uang dihitung di laci").value).toBe("2.000.000");
+    expect(kotak("Uang dihitung di laci").value).toBe("2,000,000");   // as typed until the box is left
     expect(screen.getByText(/Selisih/).textContent).toBe("Selisih: Rp 1.000.000");
     await u.clear(kotak("Uang dihitung di laci"));
-    await u.paste("50.000,00");
+    await u.paste("50.000,50");
     await u.tab();
-    expect(kotak("Uang dihitung di laci").value).toBe("50.000,00");
+    expect(kotak("Uang dihitung di laci").value).toBe("50.000,50");
     expect(kotak("Uang dihitung di laci").getAttribute("aria-invalid")).toBe("true");
     expect(tombol("Simpan").disabled).toBe(true);
     await u.click(tombol("Setor bank"));

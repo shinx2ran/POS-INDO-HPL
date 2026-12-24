@@ -56,8 +56,8 @@ describe("an amount typed with commas", () => {
     const u = userEvent.setup(); const a = await siap(); pasang(a, "/kas");
     await u.click(await screen.findByRole("button", { name: "Kas keluar" }));
     await u.type(screen.getByLabelText("Jumlah"), "50,000");
-    expect((screen.getByLabelText("Jumlah") as HTMLInputElement).value).toBe("50.000");
     await u.type(screen.getByLabelText("Catatan kas"), "beli bensin");
+    expect((screen.getByLabelText("Jumlah") as HTMLInputElement).value).toBe("50.000");   // the dots come when the box is left
     await u.click(screen.getByRole("button", { name: "Simpan" }));
     await waitFor(() => expect(kiriman(a, "catat_kas_keluar")).toHaveLength(1));
     expect(kiriman(a, "catat_kas_keluar")[0]!.jumlah).toBe(50_000);
@@ -83,7 +83,7 @@ describe("an amount typed with commas", () => {
 });
 
 describe("a money box whose text is not an amount stops the save", () => {
-  it("Kas harian: Setoran modal with 50.000,00 pasted over 700 is refused on the device; corrected, it is saved once", async () => {
+  it("Kas harian: Setoran modal with 50.000,50 pasted over 700 is refused on the device; corrected, it is saved once", async () => {
     const u = userEvent.setup(); const a = await siap("pemilik@contoh.test"); pasang(a, "/kas");
     await u.click(within(await screen.findByRole("region", { name: "Uang pemilik" })).getByRole("button", { name: "Setoran modal" }));
     await u.type(screen.getByLabelText("Jumlah"), "700");
@@ -91,12 +91,12 @@ describe("a money box whose text is not an amount stops the save", () => {
     const kotak = screen.getByLabelText("Jumlah") as HTMLInputElement;
     kotak.focus();
     kotak.select();
-    await u.paste("50.000,00");
+    await u.paste("50.000,50");
     await u.click(screen.getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("MUATAN_TIDAK_VALID")).toBeTruthy();
     await tunggu();
     expect(kiriman(a, "catat_uang_pemilik")).toEqual([]);
-    expect(kotak.value).toBe("50.000,00");
+    expect(kotak.value).toBe("50.000,50");
     expect(kotak.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(kotak);
     await tempel(u, "Jumlah", "50000");
@@ -107,7 +107,7 @@ describe("a money box whose text is not an amount stops the save", () => {
 
   it("Bayar tempo: a red Uang diterima stops the payment although Jumlah dibayar is right", async () => {
     const u = userEvent.setup(); const a = await siap(); await bukaTagihan(u, a);
-    await tempel(u, "Uang diterima", "100.000,00");
+    await tempel(u, "Uang diterima", "100.000,50");
     await u.click(screen.getByRole("button", { name: "Bayar" }));
     expect(await screen.findByText("MUATAN_TIDAK_VALID")).toBeTruthy();
     await tunggu();
@@ -121,7 +121,7 @@ describe("a money box whose text is not an amount stops the save", () => {
   it("a red box left in the till does not stop a save on another page (the till is hidden there, but still mounted)", async () => {
     const u = userEvent.setup(); const a = await siap(); pasang(a, "/kasir");
     await screen.findByLabelText("Diskon nota");
-    await tempel(u, "Diskon nota", "5.000,00");
+    await tempel(u, "Diskon nota", "5.000,50");
     await u.click(screen.getByRole("link", { name: "Kas harian" }));
     await u.click(await screen.findByRole("button", { name: "Kas keluar" }));
     await u.type(screen.getByLabelText("Jumlah"), "50000");

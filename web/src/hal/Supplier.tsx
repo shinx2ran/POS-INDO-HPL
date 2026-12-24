@@ -14,6 +14,7 @@ import { bacaLembar, GalatXlsx } from "../data/xlsx.ts";
 import { BannerBelumPasti, DaftarPeringatan, GerbangPembelian, judulTolakSupplier, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
 import { PilihBerkas } from "../komponen/PilihBerkas.tsx";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
@@ -55,7 +56,7 @@ function IsiSupplier() {
   const { adapter, tokoAktif } = useApp();
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
-  const niat = useNiat(toko, { simpan: "supplier" });
+  const niat = useNiat(toko, { simpan: "supplier", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const pemilik = tokoAktif!.peran === "pemilik";
   // [rev 3.47] (decision 329) an admin adds and edits suppliers too (GerbangPembelian lets it in only where admin_penuh); the import stays the owner's
   const ubahBoleh = pemilik || tokoAktif!.peran === "admin";
@@ -69,6 +70,8 @@ function IsiSupplier() {
   });
   const [form, setForm] = useState<FormSupplier | null>(pulih?.form ?? null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<{ teks: string; peringatan: Jawaban["peringatan"] } | null>(null);
   const [syarat, setSyarat] = useState<Syarat | null>(pulih?.syarat ?? null);
   /** The save whose outcome is unknown, if any: while there is one the forms are locked and nothing else may be sent. */
@@ -113,6 +116,11 @@ function IsiSupplier() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.jawaban as Jawaban, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -127,7 +135,7 @@ function IsiSupplier() {
   };
 
   const simpan = async () => {
-    if (!form) return;
+    if (!form || niat.tertutup("simpan")) return;   // [rev 3.56] a press right after the ok, while the old form is still there, is not a second supplier
     setTolak(null);
     setPesan(null);
     const hari = Number(form.tempoHari);
@@ -143,7 +151,7 @@ function IsiSupplier() {
   };
 
   const simpanSyarat = async () => {
-    if (!syarat) return;
+    if (!syarat || niat.tertutup("syarat")) return;
     setTolak(null);
     setPesan(null);
     const hari = Number(syarat.hari);
@@ -153,14 +161,14 @@ function IsiSupplier() {
   };
 
   const ulang = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]));
   };
   /** After an unknown outcome: what the database stored under the kept key (only an ok answer counts as arrived). */
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     setPesan(null);
     setTolak(null);
     const j = await periksaNiat(niat, beku);
@@ -178,7 +186,7 @@ function IsiSupplier() {
         <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} judul={judulTolakSupplier(tolak)} />
+      <PesanTolak jawaban={tolak} judul={judulTolakSupplier(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {form ? (
         <section aria-label="Form supplier" className="my-3 rounded bg-white p-4">
           <fieldset disabled={kunciForm} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -252,10 +260,12 @@ function IsiSupplier() {
 /** Import of the template sheet "Supplier" (impor_supplier, all or nothing). */
 const NAMA_IMPOR = "impor";
 function ImporSupplier({ toko, selesai }: { toko: string; selesai: () => void }) {
-  const niat = useNiat(toko, { simpan: "supplier-impor" });
+  const niat = useNiat(toko, { simpan: "supplier-impor", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const [berkas, setBerkas] = useState<{ nama: string; baris: Record<string, unknown>[] } | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [laporan, setLaporan] = useState<DataImporSupplier["laporan"] | null>(null);
   const beku = niat.tidakPasti(NAMA_IMPOR);
   const kunciForm = beku || niat.sibuk;
@@ -293,6 +303,10 @@ function ImporSupplier({ toko, selesai }: { toko: string; selesai: () => void })
     const x = niat.hasilTertunda(NAMA_IMPOR);
     if (!x) return;
     niat.buangHasilTertunda(NAMA_IMPOR);
+    if (x.tolak) {
+      setTolak(x.jawaban as Jawaban);
+      return setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+    }
     tampilkanHasil(x.jawaban as Jawaban);
     // once, when the screen is opened
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -306,7 +320,7 @@ function ImporSupplier({ toko, selesai }: { toko: string; selesai: () => void })
   };
 
   const impor = async () => {
-    if (!berkas) return;
+    if (!berkas || niat.tertutup(NAMA_IMPOR)) return;
     setTolak(null);
     setPesan(null);
     urus(await niat.tulis(NAMA_IMPOR, "impor_supplier", {
@@ -340,7 +354,7 @@ function ImporSupplier({ toko, selesai }: { toko: string; selesai: () => void })
         <BannerBelumPasti label={(niat.tampilnya(NAMA_IMPOR) as Tampil | undefined)?.label} sebutan="impor supplier" sibuk={niat.sibuk}
           onUlang={() => void ulang()} onPeriksa={() => void periksa()} />
       ) : null}
-      <PesanTolak jawaban={tolak} />
+      <PesanTolak jawaban={tolak}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
       {galat.length ? (
         <table className="text-sm" aria-label="Baris salah">
           <thead><tr className="text-left"><th>Baris</th><th>Kolom</th><th>Masalah</th></tr></thead>

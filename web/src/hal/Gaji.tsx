@@ -26,6 +26,7 @@ import { mulaiCetakLaporan, selesaiCetakLaporan } from "../data/laporan.ts";
 import { rupiah, rupiahBesar, tanggalTampil, tanggalWib, waktuTampil } from "../data/waktu.ts";
 import { BannerBelumPasti, periksaNiat } from "../komponen/beli.tsx";
 import { useBaca } from "../komponen/kirim.ts";
+import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTercatat.tsx";
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { Kartu, Lencana } from "../komponen/tampil.tsx";
@@ -61,7 +62,7 @@ function GajiToko() {
   const baca = useBaca();
   const toko = tokoAktif!.toko.id;
   const peran = tokoAktif!.peran;
-  const niat = useNiat(toko, { simpan: "gaji" });
+  const niat = useNiat(toko, { simpan: "gaji", tutupSetelahOk: "sampai-bersih", simpanTolak: true });
   const hariIni = tanggalWib(new Date());
   // a request restored frozen (this screen was left and opened again) shows its form or slip, locked, as it was sent
   const [pulih] = useState<{ nama: Nama; t: Tampil | null } | null>(() => {
@@ -85,6 +86,8 @@ function GajiToko() {
   const [cetakan, setCetakan] = useState<SlipGaji[]>([]);
   const [pesan, setPesan] = useState<string | null>(null);
   const [tolak, setTolak] = useState<Jawaban | null>(null);
+  /** [rev 3.56] what a refusal that landed while this screen was closed was about */
+  const [tolakUntuk, setTolakUntuk] = useState<UntukTolak | null>(null);
   const [hasil, setHasil] = useState<string | null>(null);
   const beku = NAMA_NIAT.find((n) => niat.tidakPasti(n)) ?? null;
   const kunci = beku !== null || niat.sibuk;
@@ -133,6 +136,11 @@ function GajiToko() {
       const x = niat.hasilTertunda(nama);
       if (!x) continue;
       niat.buangHasilTertunda(nama);
+      if (x.tolak) {
+        setTolak(x.jawaban as Jawaban);
+        setTolakUntuk(untukTolak(x.jawaban as Jawaban, (x.tampil as Tampil | undefined)?.label));
+        continue;
+      }
       tampilkanHasil(nama, x.tampil as Tampil | undefined);
     }
     // once, when the screen is opened
@@ -162,7 +170,7 @@ function GajiToko() {
   const mulai = () => { setTolak(null); setHasil(null); setPesan(null); };
 
   const simpanSlip = async () => {
-    if (!form) return;
+    if (!form || niat.tertutup("slip")) return;   // [rev 3.56] a press right after the ok, while the old form is still there, sends nothing and wipes no message
     mulai();
     const m = muatanSlip(form.f);
     if (!m.ok) { setPesan(m.pesan); return; }
@@ -170,7 +178,7 @@ function GajiToko() {
     urus("slip", await niat.tulis("slip", "simpan_slip_gaji", m.muatan, t));
   };
   const kirimBatal = async () => {
-    if (!batal || !lihat) return;
+    if (!batal || !lihat || niat.tertutup("batal")) return;
     mulai();
     if (!batal.alasan.trim()) { setPesan("Alasan wajib diisi"); return; }
     const t: Tampil = { label: `Pembatalan slip ${lihat.nomor}`, periode: lihat.periode, hasil: `Slip ${lihat.nomor} dibatalkan`, slipId: lihat.id, alasan: batal.alasan };
@@ -179,11 +187,12 @@ function GajiToko() {
   };
   /** "Bayar gaji": the ticked slips that may still be paid, in the list's order; the owner directly, an admin through the approval. */
   const kirimBayar = async (m: M, t: Tampil) => {
+    if (niat.tertutup("bayar")) return;
     mulai();
     urus("bayar", await niat.tulis("bayar", "bayar_gaji", m, t), m, t);
   };
   const bayarSekarang = () => {
-    if (!bayar) return;
+    if (!bayar || niat.tertutup("bayar")) return;
     const pilih = (slip ?? []).filter((s) => slipBisaDibayar(s) && bayar.ids.includes(s.id));
     mulai();
     if (pilih.length === 0) { setPesan("Pilih slip yang dibayar."); return; }
@@ -203,13 +212,13 @@ function GajiToko() {
   };
 
   const ulangKirim = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const dikirim = niat.tertahan(beku)?.muatan ?? null;
     urus(beku, await niat.ulang(beku, AKSI_NIAT[beku]), dikirim, (niat.tampilnya(beku) as Tampil | undefined) ?? null);
   };
   const periksa = async () => {
-    if (!beku) return;
+    if (!beku || niat.tertutup(beku)) return;
     mulai();
     const j = await periksaNiat(niat, beku);
     if (j === null) return;
@@ -238,7 +247,7 @@ function GajiToko() {
           <BannerBelumPasti label={(niat.tampilnya(beku) as Tampil | undefined)?.label} sebutan={SEBUTAN[beku]} sibuk={niat.sibuk}
             onUlang={() => void ulangKirim()} onPeriksa={() => void periksa()} />
         ) : null}
-        <PesanTolak jawaban={tolak} judul={judulTolakGaji(tolak)} />
+        <PesanTolak jawaban={tolak} judul={judulTolakGaji(tolak)}><BelumTercatat untuk={tolakUntuk} tolak={tolak} /></PesanTolak>
 
         {form ? (
           <Kartu aria-label="Form slip gaji">
