@@ -26,6 +26,29 @@ describe("stored units that are missing from the file", () => {
   });
 });
 
+// [rev 3.56] k7M-2, k7M-5
+describe("a new base unit", () => {
+  const galat = (j: { rincian?: unknown }) => (j.rincian as { baris: M[] }).baris.map((x) => [x.lembar, x.baris, x.kolom, x.kode]);
+  const dus = (baris: number, kode: string, c: number, o: M = {}) => satuan(baris, kode, { b: "dus", c, ...o });
+
+  it("is refused without a row for every stored unit, and nothing changes; with every row it loads", async () => {
+    await impor({ barang: [barang(2, "D-1", { f: "dus" })], satuan_harga: [dus(2, "D-1", 1)] });
+    const j = await impor({ barang: [barang(5, "D-1")], satuan_harga: [satuan(2, "D-1")] });
+    expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", [["Barang", 5, "F", "BARIS_TIDAK_VALID"]]]);
+    expect((j.rincian as { baris: M[] }).baris[0]!.pesan).toContain("(Satuan dasar berubah: semua satuan tersimpan harus ada di lembar Satuan & Harga)");
+    expect(await satuanDari(a, CV, "D-1", "dus")).toMatchObject({ satuanDasar: "dus", isi: "1" });
+    expect((await impor({ barang: [barang(5, "D-1")], satuan_harga: [satuan(2, "D-1"), dus(3, "D-1", 12, { ubah_isi: true })] })).ok).toBe(true);
+    expect(await satuanDari(a, CV, "D-1", "dus")).toMatchObject({ satuanDasar: "lembar", isi: "12" });
+  });
+
+  it("that is stored with another Isi and not in the file is refused as SATUAN_DASAR_WAJIB_ISI_1", async () => {
+    await impor({ barang: [barang(2, "D-2")], satuan_harga: [satuan(2, "D-2"), dus(3, "D-2", 6)] });
+    const j = await impor({ barang: [barang(2, "D-2", { f: "Dus" })], satuan_harga: [satuan(2, "D-2")] });
+    expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", [["Barang", 2, "F", "SATUAN_DASAR_WAJIB_ISI_1"]]]);
+    expect(await satuanDari(a, CV, "D-2", "dus")).toMatchObject({ satuanDasar: "lembar", isi: "6" });
+  });
+});
+
 describe("a refused twin", () => {
   it("gives the reason in words", async () => {
     await impor({

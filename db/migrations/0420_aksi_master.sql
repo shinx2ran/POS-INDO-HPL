@@ -1229,7 +1229,7 @@ BEGIN
       'tukang', _desimal_teks(r -> 'e', 0, 0, 9000000000000), 'langganan', _desimal_teks(r -> 'f', 0, 0, 9000000000000)));
   END LOOP;
 
-  -- 3. whole-item rules: a new item has a unit row; a base unit that changes has isi 1 everywhere
+  -- 3. whole-item rules: a new item has a unit row; a base unit that changes has isi 1 and comes with every stored unit
   FOR v_kunci, v_p IN SELECT q.key, q.value FROM jsonb_each(v_brg) q LOOP
     IF v_p ->> 'id' IS NULL AND NOT (v_kunci = ANY (v_ada_sh)) THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', (v_p ->> 'baris')::int, 'A', 'BARIS_TIDAK_VALID', 'barang baru tanpa baris Satuan & Harga'));
@@ -1238,6 +1238,15 @@ BEGIN
          SELECT 1 FROM satuan_jual s WHERE s.barang_id = (v_p ->> 'id')::uuid AND s.satuan = v_p ->> 'dasar_akhir' AND s.isi <> 1
             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_shp) z WHERE z ->> 'kunci' = v_kunci AND z ->> 'satuan' = s.satuan)) THEN
       v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', (v_p ->> 'baris')::int, 'F', 'SATUAN_DASAR_WAJIB_ISI_1'));
+    -- [rev 3.56] k7M-2: another base unit changes what every stored Isi means, so every stored unit (one that is switched
+    -- off too: it can be switched on again) has a row in this call; one left out would keep an Isi of the old base unit.
+    -- Not said where column F of the row is refused already (a linked item, an item with stock movements)
+    ELSIF (v_p ->> 'ganti_dasar')::boolean AND (v_p ->> 'toko_id')::uuid = ANY (v_pemilik)
+          AND NOT v_galat @> jsonb_build_array(jsonb_build_object('lembar', 'Barang', 'baris', (v_p ->> 'baris')::int, 'kolom', 'F')) AND EXISTS (
+         SELECT 1 FROM satuan_jual s WHERE s.barang_id = (v_p ->> 'id')::uuid
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_shp) z WHERE z ->> 'kunci' = v_kunci AND z ->> 'satuan' = s.satuan)) THEN
+      v_galat := v_galat || jsonb_build_array(_galat_baris('Barang', (v_p ->> 'baris')::int, 'F', 'BARIS_TIDAK_VALID',
+        'Satuan dasar berubah: semua satuan tersimpan harus ada di lembar Satuan & Harga'));
     END IF;
   END LOOP;
 

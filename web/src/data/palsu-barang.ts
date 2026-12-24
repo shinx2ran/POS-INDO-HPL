@@ -390,6 +390,11 @@ export class BarangMasterPalsu {
     }
     for (const [kunci, p] of brg) {
       if (!p.id && !adaSh.has(kunci)) g("Barang", p.baris, "A", "BARIS_TIDAK_VALID", "barang baru tanpa baris Satuan & Harga");
+      // [rev 3.56] k7M-2, k7M-5: a new base unit has Isi 1, and every stored unit has a row in the call
+      const lama = p.tokoId !== null && pemilik.has(p.tokoId) ? p.lama : null;
+      const kurang = (lama?.satuan ?? []).filter((x) => !shp.some((z) => z.kunci === kunci && z.satuan === x.satuan));
+      if (kurang.some((x) => x.satuan === p.dasarAkhir && Number(x.isi) !== 1)) g("Barang", p.baris, "F", "SATUAN_DASAR_WAJIB_ISI_1");
+      else if (kurang.length && p.dasarAkhir !== lama!.satuanDasar) g("Barang", p.baris, "F", "BARIS_TIDAK_VALID", "Satuan dasar berubah: semua satuan tersimpan harus ada di lembar Satuan & Harga");
     }
     if (galat.length) {
       throw new Tolak("IMPOR_ADA_GALAT", {

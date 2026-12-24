@@ -144,6 +144,47 @@ describe("impor_barang: a wrong base unit corrected by loading again", () => {
     expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Barang:2:F:SATUAN_DASAR_TERKUNCI"]]);
     expect(await kini("KD-4")).toEqual(["pcs", "dus 12 @110000", "pcs 1 @10000"]);
   });
+
+  // [rev 3.56] k7M-2: a stored unit that keeps an Isi meant for the old base unit would book the wrong quantity on every sale
+  const KURANG = "Satuan dasar berubah: semua satuan tersimpan harus ada di lembar Satuan & Harga";
+  const baris = (j: { rincian: unknown }) => (j.rincian as { baris: { pesan: string }[] }).baris;
+
+  it("a new base unit without a row for every stored unit is refused and nothing of the call is saved; with the dus row 1 dus takes 12 of the 120 pcs", async () => {
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("KD-5", { f: "dus" })], S("KD-5", ["dus", 1, 110000])));
+    const j = await impor([B("KD-5", { f: "pcs" }), { ...B("KD-6"), baris: 3 }], [...S("KD-5", ["pcs", 1, 10000]), { baris: 9, a: "KD-6", b: "kaleng", c: 1, d: 5000 }]);
+    expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Barang:2:F:BARIS_TIDAK_VALID"]]);
+    expect(baris(j)[0]!.pesan).toContain(`(${KURANG})`);
+    expect(await kini("KD-5")).toEqual(["dus", "dus 1 @110000"]);
+    expect(await hitungBaris(k, "barang", "kode = 'KD-6'"), "all or nothing").toBe(0);
+    expect((await impor([B("KD-5", { f: "pcs" })], S("KD-5", ["pcs", 1, 10000], ["dus", 12, 110000, YA]))).kode).toBe("OK");
+    const dus = await satuan("KD-5", "dus");
+    await isiStok(k, CV, dus.barang_id, "120", 7000);
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }] }, pada("10:00"));
+    expect(n.ok, JSON.stringify(n)).toBe(true);
+    expect(await sisaStok(k, dus.barang_id)).toBe("108.000");
+  });
+
+  it("the old base unit missing from the file is refused too, and so is a stored unit that is switched off", async () => {
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("HL-1", { f: "pcs" })], S("HL-1", ["pcs", 1, 10000], ["dus", 12, 110000])));
+    expect(galat(await impor([B("HL-1", { f: "dus" })], S("HL-1", ["dus", 1, 110000, YA])))).toEqual(["Barang:2:F:BARIS_TIDAK_VALID"]);
+    const pcs = await satuan("HL-1", "pcs");
+    await aksiOk(k, PEMILIK, CV, "simpan_barang", { versi: 1, barang: { id: pcs.barang_id }, satuan: [{ id: pcs.id, satuan: "pcs", isi: "1", aktif: false }] });
+    expect(galat(await impor([B("HL-1", { f: "dus" })], S("HL-1", ["dus", 1, 110000, YA])))).toEqual(["Barang:2:F:BARIS_TIDAK_VALID"]);
+    expect(await kini("HL-1")).toEqual(["pcs", "dus 12 @110000", "pcs 1 @10000"]);
+    // with its row the correction loads, and the unit stays switched off
+    expect((await impor([B("HL-1", { f: "dus" })], S("HL-1", ["dus", 1, 110000, YA], ["pcs", "0,25", 10000, YA]))).kode).toBe("OK");
+    expect(await satuan("HL-1", "pcs")).toMatchObject({ isi: "0.250", aktif: false });
+  });
+
+  it("an item whose base unit stays still takes a file without some stored unit (noted, not changed)", async () => {
+    await aksiOk(k, PEMILIK, CV, "impor_barang", muatan([B("HL-2", { f: "pcs" })], S("HL-2", ["pcs", 1, 10000], ["dus", 12, 110000])));
+    for (const f of ["PCS", null]) {
+      const j = await impor([B("HL-2", { f })], S("HL-2", ["pcs", 1, 10000]));
+      expect([j.kode, (j.data.laporan as { peringatan: unknown[] }).peringatan]).toEqual(["OK",
+        [{ lembar: "Satuan & Harga", baris: 2, pesan: 'Satuan "dus" barang HL-2 tidak ada di berkas; tidak diubah' }]]);
+    }
+    expect(await kini("HL-2")).toEqual(["pcs", "dus 12 @110000", "pcs 1 @10000"]);
+  });
 });
 
 // [rev 3.56] kM-5: what is stored of another store's item is not read for the answer.

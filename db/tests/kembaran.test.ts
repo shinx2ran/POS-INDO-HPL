@@ -328,7 +328,7 @@ describe("impor_barang column O (Kembaran)", () => {
       ID[kode] = (await aksiOk(k, PEMILIK, toko, "simpan_barang", baru(kode))).data.barang.id;
     }
     const n = await hitungBaris(k, "log_audit");
-    const j = await impor(PEMILIK, [B(2, "KMB-Y-P", "Toko kedua", { o: "KMB-Y" }), B(3, "KMB-Y", "CV", { f: "pcs" })]);
+    const j = await impor(PEMILIK, [B(2, "KMB-Y-P", "Toko kedua", { o: "KMB-Y" }), B(3, "KMB-Y", "CV", { f: "pcs" })], [S(4, "KMB-Y"), { ...S(5, "KMB-Y"), b: "dus", c: "10" }]);
     expect(j.kode).toBe("IMPOR_ADA_GALAT");
     expect(pesanDari(j)).toEqual(["2:O:Barang kembaran tidak valid (satuan dasar atau Boleh dijual pecahan berbeda)"]);
     expect(await hitungBaris(k, "log_audit")).toBe(n);

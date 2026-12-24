@@ -19,7 +19,8 @@
 //     the device's copy of the catalogue (bandingkanHarga) and the screen makes the owner confirm the changes before "Muat".
 //   * [rev 3.56] The Isi of a stored unit is compared too, and confirmed on its own: only then its row goes with `ubah_isi: true`
 //     (tandaiUbahIsi); the database refuses another Isi without it (ISI_SATUAN_BERUBAH). A changed Satuan dasar changes what every unit of the
-//     item means: it is listed for the same yes, and nothing extra is sent for it (the database takes it).
+//     item means: it is listed for the same yes, and nothing extra is sent for it (the database takes it). Such an item is loaded only
+//     with a good row for every stored unit (cekBarang; the database refuses it too), or a unit would keep an Isi of the old base unit.
 //   * [rev 3.56] A price is above 0. A Harga Standar of 0 is a bad row; a 0 in Tukang or Langganan (how Toqoo may write "not set") is
 //     never sent: the cell is left out as if it were empty, listed in `hargaNol`, and the owner confirms that before "Muat".
 //   * The item file holds Toqoo's IDs (column C), not the items' names in Toqoo. With the optional second file, Toqoo's Laporan Stok
@@ -474,11 +475,22 @@ export function cekBarang(
     if (daftarSat.size && !daftarSat.has(satuan!.toLowerCase())) satuanTak.set(satuan!, (satuanTak.get(satuan!) ?? 0) + 1);
   }
 
-  // ---- whole-item rule: a new item needs a unit row, and the file's order is kept
+  // ---- whole-item rules: a new item needs a unit row, and the file's order is kept
+  const simpanItem = new Map<string, BarisKatalog[]>();
+  for (const rows of Object.values(katalog)) for (const x of rows ?? []) simpanItem.set(x.kode.toLowerCase(), [...(simpanItem.get(x.kode.toLowerCase()) ?? []), x]);
   const grup: GrupItem[] = [];
   for (const e of entri) {
     if (e.contoh || !unitItem.has(e.kunci)) continue;
     const unit = satuanItem.get(e.kunci);
+    // [rev 3.56] k7M-2: another base unit changes what every stored Isi means, so every stored unit (switched off too) needs a good row,
+    // or the item is not loaded at all (as the database refuses it)
+    const simpan = [...(simpanItem.get(e.kunci) ?? [])].sort((x, y) => x.urutan - y.urutan);
+    const adaBaris = new Set((unit ?? []).map((u) => teksSatuan(u.b)));
+    if (simpan.length && teksSatuan(simpan[0]!.satuanDasar) !== dasarItem.get(e.kunci) && simpan.some((x) => !adaBaris.has(teksSatuan(x.satuan)))) {
+      tolak(LEMBAR_BARANG, e.baris, "F", `Satuan dasar berubah: semua satuan yang tersimpan (${simpan.map((x) => x.satuan).join(", ")}) harus ada dan benar di lembar Satuan & Harga`);
+      for (const u of unit ?? []) tolak(LEMBAR_HARGA, Number(u.baris), "A", `Barang "${e.kode}" tidak dimuat karena satuan dasarnya berubah dan satuan yang tersimpan tidak lengkap`, "turunan");
+      continue;
+    }
     if (!unit?.length) {
       tolak(LEMBAR_BARANG, e.baris, "A", unitSalah.has(e.kunci)
         ? "Barang tidak dimuat: tidak ada satu pun baris Satuan & Harga yang benar (lihat barisnya di lembar Satuan & Harga)"

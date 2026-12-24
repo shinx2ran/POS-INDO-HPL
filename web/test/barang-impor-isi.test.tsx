@@ -158,6 +158,36 @@ describe("a file whose Satuan dasar differs from the catalogue", () => {
   });
 });
 
+// [rev 3.56] k7M-2
+describe("a changed Satuan dasar with a bad row for a stored unit", () => {
+  const KD = (dasar: string) => barang("KD-1", { dasar });
+  const pcs = satuan("KD-1", "pcs", { standar: "10000" });
+  const kini = async (a: AdapterPalsu) => { const s = await satuanDari(a, CV, "KD-1", "dus"); return [s.satuanDasar, Number(s.isi)]; };
+
+  it("the item is left out and listed with the reason; the corrected file then loads and 1 dus is 12 pcs", async () => {
+    const u = userEvent.setup();
+    const a = await siap();
+    await unggah(u, berkasBarang([KD("dus")], [satuan("KD-1", "dus", { standar: "110000" })]));
+    await u.click(muat());
+    await screen.findByText(/Selesai:/);
+    const hasil = await unggah(u, berkasBarang([KD("pcs"), LEM], [pcs, satuan("KD-1", "dus", { isi: "12", standar: "110.000" }), kaleng()]));
+    const dilewati = await within(hasil).findByRole("table", { name: "Baris dilewati" });
+    expect(within(dilewati).getAllByRole("row").map((r) => r.textContent))
+      .toContain("Barang2FSatuan dasar berubah: semua satuan yang tersimpan (dus) harus ada dan benar di lembar Satuan & Harga");
+    expect(within(hasil).queryByText(/Satuan dasar berubah: 1/), "an item that is not loaded changes nothing").toBeNull();
+    await u.click(muat());
+    const akhir = (await screen.findByText(/Selesai:/)).parentElement!.textContent!;
+    expect(akhir).not.toContain('Satuan "dus" barang KD-1');
+    expect(muatan(a)[1]!.barang.map((r) => r.a)).toEqual(["LEM-0001"]);
+    expect(await kini(a)).toEqual(["dus", 1]);
+    const benar = await unggah(u, berkasBarang([KD("pcs")], [pcs, satuan("KD-1", "dus", { isi: "12", standar: "110000" })]));
+    await u.click(await within(benar).findByLabelText("Ya, ubah isi satuan ini"));
+    await u.click(muat());
+    await screen.findByText(/Selesai: 1 bagian dimuat\. Barang baru 0, diubah 1,/);
+    expect(await kini(a)).toEqual(["pcs", 12]);
+  });
+});
+
 describe("a price that comes back on a stored unit", () => {
   it("is listed as kosong -> price behind the tick of the changed prices; a new unit's price is not", async () => {
     const u = userEvent.setup();

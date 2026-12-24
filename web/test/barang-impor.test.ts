@@ -433,6 +433,47 @@ describe("the check: an item the device already knows in another store", () => {
   });
 });
 
+// [rev 3.56] k7M-2: a stored unit without a good row would keep an Isi meant for the old base unit
+describe("the check: a changed Satuan dasar comes with every stored unit", () => {
+  const rk = (kode: string, sat: string, isi: string, dasar: string, o: Partial<BarisKatalog> = {}): BarisKatalog => ({
+    barangId: `id-${kode}`, satuanJualId: `sj-${kode}-${sat}`, kode, nama: `Barang Katalog ${kode}`, kategori: "HPL", satuanDasar: dasar, tebalMm: null, ukuranLembar: null,
+    satuan: sat, isi, urutan: 1, aktif: true, hargaStandar: 100000, hargaTukang: null, hargaLangganan: null, stokDasar: "0", stokMinimum: null, qtyPecahanBoleh: false,
+    kodeToqoo: null, namaToqoo: null, diubahTerakhir: "2026-12-01T00:00:00.000Z", ...o,
+  });
+  const katalog: KatalogDikenal = { CV: [rk("KD-1", "dus", "1", "dus"), rk("HL-1", "pcs", "1", "pcs"), rk("HL-1", "dus", "12", "pcs", { aktif: false })], TOKO2: null };
+  const uji = (b: Isi[][], h: Isi[][], k: KatalogDikenal = katalog) => cekBarang(sheetB(...b), sheetH(...h), SEMUA, null, k);
+  const alasanDasar = (daftar: string) => `Satuan dasar berubah: semua satuan yang tersimpan (${daftar}) harus ada dan benar di lembar Satuan & Harga`;
+  const ikut = (kode: string) => `Barang "${kode}" tidak dimuat karena satuan dasarnya berubah dan satuan yang tersimpan tidak lengkap`;
+
+  it("the row of a stored unit is bad: the whole item is left out with the reason, its good row too; the other items load", () => {
+    const r = uji([barang("kd-1", { dasar: "pcs" }), barang("B-9")], [satuan("KD-1", "pcs", { standar: "10000" }), satuan("KD-1", "dus", { isi: "12", standar: "110.000" }), satuan("B-9", "lembar")]);
+    expect(r.grup.map((g) => g.kode)).toEqual(["B-9"]);
+    expect(r.masalah).toEqual([
+      { lembar: LEMBAR_BARANG, baris: 2, kolom: "F", alasan: alasanDasar("dus"), jenis: "salah" },
+      { lembar: LEMBAR_HARGA, baris: 2, kolom: "A", alasan: ikut("kd-1"), jenis: "turunan" },
+      { lembar: LEMBAR_HARGA, baris: 3, kolom: "D", alasan: "Harga Standar harus rupiah bulat: angka saja, tanpa titik, koma atau Rp", jenis: "salah" },
+    ]);
+    expect(r.dilewati).toEqual({ barang: 1, satuan: 2 });
+    expect(r.perToko).toEqual({ CV: { barang: 1, satuan: 1, harga: 1 } });
+  });
+
+  it("a stored unit is missing from the file (one that is switched off counts), or no unit row is left: the same reason names every stored unit", () => {
+    for (const h of [[satuan("HL-1", "pcs", { isi: "0,25" })], [satuan("HL-1", "dus")], []]) {
+      const r = uji([barang("HL-1", { dasar: "dus" })], h);
+      expect(r.grup).toEqual([]);
+      expect(alasan(r, LEMBAR_BARANG, 2)).toEqual([{ lembar: LEMBAR_BARANG, baris: 2, kolom: "F", alasan: alasanDasar("pcs, dus"), jenis: "salah" }]);
+    }
+  });
+
+  it("still loads with every stored unit right, when the base unit stays, for a new item, and where the device holds no catalogue", () => {
+    const lengkap = uji([barang("KD-1", { dasar: "pcs" })], [satuan("KD-1", "pcs"), satuan("KD-1", "DUS", { isi: "12" })]);
+    expect([lengkap.grup.length, lengkap.masalah]).toEqual([1, []]);
+    expect(uji([barang("HL-1", { dasar: "PCS" })], [satuan("HL-1", "pcs")])).toMatchObject({ grup: [{ kode: "HL-1" }], masalah: [] });
+    expect(uji([barang("N-1", { dasar: "pcs" })], [satuan("N-1", "pcs")])).toMatchObject({ grup: [{ kode: "N-1" }], masalah: [] });
+    expect(uji([barang("KD-1", { dasar: "pcs" })], [satuan("KD-1", "pcs")], { CV: null })).toMatchObject({ grup: [{ kode: "KD-1" }], masalah: [] });
+  });
+});
+
 describe("the file against the catalogue (bandingkanHarga)", () => {
   const rk = (kode: string, satuan: string, o: Partial<BarisKatalog> = {}): BarisKatalog => ({
     barangId: `id-${kode}`, satuanJualId: `sj-${kode}-${satuan}`, kode, nama: `Barang Katalog ${kode}`, kategori: "HPL", satuanDasar: "lembar", tebalMm: null, ukuranLembar: null,
