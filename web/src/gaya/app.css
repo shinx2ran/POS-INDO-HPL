@@ -226,6 +226,14 @@ body {
   }
 }
 
+/* [rev 3.56] While the screen lock shows (KunciLayar puts the class on <html>), print shows nothing: the lock itself is not
+   printed, and the page behind it must not be either (the browser's own print menu cannot be taken away). */
+@media print {
+  html.layar-terkunci body {
+    display: none !important;
+  }
+}
+
 /* The A4 report print (8.4). It applies only while a report prints: laporan.ts adds the class on <html> and an
    A4 @page rule around window.print() and removes both after, so the 80 mm nota print above is untouched. */
 .kepala-cetak-baris,

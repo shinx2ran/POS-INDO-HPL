@@ -134,7 +134,9 @@ describe("the screen lock", () => {
     const r = pasang(a);
     expect(await screen.findByRole("dialog", { name: "Layar terkunci" })).toBeTruthy();
     r.unmount();
-    localStorage.clear();
+    // another device (or this one, later): nothing of the lock above is on record. [rev 3.56] The screen that opened locked wrote
+    // its lock, also as this tab's own note, so both storages are emptied (kunci-tidur.test.tsx has the reload that stays locked)
+    localStorage.clear(); sessionStorage.clear();
     localStorage.setItem("pos:aktif", JSON.stringify({ uid: "uid-kasir-1", waktu: Date.now() - 60_000 }));
     pasang(a);
     await screen.findByRole("textbox", { name: "Cari barang" });

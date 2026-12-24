@@ -5,7 +5,9 @@ import { Navigate, useLocation, useNavigate } from "react-router";
 import { kwitansiUntukCetak, notaUntukCetak, type NotaCetak } from "../data/cetak.ts";
 import { PanelBayarKomisi, panelMenunggu } from "../komponen/BayarKomisi.tsx";
 import { fontMerekSiap, Kertas, KertasKwitansi, KertasRingkasan } from "../komponen/Kertas.tsx";
+import { KELAS_TERKUNCI } from "../komponen/KunciLayar.tsx";
 import { PesanInfo, Tombol } from "../komponen/umum.tsx";
+import { useLayarTerkunci } from "../komponen/useLayarTerkunci.ts";
 import { useApp } from "../konteks.tsx";
 
 /** [Builder decision] The print dialog opens by itself once per print view unless VITE_CETAK_OTOMATIS=0
@@ -28,17 +30,21 @@ export function Cetak() {
   const untuk = (useLocation().state as { untuk?: unknown } | null)?.untuk;
   const merek = cetakan?.jenis === "nota" ? cetakan.nota.toko.merek : cetakan?.jenis === "kwitansi" ? cetakan.kwitansi.toko.merek : null;
   const merekLain = cetakan?.jenis === "nota" ? (cetakan.lain?.nota.toko.merek ?? null) : null;
+  // [rev 3.56] While the screen lock shows, print gives an empty page (KunciLayar; gaya/app.css): a nota that was answered under
+  // the lock waits, and its print dialog opens by itself once the lock is gone.
+  const terkunci = useLayarTerkunci(saya?.uid ?? null);
   useEffect(() => {
-    if (!cetakan || sudahOtomatis.has(cetakan) || !cetakOtomatis()) return;
+    if (!cetakan || terkunci || sudahOtomatis.has(cetakan) || !cetakOtomatis()) return;
     let batal = false;
     // [rev 3.13] with a brand, the print waits for its font as well
     const t = setTimeout(() => void Promise.all([fontMerekSiap(merek), fontMerekSiap(merekLain)]).then(() => {
-      if (batal || sudahOtomatis.has(cetakan)) return;
+      // (the lock's own mark is looked at once more: it is on the page a moment before `terkunci` here follows)
+      if (batal || sudahOtomatis.has(cetakan) || document.documentElement.classList.contains(KELAS_TERKUNCI)) return;
       sudahOtomatis.add(cetakan);
       window.print();
     }), 300);
     return () => { batal = true; clearTimeout(t); };
-  }, [cetakan, merek, merekLain]);
+  }, [cetakan, merek, merekLain, terkunci]);
 
   const kembali = useRef<HTMLSpanElement>(null);
   // a sale answered while nobody was signed in brought the tab here; its print belongs to the one who made it, and the next user starts at the till

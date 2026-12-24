@@ -8,6 +8,7 @@ import { GalatTransport } from "../src/data/adapter.ts";
 import type { AdapterPalsu } from "../src/data/palsu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { CV, tahanDengan } from "./bantu.ts";
+import { bukaKunciLayar, kembaliKeLayar } from "./kunci-bantu.ts";
 import { ANDI, FEB, hpl, INTERIOR, keranjang, log, type M, NIK, orang, panel, pasang, pilihProyek, pilihTukang, PROYEK_NAMA, proses, proyekDi, RAHASIA, siap, tahanAksi, tanpaNik, type U } from "./tukang-bantu.tsx";
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: FEB }); pengaturanKirim.opsi = { jeda: [0, 0, 0], acak: () => 0 }; });
@@ -387,9 +388,13 @@ describe("findings 47, 57: the tax facts", () => {
     await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain("Rp 6.306"));
     vi.setSystemTime(new Date("2027-02-02T17:05:00Z"));   // 00:05 WIB, 3 Feb
     act(() => { window.dispatchEvent(new Event("focus")); });
+    // [rev 3.56] hours without a key: the screen lock is up when the cashier comes back (KunciLayar, k6K-1); the cart is as it was
+    await bukaKunciLayar(u);
+    await lihat(u);
     await waitFor(() => expect(screen.getByTestId("komisi-hitung").textContent).toContain("Rp 7.000"));
     // without any event Proses itself notices the new day
     vi.setSystemTime(new Date("2027-02-03T17:05:00Z"));
+    await kembaliKeLayar(u);                               // (the lock again; opening it is no event the till listens to)
     const baca = vi.spyOn(a, "pajakKasir");
     await proses(u);
     await waitFor(() => expect(baca).toHaveBeenCalled());

@@ -20,6 +20,7 @@ import { AdapterPalsu } from "../src/data/palsu.ts";
 import { pengaturanKirim } from "../src/komponen/kirim.ts";
 import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG, muatanTunai, satuanDari } from "./bantu.ts";
+import { kembaliKeLayar } from "./kunci-bantu.ts";
 
 const HPL = "HPL Putih Doff 0,8mm";   // opening stock 40
 const PLY = "Plywood 9 mm Meranti";
@@ -224,6 +225,9 @@ describe("the count time of a row typed on the PC", () => {
     await isi(u, HPL, "37");
     geserPc = 0;
     ke(242);
+    // [rev 3.56] the PC's clock was put right by 3 hours under the open sheet: to the screen lock that is 3 hours without a key
+    // (KunciLayar, k6K-1), so the next press shows it; the password opens it and the sheet underneath is as it was
+    await kembaliKeLayar(u);
     await isi(u, PLY, "4");
     ke(245);
     await kirim(u);

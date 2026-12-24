@@ -2,7 +2,7 @@
 // saves salinan_cetak 1 or 2 through simpan_toko and the print view follows without a reload; a stored 3 to 5 is kept
 // while ticked. The automatic print dialog opens once per saved document (cetakan), also across Cetak → Surat jalan →
 // Back. Every name here is invented.
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,7 +52,7 @@ const tokoSaya = async (a: AdapterPalsu) => (await a.siapaSaya())!.keanggotaan.f
 const kotak = () => screen.getByLabelText(/Cetak nota rangkap dua/) as HTMLInputElement;
 
 beforeEach(() => localStorage.setItem("pos:perangkat", "PC kasir"));
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); localStorage.removeItem("pos:terkunci"); document.documentElement.classList.remove("layar-terkunci"); });
 
 describe("Pengaturan nota: Cetak nota rangkap dua", () => {
   it("is off by default (one copy), shows its helper text, and ticking then saving stores 2; the print view shows Salinan 2 without a reload", async () => {
@@ -151,5 +151,38 @@ describe("the automatic print dialog opens once per cetakan", () => {
     await waitFor(() => expect(cetak).toHaveBeenCalledTimes(4));
     await new Promise((r) => setTimeout(r, 700));
     expect(cetak).toHaveBeenCalledTimes(4);
+  });
+
+  // [rev 3.56] While the screen lock shows, print gives an empty page (KunciLayar, k6K-7): a nota answered under the lock waits for it.
+  it("waits while the screen lock shows and opens by itself once the lock is gone", async () => {
+    vi.stubEnv("MODE", "production");
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    const n = await nota(a);
+    const cetak = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    localStorage.setItem("pos:terkunci", "uid-kasir-1");
+    pasang(a, n, "/surat-jalan");
+    await u.click(await screen.findByRole("button", { name: "Cetakan baru" }));
+    await screen.findAllByTestId("kertas-nota");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(cetak).not.toHaveBeenCalled();
+    act(() => { localStorage.removeItem("pos:terkunci"); window.dispatchEvent(new StorageEvent("storage", { key: "pos:terkunci", newValue: null })); });
+    await waitFor(() => expect(cetak).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(cetak).toHaveBeenCalledTimes(1);
+  });
+
+  it("never opens by itself while the page carries the lock's print mark, whatever else is known", async () => {
+    vi.stubEnv("MODE", "production");
+    const u = userEvent.setup();
+    const a = await palsuMasuk("kasir@contoh.test");
+    const n = await nota(a);
+    const cetak = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    pasang(a, n, "/surat-jalan");
+    document.documentElement.classList.add("layar-terkunci");
+    await u.click(await screen.findByRole("button", { name: "Cetakan baru" }));
+    await screen.findAllByTestId("kertas-nota");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(cetak).not.toHaveBeenCalled();
   });
 });

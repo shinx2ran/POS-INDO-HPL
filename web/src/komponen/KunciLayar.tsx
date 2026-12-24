@@ -12,16 +12,29 @@
 // The question shows only while such a sale exists (it goes when the record goes, here or in another tab) and never outlives the lock
 // it was asked on. The keyboard always has somewhere to go: when the question opens or closes the focus is put in the password box
 // (the button that had it is gone), and a key pressed while the focus is outside the card puts it there too.
-import { useCallback, useEffect, useRef, useState } from "react";
+// [rev 3.56] Time that passed unseen (re-check 5, k6K-1..8). The 5-second timer does not run while the machine sleeps or the browser
+// holds the page back, so the idle time is looked at again at every key or press and whenever the page comes back (shown again, the
+// window gets the focus): a first key or press after the idle minutes is no activity, it shows the lock and goes nowhere. The idle
+// time is this page's own count: a device clock put back does not shorten it, and an activity time from the future is not believed.
+// A lock that shows from the start is put on record like one that was set here. While the lock shows, print gives an empty page
+// (the mark KELAS_TERKUNCI on <html>; gaya/app.css), so nothing of the page behind it can be printed with the browser's own menu.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { GalatMasuk } from "../data/adapter.ts";
 import {
-  aktifTersimpan, catatTerkunciDiTab, KUNCI_LAYAR, mulaiTerkunci, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan,
+  aktifTersimpan, catatTerkunciDiTab, KUNCI_LAYAR, MASA_DEPAN_MS, mulaiTerkunci, pakaiBaruMasuk, simpanAktif, simpanTerkunci, terkunciTersimpan,
 } from "../data/kunciLayar.ts";
 import { adaRagu, dengarRagu, PESAN_KELUAR_RAGU } from "../data/ragu.ts";
 import { useApp } from "../konteks.tsx";
 import { PesanInfo, Tombol } from "./umum.tsx";
 
-const PERISTIWA = ["pointerdown", "keydown", "touchstart", "wheel"] as const;
+/** What counts as somebody being at the screen. The first two can be held back when they come too late; the others are only heard, so scrolling stays smooth. */
+const PERISTIWA_TAHAN = ["pointerdown", "keydown"] as const;
+const PERISTIWA_DENGAR = ["touchstart", "wheel"] as const;
+/** [rev 3.56] The page comes back to whoever is in front of it without a key or a press. */
+const PERISTIWA_KEMBALI = ["focus", "pageshow"] as const;
+/** [rev 3.56] On <html> exactly while the lock shows (gaya/app.css: print shows nothing then). */
+export const KELAS_TERKUNCI = "layar-terkunci";
 
 export const TEKS_TERKUNCI = "Layar terkunci";
 export const TEKS_BUKA_KUNCI = "Ketik sandi Anda untuk membuka";
@@ -31,7 +44,7 @@ export function KunciLayar() {
   const menit = Math.min(60, Math.max(1, tokoAktif?.toko.kunciLayarMenit ?? 5));
   const uid = saya?.uid ?? null;
   // [rev 3.56] locked as well when nothing can be known about this user's idle time (a storage that takes no write, or cannot be read)
-  const [terkunci, setTerkunci] = useState(() => !!uid && !pakaiBaruMasuk(uid, Date.now()) && mulaiTerkunci(uid, Date.now(), menit * 60_000));
+  const [terkunci, setTerkunci] = useState(() => !!uid && !pakaiBaruMasuk(uid, Date.now(), menit * 60_000) && mulaiTerkunci(uid, Date.now(), menit * 60_000));
   const [sandi, setSandi] = useState("");
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
@@ -46,22 +59,66 @@ export function KunciLayar() {
     if (uid) simpanTerkunci(uid);
   }, [uid]);
 
+  // [rev 3.56] A lock that shows from the start (a reload, a new tab: locked by age, or because nothing could be known) is put on
+  // record like one that was set here: in localStorage and in this tab's own note. Otherwise the next reload would decide afresh,
+  // by an idle limit the owner raised meanwhile or by a storage that takes writes again (k6K-3). Written with the same commit
+  // that draws the lock, so there is no moment in which the lock shows and a reload would not know.
+  useLayoutEffect(() => {
+    if (terkunci && uid) simpanTerkunci(uid);
+    // (at the mount only: a lock that came from another tab is followed below, and is not written back)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid]);
+
   useEffect(() => {
     if (terkunci) return;
+    const batas = menit * 60_000;
     terakhir.current = Date.now();
     let ditulis = 0;
+    let diamLalu = 0;                   // this page's own idle time at its last look at the clock
     const catat = () => {               // the activity every tab sees, written at most every 5 s
-      if (uid && terakhir.current - ditulis >= 5_000) { ditulis = terakhir.current; simpanAktif(uid, ditulis); }
+      // [rev 3.56] ... and at once when the time written last is later than this one: the clock was put back (k6K-4)
+      if (uid && (terakhir.current - ditulis >= 5_000 || ditulis > terakhir.current)) { ditulis = terakhir.current; simpanAktif(uid, ditulis); }
     };
     catat();
-    const gerak = () => { terakhir.current = Date.now(); catat(); };
-    for (const e of PERISTIWA) window.addEventListener(e, gerak, { capture: true, passive: true });
-    const t = setInterval(() => {
-      const akhir = Math.max(terakhir.current, (uid && aktifTersimpan(uid)) || 0);   // another tab's activity counts too
-      if (Date.now() - akhir >= menit * 60_000) kunci();
-    }, 5_000);
+    /** [rev 3.56] How long nobody has touched this user's screens on this device. */
+    const diam = (): number => {
+      const kini = Date.now();
+      // the clock was put back since the last look: the idle time counted so far is kept (k6K-4)
+      if (kini - terakhir.current < diamLalu) terakhir.current = kini - diamLalu;
+      diamLalu = kini - terakhir.current;
+      if (diamLalu < batas) return diamLalu;            // this page itself was touched within the minutes: nothing more to ask
+      // another tab's activity counts too; a time from the future says nothing (the clock was moved)
+      const lain = uid ? aktifTersimpan(uid) : null;
+      return lain !== null && lain <= kini + MASA_DEPAN_MS ? Math.min(diamLalu, kini - lain) : diamLalu;
+    };
+    /** Idle for the store's minutes or longer: the lock shows now, before anything else happens. True when it locked. */
+    const periksa = (): boolean => {
+      if (diam() < batas) return false;
+      flushSync(kunci);
+      return true;
+    };
+    const gerak = (e: Event) => {
+      // [rev 3.56] The timer below stands still while the machine sleeps or the browser holds the page back, so the first key or
+      // press after that comes before its next tick. It is no activity: the lock shows and the event goes nowhere (k6K-1).
+      if (periksa()) {
+        e.stopPropagation();
+        if (e.cancelable && (e.type === "keydown" || e.type === "pointerdown")) e.preventDefault();
+        return;
+      }
+      terakhir.current = Date.now();
+      diamLalu = 0;
+      catat();
+    };
+    const kembali = () => { periksa(); };
+    for (const e of PERISTIWA_TAHAN) window.addEventListener(e, gerak, { capture: true });
+    for (const e of PERISTIWA_DENGAR) window.addEventListener(e, gerak, { capture: true, passive: true });
+    for (const e of PERISTIWA_KEMBALI) window.addEventListener(e, kembali);
+    document.addEventListener("visibilitychange", kembali);
+    const t = setInterval(periksa, 5_000);
     return () => {
-      for (const e of PERISTIWA) window.removeEventListener(e, gerak, { capture: true });
+      for (const e of [...PERISTIWA_TAHAN, ...PERISTIWA_DENGAR]) window.removeEventListener(e, gerak, { capture: true });
+      for (const e of PERISTIWA_KEMBALI) window.removeEventListener(e, kembali);
+      document.removeEventListener("visibilitychange", kembali);
       clearInterval(t);
     };
   }, [terkunci, menit, kunci, uid]);
@@ -85,19 +142,34 @@ export function KunciLayar() {
   // While locked, no key reaches the screen underneath (F9 would save the cart, F8 hold it).
   useEffect(() => {
     if (!terkunci) return;
-    // typing in the lock's own field keeps its default action (the text, Enter submits the form)
     const tahan = (e: KeyboardEvent) => {
       e.stopPropagation();
-      if (e.target instanceof Node && form.current?.contains(e.target)) return;
+      // typing in the lock's own field keeps its default action (the text, Enter submits the form)
+      if (e.target === kotakSandi.current) return;
       // [rev 3.56] the focus is outside the card (on the page body, or on something of the page that took it): the keys go to the
       // password box from here on. A key that types a character is let through, so the box, which has the focus by then, gets it:
       // a cashier who starts typing the password at once loses no first letter (re-check 4, k4K-2). Every other key does nothing.
-      const huruf = e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
+      // [rev 3.56] A character typed with AltGr (which Windows reports as Ctrl+Alt) and a dead key type too (k6K-8).
+      const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey);
+      const huruf = !e.metaKey && !e.isComposing
+        && (e.key === "Dead" || (e.key.length === 1 && e.key !== " " && (altGr || (!e.ctrlKey && !e.altKey))));
+      // [rev 3.56] on a button of the card (after a press on Buka, the focus stays there): Enter, Space and Tab keep their meaning,
+      // and a character goes to the password box like one typed outside the card (k6K-6)
+      const diKartu = e.target instanceof Node && !!form.current?.contains(e.target);
+      if (diKartu && !huruf) return;
       if (!huruf) e.preventDefault();
       kotakSandi.current?.focus();
     };
     window.addEventListener("keydown", tahan, { capture: true });
     return () => window.removeEventListener("keydown", tahan, { capture: true });
+  }, [terkunci]);
+
+  // [rev 3.56] While the lock shows, the page says so to the stylesheet: print shows nothing (k6K-7).
+  useLayoutEffect(() => {
+    if (!terkunci) return;
+    const akar = document.documentElement;
+    akar.classList.add(KELAS_TERKUNCI);
+    return () => akar.classList.remove(KELAS_TERKUNCI);
   }, [terkunci]);
 
   // [rev 3.56] The question belongs to the lock it was asked on: a lock opened in any way (here, or by another tab) starts the next one plain.
@@ -117,10 +189,14 @@ export function KunciLayar() {
 
   if (!terkunci) return null;
 
+  // [rev 3.56] After a refusal the next thing typed is the password, whole: the focus goes back to the box (a press on Buka had it)
+  // and what was refused is selected, so typing replaces it (k6K-6).
+  const kePassword = () => { kotakSandi.current?.focus(); kotakSandi.current?.select(); };
+
   const buka = async (e: React.FormEvent) => {
     e.preventDefault();
     setPesan(null);
-    if (!sandi) return setPesan("Isi sandi");
+    if (!sandi) { kePassword(); return setPesan("Isi sandi"); }
     setSibuk(true);
     try {
       await adapter.bukaKunci(sandi);
@@ -131,6 +207,7 @@ export function KunciLayar() {
       setTerkunci(false);
     } catch (g) {
       setPesan(g instanceof GalatMasuk ? g.message : "Gagal membuka, coba lagi");
+      kePassword();
     } finally {
       setSibuk(false);
     }

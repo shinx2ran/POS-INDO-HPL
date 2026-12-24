@@ -483,11 +483,12 @@ describe("the paper mode of the till", () => {
   ])("a date the database refuses, %s: the refusal's text and the allowed range", async (_n, tanggal) => {
     const u = userEvent.setup();
     const a = await siap();
+    // the device's clock is a day ahead of the database's, so the device lets 2026-12-08 through
+    // ([rev 3.56] ahead from the start: a clock moved a day under an open page would bring up the screen lock; KunciLayar, k6K-1)
+    vi.setSystemTime(new Date("2026-12-08T03:00:00Z"));
     pasang(a);
     await lem(u);
     await nyalakan(u);
-    // the device's clock is a day ahead of the database's, so the device lets 2026-12-08 through
-    vi.setSystemTime(new Date("2026-12-08T03:00:00Z"));
     await isiKertas(u, "PK-8", tanggal);
     await simpanKertas(u);
     await setujui(u);

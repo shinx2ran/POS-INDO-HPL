@@ -14,6 +14,7 @@ import { PenyediaApp } from "../src/konteks.tsx";
 import { CV, SEKARANG } from "./bantu.ts";
 
 const U = "uid-kasir-1";
+const BATAS = 5 * 60_000;   // the idle minutes the direct calls below go by
 const pasang = (a: AdapterPalsu) => render(<MemoryRouter initialEntries={["/kasir"]}>
   <PenyediaApp adapter={a} penyimpan={new PenyimpanMemori()} projek="uji"><App /></PenyediaApp></MemoryRouter>);
 async function siapkan(masuk = true) {
@@ -130,7 +131,7 @@ describe("screen lock: this tab's own note of the lock", () => {
     });
     tab(U);
     await waitFor(() => expect(adaKunci()).not.toBeNull());
-    expect(sessionStorage.getItem("pos:terkunci")).toBe(U);
+    expect(JSON.parse(sessionStorage.getItem("pos:terkunci")!)).toMatchObject({ uid: U });   // [rev 3.56] with the time it was written
     tab(null);
     await waitFor(() => expect(adaKunci()).toBeNull());
     expect(sessionStorage.getItem("pos:terkunci")).toBeNull();
@@ -140,13 +141,13 @@ describe("screen lock: this tab's own note of the lock", () => {
   });
 
   it("a fresh sign-in with the password clears the tab's own note of that user, and leaves another user's", () => {
-    sessionStorage.setItem("pos:terkunci", U);
-    tandaiBaruMasuk(true);
-    expect(pakaiBaruMasuk(U, 1_000)).toBe(true);
+    sessionStorage.setItem("pos:terkunci", U);     // (as the released version wrote it: the uid alone)
+    tandaiBaruMasuk(true, 900);
+    expect(pakaiBaruMasuk(U, 1_000, BATAS)).toBe(true);
     expect(sessionStorage.getItem("pos:terkunci")).toBeNull();
     sessionStorage.setItem("pos:terkunci", "uid-lain"); localStorage.setItem("pos:terkunci", "uid-lain");
-    tandaiBaruMasuk(true);
-    expect(pakaiBaruMasuk(U, 2_000)).toBe(true);
+    tandaiBaruMasuk(true, 1_900);
+    expect(pakaiBaruMasuk(U, 2_000, BATAS)).toBe(true);
     expect([sessionStorage.getItem("pos:terkunci"), localStorage.getItem("pos:terkunci")]).toEqual(["uid-lain", "uid-lain"]);
   });
 });
@@ -154,23 +155,26 @@ describe("screen lock: this tab's own note of the lock", () => {
 describe("screen lock: the mark of a fresh sign-in", () => {
   it("is used once: the next reload goes by what is on record", () => {
     localStorage.setItem("pos:terkunci", U);
-    tandaiBaruMasuk(true);
-    expect(pakaiBaruMasuk(U, 1_000)).toBe(true);
+    tandaiBaruMasuk(true, 900);
+    expect(pakaiBaruMasuk(U, 1_000, BATAS)).toBe(true);
     expect(localStorage.getItem("pos:terkunci")).toBeNull();
     localStorage.setItem("pos:terkunci", U);
-    expect(pakaiBaruMasuk(U, 2_000)).toBe(false);
+    expect(pakaiBaruMasuk(U, 2_000, BATAS)).toBe(false);
     expect(localStorage.getItem("pos:terkunci")).toBe(U);
   });
   it("a mark that cannot be taken away opens nothing (it would open every reload)", () => {
     localStorage.setItem("pos:terkunci", U);
-    sessionStorage.setItem("pos:baru-masuk", "1");
+    sessionStorage.setItem("pos:baru-masuk", JSON.stringify({ waktu: 900 }));
     const asli = Storage.prototype.removeItem;
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, k: string) {
       if (this === sessionStorage) return;        // the browser keeps it
       asli.call(this, k);
     });
-    expect(pakaiBaruMasuk(U, 1_000)).toBe(false);
+    expect(pakaiBaruMasuk(U, 1_000, BATAS)).toBe(false);
     expect(localStorage.getItem("pos:terkunci")).toBe(U);
+    // control: the same mark, taken away as asked, opens it
+    vi.restoreAllMocks();
+    expect(pakaiBaruMasuk(U, 1_000, BATAS)).toBe(true);
   });
   it("a session storage that throws: the sign-in of this page still counts once, and nothing breaks", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage) { if (this === sessionStorage) throw new DOMException("no", "SecurityError"); });
@@ -179,11 +183,11 @@ describe("screen lock: the mark of a fresh sign-in", () => {
       if (this === sessionStorage) throw new DOMException("no", "SecurityError");
       return asli.call(this, k);
     });
-    expect(pakaiBaruMasuk(U, 1_000)).toBe(false);  // nobody signed in on this page
-    tandaiBaruMasuk(true);
-    expect(pakaiBaruMasuk(U, 2_000)).toBe(true);
-    expect(pakaiBaruMasuk(U, 3_000)).toBe(false);
-    tandaiBaruMasuk(true); tandaiBaruMasuk(false); // the password was wrong
-    expect(pakaiBaruMasuk(U, 4_000)).toBe(false);
+    expect(pakaiBaruMasuk(U, 1_000, BATAS)).toBe(false);  // nobody signed in on this page
+    tandaiBaruMasuk(true, 1_500);
+    expect(pakaiBaruMasuk(U, 2_000, BATAS)).toBe(true);
+    expect(pakaiBaruMasuk(U, 3_000, BATAS)).toBe(false);
+    tandaiBaruMasuk(true, 3_500); tandaiBaruMasuk(false); // the password was wrong
+    expect(pakaiBaruMasuk(U, 4_000, BATAS)).toBe(false);
   });
 });
