@@ -4,6 +4,7 @@
 // neither (an older page) its time is the call's. Both are kept inside [the count's start - 5 minutes, the call], a moved
 // row is waktu_disesuaikan, and a press more than 2 minutes away from the call (waktu_kirim_pc) marks the umur_ms rows.
 // A row may be up to 7 days old; one at that limit, or one the page says it cannot date (waktu_ragu), is marked too.
+// A marked row sent again untouched (its diketik_pada) stays marked.
 // Every name and figure is invented.
 import { MUATAN, UMUR_HITUNG_PC_MAKS_MS } from "@pos/kontrak";
 import type pg from "pg";
@@ -302,5 +303,73 @@ describe("a draft sent days after it was typed, and a PC clock corrected in betw
     const t = (await bacaView(k, "VTinjauOpname", "stok_opname_id = $1", [op])).find((x) => x.barang_id === BRG.trip)!;
     expect(t).toMatchObject({ qty_hitung: "15.000", qty_sistem_saat_itu: "17.000", selisih: "-2.000", terjual_di_antara: "3.000", waktu_disesuaikan: false });
     expect(iso(t.waktu_acuan as string)).toBe(WIB("13:00", "2027-01-06"));
+  });
+});
+
+describe("the mark 'time uncertain' outlasts the next sends of the sheet (O6-1)", () => {
+  const TGL = "2027-01-06";
+  afterEach(bersihkan);
+  /** A PC call at `jam`, pressed at that moment (or `tekan`), stating the count it replaces when given. */
+  const kirimSaat = async (op: string, rows: unknown[], jam: string, sebelum?: Record<string, string | null>, tekan = jam): Promise<string> => {
+    const j = await aksi(k, KASIR, CV, "kirim_hitung_pc", { versi: 1, stok_opname_id: op, baris: rows, waktu_kirim_pc: WIB(tekan, TGL),
+      ...(sebelum ? { berlaku_sebelum: sebelum } : {}) }, pada(jam, TGL));
+    expect(j.ok, JSON.stringify(j)).toBe(true);
+    return j.data.tautan_hitung_id as string;
+  };
+  /** [time, marked] per row of a call */
+  const isi = async (t: string) => (await terima(t)).map((x) => [iso(x.ketik), x.ragu]);
+  const jam = (t: string) => WIB(t, TGL);
+
+  it("7 counted at 13:00 but dated 10:00 by a slow PC clock, only the other item corrected at 13:20 and at 13:30: still 10:00 and still marked in the review", async () => {
+    const a = await barang("10"), b = await barang("5");
+    const op = await mulaiOk(k, CV, { area: ["R1"] }, pada("09:00", TGL));
+    await jual(a, "3", "11:00", TGL);
+    const satu = await kirimSaat(op, [baris(a, "7", { umur_ms: 185 * MENIT, waktu_ragu: true }), baris(b, "4", { umur_ms: 0 })], "13:05", { R1: null });
+    expect(await isi(satu)).toEqual([[jam("10:00"), true], [jam("13:05"), false]]);
+    const dua = await kirimSaat(op, [baris(a, "7", { diketik_pada: (await terima(satu))[0]!.ketik }), baris(b, "6", { umur_ms: 0 })], "13:20", { R1: satu });
+    expect(await isi(dua)).toEqual([[jam("10:00"), true], [jam("13:20"), false]]);
+    // a third send, the note of the marked row written: a note is not a count
+    const tiga = await kirimSaat(op, [baris(a, "7", { diketik_pada: (await terima(dua))[0]!.ketik, catatan: "rak bawah" }), baris(b, "5", { umur_ms: 0 })], "13:30", { R1: dua });
+    expect(await isi(tiga)).toEqual([[jam("10:00"), true], [jam("13:30"), false]]);
+    expect((await tutup(k, CV, op, pada("13:40", TGL))).ok).toBe(true);
+    const t = await bacaView(k, "VTinjauOpname", "stok_opname_id = $1", [op]);
+    expect([a, b].map((x) => t.find((y) => y.barang_id === x.id)!).map((x) => [iso(x.waktu_acuan as string), x.selisih, x.waktu_disesuaikan]))
+      .toEqual([[jam("10:00"), "-3.000", true], [jam("13:30"), "0.000", false]]);
+  });
+
+  it("whatever marked it (a late resend, a time before the count's start, a phone with a wrong clock), and also when the time comes back in whole milliseconds", async () => {
+    const a = await barang("10"), b = await barang("5"), c = await barang("5");
+    const op = await mulaiOk(k, CV, { area: ["R1", "R2"] }, { waktu: jam("14:00").replace(".000Z", ".123456Z") });
+    const satu = await kirimSaat(op, [baris(a, "10", { umur_ms: MENIT }), baris(b, "5", { diketik_pada: jam("13:00") }), baris(c, "5", { diketik_pada: jam("14:10") })], "14:30", undefined, "14:20");
+    const lama = await terima(satu);
+    expect(lama.map((x) => [x.ketik, x.ragu])).toEqual([[jam("14:29").replace(".000Z", ".000000Z"), true], [jam("13:55").replace(".000Z", ".123456Z"), true], [jam("14:10").replace(".000Z", ".000000Z"), false]]);
+    const lagi = (potong: (t: string) => string) => [a, b, c].map((x, i) => baris(x, i === 0 ? "10" : "5", { diketik_pada: potong(lama[i]!.ketik) }));
+    expect((await isi(await kirimSaat(op, lagi((t) => t), "14:40"))).map((x) => x[1])).toEqual([true, true, false]);
+    const l = await buatTautanOk(k, CV, op, { area: ["R2"] }, pada("14:41", TGL));
+    // the phone's clock is 10 minutes behind: every row is marked; one time has microseconds
+    const r = await aksi(k, `tautan:${l}`, CV, "kirim_hitung", { versi: 1, tautan_hitung_id: l, perangkat_hash: "a".repeat(64), waktu_kirim_ponsel: jam("14:50"),
+      baris: [{ barang_id: a.id, satuan_jual_id: a.sj, qty: "1", area: "R2", diketik_pada: jam("14:45").replace(".000Z", ".123456Z") }] }, { jalur: "T", ...pada("15:00", TGL) });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const ponsel = (await terima(l))[0]!;
+    expect([ponsel.ketik.slice(-7), ponsel.ragu]).toEqual(["123456Z", true]);
+    const t = await kirimSaat(op, [{ ...baris(a, "1", { diketik_pada: ponsel.ketik.replace(/456Z$/, "Z") }), area: "R2" }], "15:10", { R2: l });
+    expect((await isi(t)).map((x) => x[1])).toEqual([true]);
+  });
+
+  it("only that row: a changed quantity (typed now, even when it lands on the same instant), another item, unit, area or time, and a row without a time are not marked", async () => {
+    const a = await barang("10"), b = await barang("5");
+    const op = await mulaiOk(k, CV, { area: ["R1", "R2"] }, pada("16:00", TGL));
+    const trip = (sj: string, w: object) => ({ barang_id: BRG.trip, satuan_jual_id: sj, qty: "1", area: "R1", ...w });
+    const w = { diketik_pada: jam("16:10") };
+    const awal = [baris(a, "10", { ...w, waktu_ragu: true }), trip(SJ.trip_lembar, { ...w, waktu_ragu: true })];
+    const coba = async (rows: unknown[], tiba: string) => {
+      const satu = await kirimSaat(op, awal, "16:20");
+      expect(await isi(satu)).toEqual([[jam("16:10"), true], [jam("16:10"), true]]);
+      return isi(await kirimSaat(op, rows, tiba));
+    };
+    expect(await coba([baris(a, "9", { umur_ms: 20 * MENIT }), trip(SJ.trip_lembar, w)], "16:30")).toEqual([[jam("16:10"), false], [jam("16:10"), true]]);
+    expect(await coba([baris(b, "5", w), trip(SJ.trip_ikat, w), { ...baris(a, "10", w), area: "R2" }, baris(a, "10")], "16:31"))
+      .toEqual([[jam("16:10"), false], [jam("16:10"), false], [jam("16:10"), false], [jam("16:31"), false]]);
+    expect(await coba([baris(a, "10", { diketik_pada: jam("16:10").replace(".000Z", ".001Z") })], "16:32")).toEqual([[jam("16:10").replace(".000Z", ".001Z"), false]]);
   });
 });

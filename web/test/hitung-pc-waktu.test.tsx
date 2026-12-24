@@ -214,6 +214,34 @@ describe("the count time of a row typed on the PC", () => {
     expect(await within(baris).findByText(WAKTU_PC)).toBeTruthy();
   });
 
+  it("a row marked by the first send stays marked when only another item is corrected and the sheet is sent again (O6-1)", async () => {
+    const { a, id } = await dunia();
+    const u = userEvent.setup();
+    geserPc = -180 * MENIT;
+    ke(240);
+    await lembar(a, id);
+    await isi(u, HPL, "37");
+    geserPc = 0;
+    ke(242);
+    await isi(u, PLY, "4");
+    ke(245);
+    await kirim(u);
+    await screen.findByText(/Hitungan area Gudang terkirim/);
+    ke(260);
+    await lembar(a, id);
+    await waitFor(() => expect(nilai(HPL)).toBe("37"));
+    await isi(u, PLY, "5");
+    await kirim(u);
+    await waitFor(() => expect(muatan(a)).toHaveLength(2));
+    expect(muatan(a)[1]!.baris[0]).toMatchObject({ qty: "37", diketik_pada: pada(60) });
+    await masuk(a, "pemilik");
+    const t = await a.tinjauOpname(CV, id);
+    expect(["HPL-0001", "PLY-0009"].map((k) => t.find((r) => r.kode === k)!).map((r) => [r.waktuAcuan, r.waktuDisesuaikan])).toEqual([[pada(60), true], [pada(260), false]]);
+    tampil(a, `/opname/${id}`);
+    const baris = (await within(await screen.findByRole("region", { name: "Hasil hitungan" })).findByText("HPL-0001")).closest("tr")!;
+    expect(await within(baris).findByText(WAKTU_PC)).toBeTruthy();
+  });
+
   it("the same after the page was loaded again: no monotonic clock to compare with, judged by the wall clock alone", async () => {
     const { a, id } = await dunia();
     const u = userEvent.setup();

@@ -490,6 +490,10 @@ END $$;
 -- boolean per row, absent or null = false; another type MUATAN_TIDAK_VALID {kolom: 'baris[i].waktu_ragu'}): the PC's clock
 -- was corrected between the row's last edit and the press, so umur_ms is off by that correction: the count time is computed
 -- as above and that row alone is waktu_disesuaikan.
+-- [rev 3.56] The mark is kept: a row whose diketik_pada is the count time of a waktu_disesuaikan row of the count this call replaces
+-- (the area's rows of _baris_hitung_berlaku before the call; same area, item and unit) is waktu_disesuaikan again, whatever marked it
+-- first. Compared in whole milliseconds, so a client that drops the microseconds keeps the mark too. A row typed anew states umur_ms
+-- (or nothing), never diketik_pada: this rule does not mark it.
 CREATE OR REPLACE FUNCTION _aksi_kirim_hitung_pc(ctx jsonb, m jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -613,7 +617,7 @@ BEGIN
          CASE WHEN jsonb_typeof(e.v -> 'catatan') = 'string' THEN nullif(btrim(e.v ->> 'catatan'), '') END, v_waktu,
          greatest(least(w.hitung, v_waktu), v_bawah), v_waktu, s.isi, e.i::int, v_pid, q.qty, q.qty * s.isi, s.satuan,
          ((w.umur IS NOT NULL AND (v_ragu OR w.umur = v_umur_maks)) OR coalesce((e.v ->> 'waktu_ragu')::boolean, false)
-          OR w.hitung > v_waktu OR w.hitung < v_bawah)
+          OR g.barang_id IS NOT NULL OR w.hitung > v_waktu OR w.hitung < v_bawah)
     FROM jsonb_array_elements(m -> 'baris') WITH ORDINALITY e(v, i)
     JOIN barang b ON b.id = (e.v ->> 'barang_id')::uuid AND b.toko_id = v_toko
     JOIN satuan_jual s ON s.barang_id = b.id
@@ -622,6 +626,11 @@ BEGIN
     CROSS JOIN LATERAL (SELECT (e.v ->> 'qty')::numeric AS qty) q
     CROSS JOIN LATERAL (SELECT u.umur, coalesce((e.v ->> 'diketik_pada')::timestamptz, v_waktu - u.umur * interval '1 millisecond', v_waktu) AS hitung
                           FROM (SELECT (e.v ->> 'umur_ms')::numeric::int AS umur) u) w
+    -- [rev 3.56] the marked rows of the count this call replaces (this call's link is not used yet, so it is not among them)
+    LEFT JOIN (SELECT DISTINCT r.area, r.barang_id, r.satuan_jual_id, date_trunc('milliseconds', r.diketik_pada) AS ketik
+                 FROM _baris_hitung_berlaku(v_opname) r WHERE r.waktu_disesuaikan) g
+           ON g.area = btrim(e.v ->> 'area') AND g.barang_id = b.id AND g.satuan_jual_id = s.id
+          AND g.ketik = date_trunc('milliseconds', (e.v ->> 'diketik_pada')::timestamptz)
    ORDER BY e.i;
   GET DIAGNOSTICS v_jumlah = ROW_COUNT;
   IF v_jumlah <> v_n THEN
