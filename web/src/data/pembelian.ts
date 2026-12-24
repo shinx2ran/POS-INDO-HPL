@@ -29,7 +29,7 @@ export interface FakturForm {
   dpp: number;
   ppn: number;
   npwp: string;
-  /** [rev 3.56] the user typed this figure: it no longer follows the purchase's lines (ikutHitungan); never sent */
+  /** [rev 3.56] the user changed this box, also to an unreadable text: the figure no longer follows the purchase's lines (ikutHitungan); never sent */
   dppDiketik?: boolean;
   ppnDiketik?: boolean;
 }
@@ -49,8 +49,8 @@ export interface FormBeli {
   baris: BarisFormBeli[];
   faktur: FakturForm | null;
   kasTunai: { mutasiUangId: string; jumlah: number }[];
-  /** [rev 3.56] `diketik`: the user typed the amount (ikutHitungan); never sent */
-  bayar: { tempat: "laci" | "rekening"; jumlah: number; referensi: string; diketik?: boolean } | null;
+  /** [rev 3.56] `diketik`: the user changed the box, also to an unreadable text (ikutHitungan); `takTerbaca`: it holds such a text now; never sent */
+  bayar: { tempat: "laci" | "rekening"; jumlah: number; referensi: string; diketik?: boolean; takTerbaca?: boolean } | null;
   catatan: string;
   /** [rev 3.50] (decision 358) the approved purchase order this purchase realises; absent or null = none */
   poId?: string | null;
@@ -96,8 +96,9 @@ export function pratinjauPembelian(pajak: readonly PengaturanPajakBaris[], f: Pi
 }
 
 /**
- * [rev 3.56] The figures the app filled in follow the lines until the user types their own: the amount paid now is the current total, the
- * faktur's DPP and PPN are the current preview's. 0 while the lines cannot be computed. A figure the user typed is kept.
+ * [rev 3.56] The figures the app filled in follow the lines until the user changes the box in any way: the amount paid now is the current
+ * total, the faktur's DPP and PPN are the current preview's. 0 while the lines cannot be computed. A figure the user typed is kept; for an
+ * unreadable text the figure stands still, so that the text stays in its box (InputUang) and holds the save back.
  */
 export function ikutHitungan(f: FormBeli, pratinjau: Pratinjau | null): FormBeli {
   const h = pratinjau?.ok ? pratinjau.hasil : null;

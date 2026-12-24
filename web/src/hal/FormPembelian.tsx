@@ -20,7 +20,7 @@ import { cari as cariBarang } from "@pos/cari";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import type { BarisKatalog, KasPembelianTunai, PembelianDetail, PengaturanPajakBaris, Supplier } from "../data/jenis.ts";
-import { kunciBaru } from "../data/kirim.ts";
+import { jawabanLokal, kunciBaru } from "../data/kirim.ts";
 import { type FormBeli, formDariPembelian, ikutHitungan, muatanPembelian, pratinjauPembelian } from "../data/pembelian.ts";
 import { type BedaPo, bedaPo, formDariPo, LABEL_BEDA, LABEL_STATUS_PO, type PoDetail } from "../data/po.ts";
 import { qtyMasukan, qtyTampil, rupiah, tanggalWib } from "../data/waktu.ts";
@@ -30,7 +30,7 @@ import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTer
 import { type HasilTulis, niatTersimpan, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { KotakQty } from "../komponen/KotakQty.tsx";
-import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { adaUangSalah, fokusUangSalah, InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 const formKosong = (hari: string): FormBeli => ({
@@ -239,6 +239,14 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
   }, [hasilCari, cocok, teksCari, tokoJual, toko, versiKat]);
 
   const ubah = (p: Partial<FormBeli>) => { setF((x) => ({ ...x, ...p })); setTolak(null); };
+  /** [rev 3.56] The user changed DPP or PPN of the faktur, readable or not: that figure stops following the lines, as it is shown now. A readable
+   *  text was already taken by IsianFaktur's `ubah`; this is for the text it does not hand up. */
+  const ketikFaktur = (idKotak: string) => {
+    const k = idKotak === "dpp-faktur" ? "dpp" : idKotak === "ppn-faktur" ? "ppn" : null;
+    const kini = fKini.faktur;
+    if (!k || !kini) return;
+    setF((x) => (x.faktur && !x.faktur[`${k}Diketik`] ? { ...x, faktur: { ...x.faktur, [k]: kini[k], [`${k}Diketik`]: true } } : x));
+  };
   const pilihSupplier = (idS: string) => {
     const s = supplier.find((x) => x.id === idS);
     ubah({ supplierId: idS, supplierPkp: null, hargaTermasukPpn: s?.hargaTermasukPpn ?? false, faktur: null });
@@ -356,6 +364,12 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
     if (!pratinjau?.ok) return setPesan("Periksa baris yang salah");
     if (lama && !alasan.trim()) return setPesan("Alasan koreksi wajib diisi");
     const diketahui = sup.pkp !== null;
+    // [rev 3.56] an unreadable amount is refused before the owner is asked: the approval keeps the payload it was opened with, so an amount
+    // corrected behind the dialog would not be the one approved and saved (without an approval useKirim refuses the send itself)
+    if ((lama || perluSetuju) && adaUangSalah()) {
+      fokusUangSalah();
+      return setTolak(jawabanLokal(lama ? "koreksi_pembelian" : "simpan_pembelian", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+    }
     if (lama) {
       const pengganti = muatanPembelian(fKini, total, { supplierPkpDiketahui: diketahui, dokumenLain, pengganti: true });
       setMinta({ jenis: "koreksi_pembelian", rincian: { pengganti }, muatan: { versi: 1, pembelian_id: lama.id, alasan: alasan.trim(), pengganti } });
@@ -517,7 +531,7 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Faktur pajak sudah diterima" checked={f.faktur !== null}
               // [rev 3.56] DPP and PPN follow the lines until typed (ikutHitungan); the NPWP is only what is typed from the faktur (decision 332)
               onChange={(e) => ubah({ faktur: e.target.checked ? { nomor: "", tanggal: f.tanggalNota, dpp: 0, ppn: 0, npwp: "" } : null })} />Faktur pajak masukan sudah diterima (bisa dicatat nanti)</label>
-            {fKini.faktur ? <IsianFaktur nilai={fKini.faktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /> : null}
+            {fKini.faktur ? <div onChange={(e) => ketikFaktur((e.target as HTMLElement).id)}><IsianFaktur nilai={fKini.faktur} ubah={(n, bidang) => ubah({ faktur: { ...n, ...(bidang === "dpp" ? { dppDiketik: true } : {}), ...(bidang === "ppn" ? { ppnDiketik: true } : {}) } })} /></div> : null}
           </section>
         ) : null}
 
@@ -527,12 +541,14 @@ function FormPembelian({ lama, poAwal }: { lama: PembelianDetail | null; poAwal:
               <label className="flex flex-col text-sm">Bayar sekarang
                 <select aria-label="Bayar sekarang" className="rounded border px-2 py-1" value={f.bayar?.tempat ?? ""}
                   onChange={(e) => ubah({ bayar: e.target.value ? { tempat: e.target.value as "laci" | "rekening", jumlah: f.bayar?.jumlah ?? 0, referensi: f.bayar?.referensi ?? "",
-                    diketik: !!f.bayar?.diketik && f.bayar.jumlah > 0 } : null })}>
+                    // an emptied box gets the total again; a typed amount and an unreadable text stay
+                    diketik: !!f.bayar?.diketik && (f.bayar.jumlah > 0 || !!f.bayar.takTerbaca), takTerbaca: !!f.bayar?.takTerbaca } : null })}>
                   <option value="">Tidak</option>{admin && !(beku && f.bayar?.tempat === "laci") ? null : <option value="laci">Dari laci kasir</option>}<option value="rekening">Dari rekening bank</option>
                 </select>
               </label>
               {f.bayar ? <>
-                <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={fKini.bayar!.jumlah} ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n, diketik: true } })} />
+                <InputUang id="jumlah-bayar-beli" label="Jumlah dibayar" nilai={fKini.bayar!.jumlah} ketik={(terbaca) => ubah({ bayar: { ...fKini.bayar!, diketik: true, takTerbaca: !terbaca } })}
+                  ubah={(n) => ubah({ bayar: { ...f.bayar!, jumlah: n, diketik: true, takTerbaca: false } })} />
                 <label className="flex flex-col text-sm">Referensi<input aria-label="Referensi bayar" maxLength={100} className="rounded border px-2 py-1" value={f.bayar.referensi} onChange={(e) => ubah({ bayar: { ...f.bayar!, referensi: e.target.value } })} /></label>
               </> : null}
             </div>

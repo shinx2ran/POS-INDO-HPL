@@ -14,6 +14,7 @@
 import type { Aksi, DataBayarSupplier, Jawaban } from "@pos/kontrak";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PembayaranSupplierBaris, SaldoSupplier, TagihanSupplier } from "../data/jenis.ts";
+import { jawabanLokal } from "../data/kirim.ts";
 import { labelTempat } from "../data/label-laporan.ts";
 import { dokTagihan, usulTarik } from "../data/pembelian.ts";
 import { bidangTanggal, saring } from "../data/saring.ts";
@@ -24,7 +25,7 @@ import { BelumTercatat, type UntukTolak, untukTolak } from "../komponen/BelumTer
 import { type HasilTulis, useNiat } from "../komponen/niat.ts";
 import { DialogPersetujuan } from "../komponen/Persetujuan.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
-import { InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
+import { adaUangSalah, fokusUangSalah, InputUang, Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
 import { useApp } from "../konteks.tsx";
 
 export function HalUtangSupplier() {
@@ -193,6 +194,8 @@ function IsiUtang() {
       const pid = String(niat.tertahan("batal")?.muatan.persetujuan_id ?? "");
       const dipindah = ((jawaban.rincian?.tagihan ?? []) as { id: string; dipindah_ke: string[] }[]);
       const s = await baca(() => adapter.tagihanSupplierSemua(toko, b.p.supplierId));
+      // [rev 3.56] another supplier was opened while the bills were being read: this form does not belong under that supplier's heading
+      if (b.p.supplierId !== dipilih.current) return;
       const semua = s.ok ? s.nilai : tagihan;
       if (!s.ok) setPesan(s.pesan);
       setBatal({ ...b, tahap: "tarik", pid, tarik: usulTarik(b.p, dipindah, semua), semua });
@@ -223,6 +226,11 @@ function IsiUtang() {
     setHasil(null);
     if (jumlah <= 0) return setPesan("Isi jumlah yang dibayar pada tagihan");
     const m = { versi: 1, supplier_id: pilih, tempat: tempatBayarBaru(tempat, admin), jumlah, referensi: referensi.trim() || null, catatan: catatan.trim() || null, alokasi, kredit: null };
+    // [rev 3.56] an unreadable amount is refused before the owner is asked (the same rule as Pembelian baru)
+    if (senior && adaUangSalah()) {
+      fokusUangSalah();
+      return setTolak(jawabanLokal("bayar_supplier", "", "MUATAN_TIDAK_VALID", { kolom: "uang", lokal: true }));
+    }
     if (senior) { const { versi: _v, ...r } = m; setMinta(r); return; }
     void kirimBayar("bayar", m, salinan(`Pembayaran ${rupiah(jumlah)}`, {}));
   };

@@ -2,7 +2,7 @@
 // (no cost shown), the owner enters a purchase with PPN and pays it off, a kasir_senior buys with the
 // owner's PIN at the till, the owner reverses a payment whose money has moved (tarik), and the Supplier
 // import shows the database's row errors. Every name and number is invented.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -939,6 +939,66 @@ describe("[rev 3.56] Utang supplier shows only the chosen supplier's bills and p
     expect(screen.getByTestId("sisa-INV-BGN-462")).toBeTruthy();
   });
 
+  it("the tarik form of a payment is not opened under another supplier, opened while the bills were being read", async () => {
+    const u = userEvent.setup();
+    const a = await duaSupplier();
+    const asliAksi = a.aksiSekali.bind(a);
+    vi.spyOn(a, "aksiSekali").mockImplementation(async (ak, toko, kunci, muatan) => {
+      if (ak !== "batalkan_pembayaran_supplier") return asliAksi(ak, toko, kunci, muatan);
+      return { ok: false, kode: "PEMBAYARAN_SUDAH_DIPINDAH", pesan: "", aksi: ak, kunci, ulangan: false, ref_galat: null, data: null, rincian: { tagihan: [] }, peringatan: [] };
+    });
+    const asli = a.tagihanSupplierSemua.bind(a);
+    let lepas!: () => void;
+    const tahan = new Promise<void>((r) => { lepas = r; });
+    let mulai = false;
+    let terjawab = false;
+    vi.spyOn(a, "tagihanSupplierSemua").mockImplementation(async (t: string, s: string) => {
+      const h = await asli(t, s);
+      mulai = true;
+      await tahan;
+      terjawab = true;
+      return h;
+    });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    await u.click(await within(await screen.findByRole("table", { name: "Pembayaran supplier" })).findByRole("button", { name: "Batalkan" }));
+    await u.type(screen.getByLabelText("Alasan batal pembayaran"), "salah transfer");
+    await u.click(screen.getByRole("button", { name: "Batalkan pembayaran" }));
+    await setujuiPemilik(u);
+    await waitFor(() => expect(mulai).toBe(true));
+    const buka = screen.getByRole("button", { name: "Buka Toko Contoh Bangunan" }) as HTMLButtonElement;
+    await waitFor(() => expect(buka.disabled).toBe(false));
+    await u.click(buka);
+    await screen.findByTestId("sisa-INV-BGN-462");
+    await act(async () => { lepas(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(terjawab).toBe(true);
+    expect(judul()).toBe("Tagihan Toko Contoh Bangunan");
+    expect(screen.queryByRole("region", { name: "Tarik pembayaran" })).toBeNull();
+    expect(screen.queryByText(/PEMBAYARAN_SUDAH_DIPINDAH/)).toBeNull();
+  });
+
+  it("a senior's unreadable amount is refused before the owner is asked: what is approved is what the box says", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/utang", async (x) => {
+      await beliTempo(x, "INV-LAM-463");
+      x.aturPembelianOlehSenior(CV, true);
+      await x.keluar();
+      await x.masuk("senior@contoh.test", "sandi123");
+    });
+    await u.click(await screen.findByRole("button", { name: "Buka PT Contoh Laminasi" }));
+    const kotak = (await screen.findByLabelText("Bayar INV-LAM-463")) as HTMLInputElement;
+    await u.type(kotak, "100000x");
+    expect(kotak.value).toBe("100.000x");
+    await u.click(screen.getByRole("button", { name: /^Minta persetujuan & bayar/ }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    await u.clear(kotak);
+    await u.type(kotak, "50000");
+    await u.click(screen.getByRole("button", { name: /^Minta persetujuan & bayar/ }));
+    await setujuiPemilik(u);
+    await screen.findByText(/Pembayaran Rp 50\.000 tercatat/);
+    expect(log(a, "bayar_supplier").map((x) => x.muatan.jumlah)).toEqual([50_000]);
+  });
+
   it("the approval of a payment's cancellation names the supplier", async () => {
     const u = userEvent.setup();
     await duaSupplier();
@@ -1059,6 +1119,117 @@ describe("[rev 3.56] Pembelian baru: the figures the app filled in follow the li
   });
 });
 
+/** Everything in the box replaced in one go. */
+async function tempel(u: U, label: string, teks: string) {
+  const k = screen.getByLabelText(label) as HTMLInputElement;
+  await u.click(k);
+  k.setSelectionRange(0, k.value.length);
+  await u.paste(teks);
+  await u.tab();
+}
+const merah = (label: string) => screen.getByLabelText(label).getAttribute("aria-invalid") === "true";
+const jumlahSimpan = (a: AdapterPalsu, aksi: string) => a.log.filter((x) => x.aksi === aksi).length;
+
+describe("[rev 3.56] Pembelian baru: an unreadable amount is never replaced by the app's own figure", () => {
+  for (const teks of ["500rb", "500.000,50"]) it(`'Jumlah dibayar' pasted as ${teks} stays red when a line is added and blocks the save until corrected`, async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-491", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await tempel(u, "Jumlah dibayar", teks);
+    expect(merah("Jumlah dibayar")).toBe(true);
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect([isian("Jumlah dibayar"), merah("Jumlah dibayar")]).toEqual([teks, true]);
+    await u.click(screen.getByRole("button", { name: "Simpan pembelian (Rp 1.500.000)" }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(jumlahSimpan(a, "simpan_pembelian")).toBe(0);
+    await tempel(u, "Jumlah dibayar", "500.000,00");
+    expect([isian("Jumlah dibayar"), merah("Jumlah dibayar")]).toEqual(["500.000", false]);
+    await u.click(screen.getByRole("button", { name: "Simpan pembelian (Rp 1.500.000)" }));
+    expect(await screen.findByText(/Pembelian INV-LAM-491 disimpan\. Total Rp 1\.500\.000, sisa utang Rp 1\.000\.000\./)).toBeTruthy();
+    expect(muatanSimpan(a).bayar).toEqual({ tempat: "rekening", jumlah: 500_000, referensi: null });
+  });
+
+  it("characters added behind the proposed amount: it no longer follows the lines", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-492", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await u.type(screen.getByLabelText("Jumlah dibayar"), "x");
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect([isian("Jumlah dibayar"), merah("Jumlah dibayar")]).toEqual(["1.000.000x", true]);
+  });
+
+  it("another place under 'Bayar sekarang' keeps an unreadable text, also one typed in an emptied box; an empty box gets the total again", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/baru");
+    await isiPembelian(u, "INV-LAM-493", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await u.clear(screen.getByLabelText("Jumlah dibayar"));
+    await tambahBarang(u, "LEM-0001", 2, "500000");
+    expect(isian("Jumlah dibayar")).toBe("");
+    await u.type(screen.getByLabelText("Jumlah dibayar"), "rb500");
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "laci");
+    expect([isian("Jumlah dibayar"), merah("Jumlah dibayar")]).toEqual(["rb500", true]);
+    await u.clear(screen.getByLabelText("Jumlah dibayar"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    expect([isian("Jumlah dibayar"), merah("Jumlah dibayar")]).toEqual(["1.500.000", false]);
+  });
+
+  for (const [label, kolom, lain, ikut] of [["PPN faktur", "ppn", "DPP faktur", "1.375.000"], ["DPP faktur", "dpp", "PPN faktur", "165.000"]] as const)
+    it(`${label} pasted as 100.000,50 stays red when a line is added and blocks the save until corrected; the other figure still follows`, async () => {
+      const u = userEvent.setup();
+      const a = await siap("pemilik@contoh.test", "/pembelian/baru");
+      await isiPembelian(u, "INV-LAM-494", "1", "1000000");
+      await u.click(screen.getByLabelText("Faktur pajak sudah diterima"));
+      await u.type(screen.getByLabelText("Nomor faktur"), "04002600000000494");
+      await tempel(u, label, "100.000,50");
+      expect(merah(label)).toBe(true);
+      await tambahBarang(u, "LEM-0001", 2, "500000");
+      expect([isian(label), merah(label), isian(lain)]).toEqual(["100.000,50", true, ikut]);
+      await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+      await screen.findByText(/MUATAN_TIDAK_VALID/);
+      expect(jumlahSimpan(a, "simpan_pembelian")).toBe(0);
+      await tempel(u, label, "100.000,00");
+      await u.click(screen.getByRole("button", { name: /^Simpan pembelian/ }));
+      await screen.findByText(/Pembelian INV-LAM-494 disimpan/);
+      expect(muatanSimpan(a).faktur).toMatchObject({ dpp: 1_375_000, ppn: 165_000, [kolom]: 100_000 });
+    });
+
+  it("a senior's unreadable amount is refused before the owner is asked: what is approved is what the box says", async () => {
+    const u = userEvent.setup();
+    const a = await siap("senior@contoh.test", "/pembelian/baru", (x) => x.aturPembelianOlehSenior(CV, true));
+    await isiPembelian(u, "INV-LAM-495", "1", "1000000");
+    await u.click(screen.getByLabelText("Harga termasuk PPN"));
+    await u.selectOptions(screen.getByLabelText("Bayar sekarang"), "rekening");
+    await tempel(u, "Jumlah dibayar", "500rb");
+    await u.click(screen.getByRole("button", { name: /^Minta persetujuan & simpan/ }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    await tempel(u, "Jumlah dibayar", "500000");
+    await u.click(screen.getByRole("button", { name: /^Minta persetujuan & simpan/ }));
+    await setujuiPemilik(u);
+    await screen.findByText(/Pembelian INV-LAM-495 disimpan/);
+    expect(muatanSimpan(a).bayar).toMatchObject({ jumlah: 500_000 });
+  });
+
+  it("Koreksi: an unreadable price is refused before the approval is asked", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian", async (x) => { await beliTempo(x, "INV-LAM-496"); });
+    await u.click(await screen.findByRole("link", { name: "INV-LAM-496" }));
+    await u.click(await screen.findByRole("button", { name: "Koreksi" }));
+    await u.type(await screen.findByLabelText("Alasan koreksi"), "harga salah");
+    await tempel(u, "Harga baris 1", "35rb");
+    await u.click(screen.getByRole("button", { name: /^Simpan koreksi/ }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Harga baris 1"));
+  });
+});
+
 describe("[rev 3.56] Tagihan ongkir: the other-store confirmation and the faktur", () => {
   /** The freight form with the CV's bill INV-LAM-481 ticked. */
   async function isiOngkir(u: U, nomor: string) {
@@ -1120,6 +1291,61 @@ describe("[rev 3.56] Tagihan ongkir: the other-store confirmation and the faktur
     expect(await screen.findByText(/Tagihan ongkir ONG-482 disimpan/)).toBeTruthy();
     expect(screen.getByText("Faktur pajak ongkir dicatat lewat menu Cek faktur pajak.")).toBeTruthy();
     expect(a.log.find((x) => x.aksi === "simpan_pembagian_ongkir")!.muatan.faktur).toBeNull();
+  });
+
+  const ppnTertera = /^PPN tertera/;
+  it("PPN tertera is read by the one rule for money: 5.500,00 is 5.500; 5.500,50 is red and blocks the save; empty means none", async () => {
+    const u = userEvent.setup();
+    const a = await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => { await beliTempo(x, "INV-LAM-481"); });
+    await isiOngkir(u, "ONG-484");
+    const ppn = screen.getByLabelText(ppnTertera) as HTMLInputElement;
+    await u.type(ppn, "5.500,00");
+    await u.tab();
+    expect(ppn.value).toBe("5.500");
+    await u.clear(ppn);
+    await u.type(ppn, "5.500,50");
+    await u.tab();
+    expect([ppn.value, ppn.getAttribute("aria-invalid")]).toEqual(["5.500,50", "true"]);
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(jumlahSimpan(a, "simpan_pembagian_ongkir")).toBe(0);
+    await u.clear(ppn);
+    await u.type(ppn, "5.500,00");
+    await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+    expect(await screen.findByText(/Tagihan ongkir ONG-484 disimpan/)).toBeTruthy();
+    expect(a.log.find((x) => x.aksi === "simpan_pembagian_ongkir")!.muatan.ppn_tertera).toBe(5_500);
+  });
+
+  it("PPN tertera emptied again is sent as none, a typed 0 as 0", async () => {
+    for (const [nomor, teks, kirim] of [["ONG-485", "", null], ["ONG-486", "0", 0]] as const) {
+      const u = userEvent.setup();
+      const a = await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => { await beliTempo(x, "INV-LAM-481"); });
+      await isiOngkir(u, nomor);
+      const ppn = screen.getByLabelText(ppnTertera) as HTMLInputElement;
+      await u.type(ppn, "7");
+      await u.clear(ppn);
+      if (teks) await u.type(ppn, teks);
+      expect(ppn.value).toBe(teks);
+      await u.click(screen.getByRole("button", { name: "Simpan tagihan ongkir" }));
+      await screen.findByText(new RegExp(`Tagihan ongkir ${nomor} disimpan`));
+      expect(a.log.find((x) => x.aksi === "simpan_pembagian_ongkir")!.muatan.ppn_tertera).toBe(kirim);
+      cleanup();
+    }
+  });
+
+  it("a senior's unreadable PPN tertera is refused before the owner is asked", async () => {
+    const u = userEvent.setup();
+    await siap("pemilik@contoh.test", "/pembelian/ongkir", async (x) => {
+      await beliTempo(x, "INV-LAM-481");
+      x.aturPembelianOlehSenior(CV, true);
+      await x.keluar();
+      await x.masuk("senior@contoh.test", "sandi123");
+    });
+    await isiOngkir(u, "ONG-487");
+    await u.type(screen.getByLabelText(ppnTertera), "5.500,50");
+    await u.click(screen.getByRole("button", { name: "Minta persetujuan & simpan" }));
+    await screen.findByText(/MUATAN_TIDAK_VALID/);
+    expect(screen.queryByRole("dialog", { name: "Persetujuan" })).toBeNull();
   });
 
   it("no such note for an ekspedisi that is not PKP", async () => {

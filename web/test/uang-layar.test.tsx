@@ -665,12 +665,12 @@ describe("Kas harian", () => {
 });
 
 describe("Pembelian: tagihan ongkir, PPN tertera", () => {
-  it("shows dots while typed; the box keeps digits only and empty means none", async () => {
+  it("shows dots while typed, leading zeros go, and empty means none", async () => {
     const u = userEvent.setup();
     const a = new AdapterPalsu({ sekarang: () => SEKARANG });
     await a.masuk("pemilik@contoh.test", "sandi123");
     pasang(a, "/pembelian/ongkir");
-    const ppn = (await screen.findByLabelText("PPN tertera")) as HTMLInputElement;
+    const ppn = (await screen.findByLabelText("PPN tertera (kosong bila tidak ada)")) as HTMLInputElement;
     await u.type(ppn, "5500");
     expect(ppn.value).toBe("5.500");
     await u.type(ppn, "{Backspace}");
