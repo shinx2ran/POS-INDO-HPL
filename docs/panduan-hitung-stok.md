@@ -41,7 +41,7 @@ Satu tautan hanya untuk **satu kali kirim**.
 7. Barang dihitung ulang? Hapus angkanya dan **ketik lagi**, walaupun sama. Mengganti satuan saja tidak memperbarui waktu hitung.
 8. Jam ponsel diubah di tengah jalan, atau ponsel sempat tidur lama? Muat ulang halaman sebelum mengetik lagi.
    Muncul kotak merah **Jam ponsel ini berbeda ... dari jam server**: hitungan tidak bisa diketik. Set tanggal dan waktu ponsel
-   ke otomatis, lalu muat ulang halaman. Yang sudah diketik tetap ada dan bisa dikirim. **Jangan menghitung lewat Chat selagi kotak merah ada.**
+   ke otomatis, lalu muat ulang halaman. Yang sudah diketik tetap ada: sesudah muat ulang, perbaiki bila perlu, lalu kirim. **Jangan menghitung lewat Chat selagi kotak merah ada.**
 9. Selesai: bila Anda memegang lebih dari satu area, isi semuanya dulu, karena satu tautan hanya bisa dikirim satu kali. Lalu tekan **Periksa dan kirim**. Cek daftarnya.
 10. Tekan **Kirim hitungan**. Tunggu tulisan **Hitungan terkirim**.
 

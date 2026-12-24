@@ -54,7 +54,10 @@ Nota dua toko dan nota kertas tidak bisa ditahan.
 4. Atau penyetuju menyetujui dari ponselnya (menu **Persetujuan**: **Setujui**, lalu **Ya, setujui**). Lalu kasir tekan **Sudah disetujui dari ponsel**.
 5. Sesudah disetujui, tekan **Proses (F9)**. Persetujuan berlaku 30 menit.
    Ditekan terlalu cepat, tertulis **Penyetuju belum memutuskan**: tunggu keputusannya, lalu tekan **Proses (F9)** lagi. Tidak perlu minta lagi.
+   Selama itu tulisan hijau **disetujui** di keranjang belum berlaku: yang benar adalah pesan kuningnya.
    Lewat 30 menit tanpa keputusan: tombol persetujuan muncul lagi. Minta persetujuan lagi.
+   Penyetuju mau mengetik PIN di kasir saja, atau isi keranjang berubah selagi menunggu: untuk diskon, ketik ulang diskonnya;
+   untuk tempo, pilih ulang pelanggannya. Tombol persetujuan muncul lagi. Untuk koreksi, penyetuju memutuskan dari ponselnya.
 6. Mau membetulkan isi saat kotak persetujuan terbuka: tekan **Batal** atau **Tutup** dulu.
 7. Koreksi ditolak **Harga berubah, muat ulang** (daftar harga berubah selagi menunggu): cek **Total**,
    tekan **Proses koreksi (F9)** dan minta persetujuan lagi.

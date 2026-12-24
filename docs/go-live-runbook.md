@@ -62,6 +62,8 @@ The plan assumes the shop is open 28 to 31 Dec and closed on 1 and 2 Jan.
 26. Do step 25 for the second store.
 27. Open **PEMBELIAN**, **Supplier**. Under **Impor dari templat (lembar “Supplier”)** choose your file in **Berkas templat**, press **Impor**.
 28. Open **BARANG & STOK**, **Barang**. Under **Impor dari templat** choose your item file in **Berkas templat barang**, and Toqoo's **Laporan Stok Aktual** in **Berkas Laporan Stok Aktual Toqoo**. Read the check on screen, then press **Muat**.
+    - To change an item's **Satuan dasar** by file, the sheet *Satuan & Harga* needs a row for **every** unit the item has in the app (switched-off ones too), each with its **Isi** in the new base unit and a **Harga Standar**. **Unduh daftar harga (Excel)** leaves out switched-off units and units without a Standar price: add those rows by hand. If the page still refuses, or the item already has stock or a twin (**Kembaran**), its base unit can no longer change: tell the builder.
+    - When you change **Satuan dasar** in the item form instead, correct the **Isi** of every other unit in the same save.
 29. Open **PENJUALAN**, **Pelanggan**, press **Impor dari templat**, choose your file in **Berkas templat pelanggan**, press **Muat**.
 30. Run **Actions**, **Periksa siap jual**, `produksi` (release guide 8.3). Today the last line is still `BELUM SIAP`: the stock and cash float rows are loaded tomorrow. Fix every other `[BELUM]` line.
     - If the CV has no NPWP yet, **The NPWP is not filled** stays during the rehearsal, because the rehearsal CV is PKP. Tell the builder.
