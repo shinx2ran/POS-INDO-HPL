@@ -7,6 +7,9 @@
 # nothing is removed at all.
 # RESET: the rehearsal nota header (it becomes "NAMA TOKO BELUM DIISI" until the owner types the real one), the tax
 # settings (non-PKP from 1 Jan 2027; the owner adds the PKP date in the app) and mulai jual (1 Jan 2027).
+# tanpa_pulih (only when the agent says so) removes the staff and the store settings too. The sign-in accounts stay, but
+# for Siapkan produksi -> tambah-anggota they are then no longer new (they were members before): each person's account
+# has to be deleted in the Firebase console and added again before that step can add them.
 #
 # delete after 3 Jan 2027 (spec 11.2): this file and tools/kosongkan-produksi.mjs are removed from the repository after
 # the first selling day, so the pipeline can no longer run them. KEEP tools/lib/kosongkan.mjs: the tool that adds staff

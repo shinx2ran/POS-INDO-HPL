@@ -217,7 +217,7 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
     const auth = authPalsu([{ uid: "u1", email: "satu@contoh.test", klaim: { pos_anggota: true } }, { uid: "k1", email: "kasir@contoh.test", klaim: { pos_anggota: true } }]);
     const tokoLama = await idToko();
     const h = await aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" });
-    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: true });
+    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: true, dimatikan: [] });
     // everything is gone except the PIN hashes and the remembered owner with fresh stores (set up in the SAME transaction,
     // before pasang() is called): the database is never without its owner
     assert.deepEqual(await isi(), { pengguna: 1, toko: 2, anggota: 2, barang: 0, lapisan: 0, pin: 1 });
@@ -273,7 +273,7 @@ describe("aturUlang (--atur-ulang --ketik-kata KOSONGKAN)", () => {
     await k.query("UPDATE keanggotaan_toko SET aktif = false WHERE pengguna_uid = 'k1'");
     await k.query("COMMIT");
     const h = await aturUlang({ auth, klien: k, lingkungan: "lokal", kata: "KOSONGKAN" });
-    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: false });
+    assert.deepEqual(h, { uid: "u1", nama: "Pemilik Uji", kasirAda: false, dimatikan: ["k1"] }); // [k4A-7] remembered as switched off
     const p = await pasang({ auth, klien: k, nama: h.nama, muatContoh, kasir: h.kasirAda, uidTetap: h.uid });
     assert.equal(p.kasirBaru, null);
     assert.deepEqual(await isi(), { pengguna: 1, toko: 2, anggota: 2, barang: 24, lapisan: 12, pin: 1 });
@@ -317,7 +317,7 @@ describe("the practice command line when a right to sign in cannot be set", () =
     }
   }
 
-  it("[kA2-3] the workflow run again with the same choices adds nobody and ends well, with or without the next person's account", async () => {
+  it("[kA2-3] the workflow run again with the same choices adds nobody, with or without the next person's account", async () => {
     await denganLatihan("l1", async ({ satu, alur, anggota }) => {
       const auth = authPalsu([orang("satu")]);
       assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
@@ -335,12 +335,12 @@ describe("the practice command line when a right to sign in cannot be set", () =
       assert.deepEqual(rusak.akun[1].klaim, { pos_anggota: true });
       // run 3, the next person's account is there: still nobody is added under that name
       const baik = authPalsu([...rusak.akun, orang("tiga")]);
+      // [k4A-5] ... and the run does not end well, so nobody takes it for "that account was added"
       const r3 = await alur(baik, "admin", "Admin Uji Dua");
-      assert.equal(r3.s2.galat, null);
-      assert.match(r3.s2.keluar, /nobody was added in this run/i);
+      assert.match(r3.s2.galat, /for that person nothing more is needed\. But a new sign-in account is waiting, and nobody was added to it in this run/);
       assert.deepEqual(await anggota(), sesudah1);
       assert.equal(baik.akun[2].klaim, undefined);
-      assert.doesNotMatch(`${r2.s2.keluar} ${r3.s2.keluar}`, /uid-uji|@|Admin Uji/);
+      assert.doesNotMatch(`${r2.s2.keluar} ${r3.s2.keluar} ${r3.s2.galat}`, /uid-uji|@|Admin Uji/);
     });
   });
 
@@ -360,7 +360,7 @@ describe("the practice command line when a right to sign in cannot be set", () =
     });
   });
 
-  it("[kA2-5] no bulk step makes an account a cashier again after its right was taken away: not --atur-ulang, not --tambah-kasir; the one-person step does", async () => {
+  it("[kA2-5, k4A-1] no step makes an account a member again after its right was taken away: not --atur-ulang, not --tambah-kasir, not the one-person step", async () => {
     await denganLatihan("l4", async ({ satu, kl, ql, anggota }) => {
       const auth = authPalsu([orang("satu")]);
       assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
@@ -376,18 +376,116 @@ describe("the practice command line when a right to sign in cannot be set", () =
       assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false }, "the right did not come back");
       assert.deepEqual((await anggota()).map((a) => a.uid), ["uid-uji-satu", "uid-uji-satu", "uid-uji-tiga", "uid-uji-tiga"]);
       assert.match(h.keluar, /cashier accounts added: 1/);
-      assert.match(h.keluar, /left out: 1 account\(s\) whose right to sign in was taken away/);
+      assert.match(h.keluar, /left out: 1 account\(s\): the right to sign in was taken away, or the member was switched off in the app/);
       // an explicit --tambah-kasir leaves that account out too
       const h2 = await satu(auth, ["--tambah-kasir", "--tanpa-contoh"]);
       assert.equal(h2.galat, null);
       assert.match(h2.keluar, /cashier accounts added: 0/);
       assert.match(h2.keluar, /left out: 1 account/);
       assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false });
-      // the one-person step is the owner's explicit choice of that account
-      auth.akun[2].nonaktif = false;
+      // [k4A-1] the one-person step takes a NEW account only: nobody chose this one in that run
+      const sebelum = await anggota();
       const h3 = await satu(auth, ["--tambah-anggota", "--peran", "kasir", "--toko", "CV"], { POS_NAMA: "Orang Uji Dua" });
-      assert.equal(h3.galat, null);
+      assert.match(h3.galat, /^No new sign-in account found\..* 1 sign-in account\(s\) without a member are not new/s);
+      assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false });
+      assert.deepEqual(await anggota(), sebelum);
+    });
+  });
+
+  // ---- [rev 3.56] the independent check of the setup tools (k4A-1, k4A-2, k4A-7)
+  const ULANG = ["--atur-ulang", "--ketik-kata", "KOSONGKAN", "--tanpa-contoh"];
+  const mati = async (kl, ql, kode, aksi, muatan) => {
+    const id = (await ql(`SELECT id FROM toko WHERE kode = '${kode}'`))[0].id;
+    const r = (await kl.query("SELECT jalankan_aksi_pipa($1, 'uid-uji-satu', $2::uuid, gen_random_uuid(), $3::jsonb) AS j", [aksi, id, JSON.stringify({ versi: 1, ...muatan })])).rows[0].j;
+    assert.equal(r.ok, true, JSON.stringify(r));
+  };
+
+  it("[k4A-1] after --atur-ulang the one-member step can never give a removed person's account to the name typed for somebody else", async () => {
+    await denganLatihan("k4a1", async ({ satu, alur, anggota }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"));
+      assert.equal((await alur(auth, "admin", "Dodi Uji")).s2.galat, null);
+      auth.akun.push(orang("tiga"));
+      assert.equal((await alur(auth, "admin", "Siti Uji")).s2.galat, null);
+      await aturKlaim(auth, "uid-uji-dua", false); // Dodi's right is taken away
+      assert.equal((await satu(auth, ULANG)).galat, null);
+      // Siti is "Kasir 1" now; the owner types her name, role and store again: the only account without a member is Dodi's
+      const sebelum = await anggota();
+      const s = await alur(auth, "admin", "Siti Uji");
+      assert.match(s.s2.galat, /^No new sign-in account found\..* 1 sign-in account\(s\) without a member are not new/s);
+      assert.doesNotMatch(s.s2.galat, /uid-uji|@|Siti/);
+      assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false }, "the right taken away did not come back");
+      assert.deepEqual(await anggota(), sebelum);
+      assert.deepEqual(sebelum.filter((a) => a.uid === "uid-uji-dua"), []);
+    });
+  });
+
+  it("[k4A-7] --atur-ulang does not make a member who was switched off in the app a cashier again, and says how many were left out", async () => {
+    await denganLatihan("k4a7", async ({ satu, kl, ql, anggota }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"), orang("tiga"), orang("empat"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      // "dua": the user is switched off; "tiga": both memberships are switched off; the right to sign in is not touched
+      await mati(kl, ql, "CV", "simpan_pengguna", { uid: "uid-uji-dua", aktif: false });
+      for (const kode of ["CV", "TOKO2"]) await mati(kl, ql, kode, "ubah_keanggotaan", { pengguna_uid: "uid-uji-tiga", peran: "kasir", aktif: false });
+      const h = await satu(auth, ULANG);
+      assert.equal(h.galat, null);
+      assert.deepEqual([...new Set((await anggota()).map((a) => a.uid))], ["uid-uji-empat", "uid-uji-satu"]);
+      assert.deepEqual(await ql("SELECT uid FROM pengguna ORDER BY uid"), [{ uid: "uid-uji-empat" }, { uid: "uid-uji-satu" }]);
+      assert.match(h.keluar, /cashier accounts added: 1/);
+      assert.match(h.keluar, /left out: 2 account\(s\): the right to sign in was taken away, or the member was switched off in the app/);
+      assert.doesNotMatch(h.keluar, /uid-uji/);
+    });
+  });
+
+  it("[k4A-2] the accounts cannot be listed in the cashier step: fixed words, and what was done before is told", async () => {
+    await denganLatihan("k4a2a", async ({ satu, ql }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      delete auth.akun[1].klaim; // a member without the right: the run repairs it before the cashier step
+      const asli = auth.listUsers;
+      let n = 0;
+      auth.listUsers = async () => { n += 1; if (n === 2) throw new Error("raw cause dua@contoh.test uid-uji-dua"); return asli(); };
+      const h = await satu(auth, ["--tambah-kasir"]);
+      assert.match(h.galat, /^The sign-in accounts could not be read from Firebase a second time, so no cashier was added\. Run this again/);
+      assert.doesNotMatch(`${h.keluar} ${h.galat}`, /raw cause|uid-uji|contoh\.test/);
+      assert.match(h.keluar, /sample data loaded/);
+      assert.match(h.keluar, /right to sign in set for 1 member\(s\) who lacked it/);
+      assert.equal((await ql("SELECT count(*)::int AS n FROM barang"))[0].n, 24);
       assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    });
+  });
+
+  it("[k4A-2] the accounts cannot be listed right after --atur-ulang emptied the copy: fixed words that say what to run next", async () => {
+    await denganLatihan("k4a2b", async ({ satu, anggota }) => {
+      const auth = authPalsu([orang("satu")]);
+      assert.equal((await satu(auth, ["--nama", "Pemilik Uji", "--tanpa-contoh"])).galat, null);
+      auth.akun.push(orang("dua"));
+      assert.equal((await satu(auth, ["--tambah-kasir", "--tanpa-contoh"])).galat, null);
+      const asli = auth.listUsers;
+      // before anything is removed: nothing is removed
+      auth.listUsers = async () => { throw new Error("raw cause uid-uji-dua"); };
+      const sebelum = await anggota();
+      const h0 = await satu(auth, ULANG);
+      assert.match(h0.galat, /^The sign-in accounts could not be read from Firebase\. Nothing was removed\./);
+      assert.deepEqual(await anggota(), sebelum);
+      // after the emptying
+      let n = 0;
+      auth.listUsers = async () => { n += 1; if (n === 2) throw new Error("raw cause uid-uji-dua"); return asli(); };
+      const h = await satu(auth, ULANG);
+      assert.match(h.galat, /^The sign-in accounts could not be read from Firebase\. The practice copy was emptied and has its owner and fresh stores again, but the rest of the setup was not done\. Run this again WITHOUT atur_ulang/);
+      assert.doesNotMatch(`${h.keluar} ${h.galat}`, /raw cause|uid-uji/);
+      assert.match(h.keluar, /emptied \(accounts and PINs kept\)/);
+      assert.deepEqual((await anggota()).map((a) => a.uid), ["uid-uji-satu", "uid-uji-satu"]);
+      // the run after that, as the words say: the owner signs in, and tambah_kasir makes the cashier again
+      auth.listUsers = asli;
+      const h2 = await satu(auth, ["--tambah-kasir", "--tanpa-contoh"]);
+      assert.equal(h2.galat, null);
+      assert.match(h2.keluar, /cashier accounts added: 1/);
     });
   });
 

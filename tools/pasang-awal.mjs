@@ -23,24 +23,38 @@
 // start with neutral names and a nota header that is wrong on purpose (tools/lib/tahap.mjs); the owner types the real
 // ones in the app. gladi = the dress rehearsal, asli = real selling. Stores, first tax rows and TOKO2's Stok minus Blokir
 // are one transaction. No sample data, ever, and it prints fixed sentences only.
-// --tambah-anggota: the one enabled account with an e-mail that has no pengguna row becomes a member, one per run, so the
-// owner decides who gets which name and role without any e-mail or uid being typed or printed.
-// [rev 3.56] A name that a member already has adds NOBODY (compared without capitals and extra spaces). The tool cannot see whose
-// account the "one new account" is, so the name is what ties a run to a person: the retry of a run that saved the member but
-// could not set the right to sign in ("run this again with the same choices") can then never give that name and role to the
-// next person's account, whatever happened in between. Two people therefore need names that tell them apart.
+// --tambah-anggota: the one NEW enabled account with an e-mail becomes a member, one per run, so the owner decides who
+// gets which name and role without any e-mail or uid being typed or printed.
+// [rev 3.56] "New" means: no pengguna row AND no mark of the right to sign in in any state. An account that was a member
+// before (the mark is still on it after an emptying), that `pengguna.mjs buat` made, or whose right was taken away, is never
+// picked: nobody chose THAT account in this run, and the tool cannot see whose it is. To let such a person in again the
+// owner deletes that sign-in account in the Firebase console and adds it again (then it is new).
+// [rev 3.56] A name that a member already has adds NOBODY. Names are compared by their letters and digits only (no capitals,
+// accents, spaces, punctuation or characters that cannot be seen), and a typed name may hold Latin letters only, so two
+// spellings that look the same are the same name. The name is what ties a run to a person: the retry of a run that saved
+// the member but could not set the right to sign in ("run this again with the same choices") can then never give that
+// name and role to the next person's account. Two people therefore need names that tell them apart. The limit: a member
+// who was renamed between the failed run and its retry is not recognised (nothing in the app renames a member today).
+// The same name ends well only for a true retry (the same role and stores, and no new account waiting); otherwise the run
+// ends with an error that says which of the two it is, so a green run always means "nothing more is needed".
 // [Builder decision] --tambah-kasir (practice only, like the whole tool): every OTHER enabled account with an
 // e-mail that the owner added in the console and that has no pengguna row yet becomes "Kasir <n>" with role kasir
 // in both stores, through simpan_pengguna and ubah_keanggotaan on the pipeline route, and gets the claim. Until
 // the staff screen exists this is how a cashier tries the practice app with their own sign-in.
 // [rev 3.56] An account whose right to sign in was taken away on purpose (pengguna.mjs klaim --cabut) is left out of this
-// bulk step, also when --atur-ulang makes the cashiers again; the run says how many. Only --tambah-anggota adds it again.
+// bulk step, also when --atur-ulang makes the cashiers again, and so is a member who was switched off in the app before
+// that --atur-ulang; the run says how many. No step here adds such an account again (see "New" above). A LATER run with
+// --tambah-kasir alone sees a switched-off member's account like any other account without a row: it becomes a cashier.
 // Running it again is safe: pasang_awal refuses a second run, so the tool only repairs the claim and loads the
 // sample data when the item list is still empty.
 // [rev 3.56] The right to sign in. A run sets it where it was NEVER set (a run that was cut off), and leaves a right that
 // was taken away alone. One account that cannot be set stops nothing else: the run does the rest, tells what it did, and
 // ends with an error that gives counts only (never a name, a uid or Firebase's own words: the log is public). The one
-// exception to "left alone": a store whose every owner is shut out gets the right back for one owner (the way back in).
+// exception to "left alone": a store whose every owner is shut out gets the right back for one owner (the way back in),
+// but never while enabling a disabled owner's account in the console would do; a store left without any owner who can
+// sign in is always told, with what to do.
+// [rev 3.56] The public log. Every error leaves through one net (pesanLog): words that hold an e-mail address, or a uid or
+// e-mail this run read, are replaced by fixed words with the error's kind and code.
 // [Builder decision, owner 13 Dec 2026] --atur-ulang --ketik-kata KOSONGKAN (practice and local only): starts the
 // practice copy again. It remembers the current owner (uid and name) and whether cashiers existed, empties the 49
 // tables with the same transaction as kosongkan-produksi (tools/lib/kosongkan.mjs; Firebase accounts and PIN hashes
@@ -71,6 +85,48 @@ export const PESAN_TIDAK_ADA_AKUN_BARU =
   "No new sign-in account found. Add it first in the Firebase console (Authentication, Users, Add user), then run this again.";
 export const pesanBanyakAkunBaru = (n) =>
   `More than one new sign-in account exists (${n}). Disable all but one in the Firebase console (the three dots, Disable account), run this again, then enable the next one. Nothing was changed.`;
+/** [rev 3.56] Enabled accounts without a member row that carry a mark of the right to sign in: never "the one new account". */
+const pesanAkunBekas = (n) =>
+  `${n} sign-in account(s) without a member are not new: they were members before, or their right to sign in was taken away, and this step never picks such an account. To let such a person in again, delete that sign-in account in the Firebase console, add it again, then run this again with that person's name.`;
+
+// ---- [rev 3.56] the public log: what this run read is never printed
+const dikenal = new Set();
+/** Remembers uids and e-mail addresses this run read, so that no error text can carry them into the log. */
+function ingat(...teks) {
+  for (const t of teks) if (typeof t === "string" && t.length >= 6) dikenal.add(t.toLowerCase());
+}
+const AKUN_DEPLOY = /\bgithub-deploy@[a-z0-9-]+\.iam(?:\.gserviceaccount\.com)?\b/gi; // the tool's own login, no person
+/**
+ * The words of an error as they may go into the public log: as they are, unless they hold an e-mail address (the deploy
+ * login apart) or a uid or e-mail this run read. Then fixed words with the error's kind and code, when those are plain.
+ * Display names are not looked for: a name is often a common word, and the tool's own messages would be hidden with it.
+ * @param {unknown} err
+ */
+export function pesanLog(err) {
+  const pesan = err instanceof Error ? err.message : String(err);
+  const kecil = pesan.replace(AKUN_DEPLOY, " ").toLowerCase();
+  if (!/[^\s@]@[^\s@]/.test(kecil) && ![...dikenal].some((t) => kecil.includes(t))) return pesan;
+  const e = /** @type {any} */ (err);
+  const jenis = typeof e?.name === "string" && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "Error";
+  const kode = typeof e?.code === "string" && /^(?:(?:auth|app)\/[a-z-]{1,60}|E[A-Z_]{2,30}|[0-9A-Z]{5})$/.test(e.code) ? e.code : "none";
+  return `Stopped by an error whose words are not printed here, because they may name an account and this log is public (kind ${jenis}, code ${kode}). What this run printed above was done; nothing after it. Tell the agent.`;
+}
+
+/** [rev 3.56] The listing failed. Fixed words: Firebase's own may name an account. The caller adds what was (not) done. */
+export class GalatAkun extends Error {}
+const PESAN_AKUN_TAK_TERBACA = "The sign-in accounts could not be read from Firebase.";
+const LAGI_ATAU_AGEN = "Run this again; if it keeps failing, tell the agent.";
+/** daftarPengguna with fixed words on failure; `lalu` says what was or was not done. */
+async function daftarAkun(auth, lalu) {
+  let akun;
+  try {
+    akun = await daftarPengguna(auth);
+  } catch {
+    throw new GalatAkun(lalu ? `${PESAN_AKUN_TAK_TERBACA} ${lalu}` : PESAN_AKUN_TAK_TERBACA);
+  }
+  for (const u of akun) ingat(u.uid, u.email);
+  return akun;
+}
 
 export const TAHAP = ["gladi", "asli"];
 export const PERAN_ANGGOTA = ["kasir", "kasir_senior", "admin", "konsultan", "pemilik"];
@@ -93,12 +149,34 @@ async function pasangPemilik(klien, uid, nama, toko = TOKO_LATIHAN) {
   await klien.query("SELECT pasang_awal($1, $2, $3::jsonb)", [uid, nama, JSON.stringify(toko)]);
 }
 
-/** The display name, trimmed; refused when empty or too long. The message never repeats it. */
-function rapikanNama(nama) {
-  const bersih = String(nama ?? "").trim();
+/**
+ * The display name as it is stored. [rev 3.56] Characters that cannot be seen are removed, every kind of space becomes one
+ * plain space, and an accent typed as its own character joins its letter. Refused: an empty or too long name, a name
+ * without any letter or digit, and a letter that is not Latin (a look-alike of another alphabet cannot be told from the
+ * Latin letter by eye, and the name is what tells two people apart). The message never repeats the name.
+ */
+export function rapikanNama(nama) {
+  const bersih = String(nama ?? "")
+    .replace(/\p{Cf}/gu, "") // zero-width and other format characters (before the spaces: U+FEFF counts as both)
+    .replace(/[\s\p{Z}]+/gu, " ")
+    .replace(/\p{C}/gu, "")
+    .replace(/ {2,}/g, " ")
+    .trim()
+    .normalize("NFC");
   if (!bersih || bersih.length > 60) throw new Error("--nama must be 1 to 60 characters");
+  if (!/[\p{L}\p{N}]/u.test(bersih)) throw new Error("--nama must hold at least one letter or digit");
+  if (/(?!\p{Script=Latin})\p{L}/u.test(bersih)) {
+    throw new Error("--nama may hold Latin letters only (a to z, with or without accents), beside digits, spaces and punctuation");
+  }
   return bersih;
 }
+
+/**
+ * [rev 3.56] What two names are compared by: their letters and digits only, without capitals and accents. Spaces,
+ * punctuation (a straight or a curly apostrophe) and characters that cannot be seen do not make a name another name.
+ */
+export const kerangkaNama = (nama) =>
+  String(nama ?? "").normalize("NFKD").toUpperCase().toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
 
 const sudahDipasang = async (klien) => (await klien.query("SELECT count(*)::int AS n FROM pengguna")).rows[0].n > 0;
 
@@ -113,6 +191,7 @@ async function pemilikUrut(klien, idToko) {
       AND NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) AS t(id) WHERE _peran_di(p.uid, t.id) IS DISTINCT FROM 'pemilik')
     ORDER BY (SELECT count(*) FROM keanggotaan_toko k WHERE k.pengguna_uid = p.uid AND k.peran = 'pemilik' AND k.aktif) DESC,
              p.dibuat_pada, p.uid`, [idToko]);
+  for (const x of r.rows) ingat(x.uid);
   return r.rows.map((x) => x.uid);
 }
 const pemilikPertama = async (klien, idToko) => (await pemilikUrut(klien, idToko))[0] ?? null;
@@ -130,6 +209,13 @@ const saranGagal = (r) => (r.gagalPemilik > 0 ? SARAN_GAGAL_PEMILIK : SARAN_GAGA
 /** [rev 3.56] A right that was taken away is never given back without saying so, whether the run ends well or not. */
 const pesanKembali = (n) =>
   `The right to sign in of ${n} owner(s) had been taken away and was given back, because otherwise no owner of a store could sign in.`;
+// [rev 3.56] a store that is left without an owner who can sign in is never passed over in silence
+const PESAN_TAK_TERBACA_KEDUA =
+  "The sign-in accounts could not be read a second time, so it was not checked that every store has an owner who can sign in.";
+const pesanPerluAktif = (n) =>
+  `${n} store(s) have no owner who can sign in, and no right was given back for them: the sign-in account of an owner of such a store is only disabled. Enable it in the Firebase console (Authentication, Users, the three dots, Enable account), then run this again.`;
+const pesanBuntu = (n) =>
+  `${n} store(s) have no owner who can sign in, and this run cannot change that: every owner's sign-in account there is gone, or is disabled with the right to sign in taken away. Tell the agent.`;
 
 /**
  * [rev 3.56] Sets the right to sign in for every enabled account that the database knows as an active user with an active
@@ -167,40 +253,59 @@ export async function perbaikiKlaim(auth, klien, akun) {
 
 /**
  * [rev 3.56] The way back in. A store whose EVERY owner is shut out (no owner with an enabled sign-in account and the right)
- * gets the right back for one owner: the first of `urut` who owns that store, has an enabled account, and whose right was
- * taken away (or holds a value no tool here writes). A store with an owner who can sign in is left alone, so a right taken
- * away on purpose stays away while somebody else can run the store. An owner whose right was never set is not for this step:
- * the repair above tried it, and its failure is told by the caller; while a store has such an owner, nobody else's right is
- * given back for it (the next run tries that owner again).
+ * is looked at, in this order:
+ *  1. it has an enabled owner whose right was NEVER set: nothing here. The repair above tried that owner, and its failure is
+ *     told by the caller; the next run tries again. Nobody else's right is given back for the store meanwhile.
+ *  2. it has an owner whose account is only DISABLED (the right in place, or never set): nothing is given back, because
+ *     enabling that account in the console is the way in that gives nobody access who was removed (`perluAktif`).
+ *  3. otherwise the first of `urut` who owns the store, has an enabled account and whose right was taken away (or holds a
+ *     value no tool here writes) gets the right back (`dikembalikan`).
+ *  4. no such owner: every owner's account is gone, or disabled with the right taken away (`buntu`).
+ * A store with an owner who can sign in is left alone, so a right taken away on purpose stays away while somebody else can
+ * run the store. When the accounts cannot be read again, nothing is looked at and `takTerbaca` says so.
  * @param {string[]} urut the owners, in the order of pemilikUrut
- * @returns {Promise<{ dikembalikan: number, gagal: number }>}
+ * @returns {Promise<{ dikembalikan: number, gagal: number, perluAktif: number, buntu: number, takTerbaca: boolean }>}
  */
 async function bukaJalanPemilik(auth, klien, urut) {
-  const akun = new Map((await daftarPengguna(auth)).map((u) => [u.uid, u])); // read again: the repair may have set some
+  const hasil = { dikembalikan: 0, gagal: 0, perluAktif: 0, buntu: 0, takTerbaca: false };
+  let akun;
+  try {
+    akun = new Map((await daftarAkun(auth)).map((u) => [u.uid, u])); // read again: the repair may have set some
+  } catch (err) {
+    if (!(err instanceof GalatAkun)) throw err;
+    return { ...hasil, takTerbaca: true };
+  }
   const bisa = new Set(urut.filter((uid) => akun.has(uid) && !akun.get(uid).nonaktif && akun.get(uid)[KLAIM]));
   const milik = (await klien.query(`SELECT k.toko_id, k.pengguna_uid AS uid FROM keanggotaan_toko k
     JOIN pengguna p ON p.uid = k.pengguna_uid JOIN toko t ON t.id = k.toko_id
     WHERE k.peran = 'pemilik' AND k.aktif AND p.aktif ORDER BY t.kode`)).rows;
   const dicoba = new Set();
-  let dikembalikan = 0;
-  let gagal = 0;
   for (const toko of new Set(milik.map((m) => m.toko_id))) {
     const pemilik = urut.filter((uid) => milik.some((m) => m.toko_id === toko && m.uid === uid));
     if (pemilik.some((uid) => bisa.has(uid))) continue;
-    const hidup = pemilik.filter((x) => akun.has(x) && !akun.get(x).nonaktif);
-    if (hidup.some((x) => akun.get(x).belum)) continue;
-    const uid = hidup.find((x) => !dicoba.has(x));
-    if (!uid) continue;
+    const ada = pemilik.filter((x) => akun.has(x));
+    const hidup = ada.filter((x) => !akun.get(x).nonaktif);
+    if (hidup.some((x) => akun.get(x).belum)) continue; // 1
+    if (ada.some((x) => akun.get(x).nonaktif && (akun.get(x)[KLAIM] || akun.get(x).belum))) { // 2
+      hasil.perluAktif += 1;
+      continue;
+    }
+    if (hidup.length === 0) { // 4
+      hasil.buntu += 1;
+      continue;
+    }
+    const uid = hidup.find((x) => !dicoba.has(x)); // 3
+    if (!uid) continue; // every enabled owner here was tried for another store and failed: counted there, once
     dicoba.add(uid);
     try {
       await aturKlaim(auth, uid, true);
       bisa.add(uid);
-      dikembalikan += 1;
+      hasil.dikembalikan += 1;
     } catch {
-      gagal += 1; // the cause may name the account: never repeated
+      hasil.gagal += 1; // the cause may name the account: never repeated
     }
   }
-  return { dikembalikan, gagal };
+  return hasil;
 }
 
 /** Runs `kerja` in one transaction: all or nothing. */
@@ -238,14 +343,15 @@ export function aturanTahap(tahap, hariIni) {
  * On a database that is already set up nothing in the database is changed. [rev 3.56] Only the right to sign in is looked
  * at: it is set for every member, owners included, for whom it was never set (perbaikiKlaim), and a store whose every owner
  * is shut out gets it back for one owner (bukaJalanPemilik). An owner whose right is in place is not written again, and a
- * right taken away on purpose stays away while another owner of the store can sign in.
+ * right taken away on purpose stays away while another owner of the store can sign in, or could after their account is
+ * enabled in the console. The run ends with an error while a store has no owner who can sign in.
  * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, tahap: string }} o
  * @returns {Promise<{ baru: boolean, diperbaiki?: number, dikembalikan?: number }>}
  */
 export async function pasangProduksi({ auth, klien, nama, tahap }) {
   const namaBersih = rapikanNama(nama);
   if (!TAHAP.includes(tahap)) throw new Error(`--tahap must be one of ${TAHAP.join(", ")}`);
-  const akun = await daftarPengguna(auth);
+  const akun = await daftarAkun(auth, `Nothing was changed. ${LAGI_ATAU_AGEN}`);
   if (await sudahDipasang(klien)) {
     const semua = await pemilikUrut(klien, []);
     if (semua.length === 0) throw new Error("Production is already set up, with no active owner. Nothing was changed. Tell the agent.");
@@ -255,11 +361,18 @@ export async function pasangProduksi({ auth, klien, nama, tahap }) {
     }
     const r = await perbaikiKlaim(auth, klien, akun);
     const jalan = await bukaJalanPemilik(auth, klien, semua);
-    if (r.gagal > 0 || jalan.gagal > 0) {
+    const takBisa = r.gagal > 0 || jalan.gagal > 0; // a right could not be set
+    if (takBisa || jalan.takTerbaca || jalan.perluAktif > 0 || jalan.buntu > 0) {
+      // [rev 3.56] everything that was done is told too, in counts: the run ends with an error, and this is all it prints
       const pemilik = r.gagalPemilik > 0 || jalan.gagal > 0;
-      const hitungan = r.gagal > 0 || r.diperbaiki > 0 ? ` ${pesanPerbaikan(r)}` : "";
-      const kembali = jalan.dikembalikan > 0 ? ` ${pesanKembali(jalan.dikembalikan)}` : "";
-      throw new Error(`Production is already set up${pemilik ? ", but an owner's right to sign in could not be set" : ""}.${hitungan}${kembali} ${pemilik ? SARAN_GAGAL_PEMILIK : SARAN_GAGAL}`);
+      const bagian = [`Production is already set up${pemilik ? ", but an owner's right to sign in could not be set" : ""}.`];
+      if (r.gagal > 0 || r.diperbaiki > 0) bagian.push(pesanPerbaikan(r));
+      if (jalan.dikembalikan > 0) bagian.push(pesanKembali(jalan.dikembalikan));
+      if (jalan.takTerbaca) bagian.push(takBisa ? PESAN_TAK_TERBACA_KEDUA : `${PESAN_TAK_TERBACA_KEDUA} Run this again.`);
+      if (jalan.perluAktif > 0) bagian.push(pesanPerluAktif(jalan.perluAktif));
+      if (jalan.buntu > 0) bagian.push(pesanBuntu(jalan.buntu));
+      if (takBisa) bagian.push(pemilik ? SARAN_GAGAL_PEMILIK : SARAN_GAGAL);
+      throw new Error(bagian.join(" "));
     }
     return { baru: false, diperbaiki: r.diperbaiki, dikembalikan: jalan.dikembalikan };
   }
@@ -284,12 +397,14 @@ export async function pasangProduksi({ auth, klien, nama, tahap }) {
 }
 
 /**
- * --tambah-anggota: the ONE new sign-in account (enabled, with an e-mail, no pengguna row) becomes a member with one role.
+ * --tambah-anggota: the ONE new sign-in account (enabled, with an e-mail, no pengguna row, no mark of the right to sign in)
+ * becomes a member with one role.
  * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, peran: string, toko: string }} o
  * [rev 3.56] First the right to sign in is set for members who lack it (perbaikiKlaim). A run that repaired anybody ends
  * well and adds NOBODY (`toko` null), whatever new account is there; the next run adds the next person.
- * [rev 3.56] Then the name: when a member already has it, nobody is added either (`senama` true). The run ends well when
- * that member can sign in (the retry of a run whose right was set after all), and is refused when they cannot.
+ * [rev 3.56] Then the name: when a member already has it (kerangkaNama), nobody is added either. The run ends well
+ * (`senama` true) only for a true retry: that member can sign in, has exactly the chosen role in exactly the chosen stores,
+ * and no enabled new account is waiting. Otherwise it is refused, with words that say which case it is.
  * @returns {Promise<{ toko: string[] | null, menunggu: number, diperbaiki: number, senama: boolean }>} the stores (null: nobody was
  *   added), how many new accounts are not members yet (after an add: the disabled ones), how many members got their right to
  *   sign in, and whether nobody was added because the name is a member's already
@@ -305,9 +420,19 @@ export async function tambahAnggota({ auth, klien, nama, peran, toko }) {
   const pemilik = await pemilikPertama(klien, tujuan.map((t) => t.id));
   if (!pemilik) throw new Error("No active owner of every chosen store was found. Nothing was changed. Tell the agent.");
 
-  const kenal = new Set((await klien.query("SELECT uid FROM pengguna")).rows.map((r) => r.uid));
-  const akun = await daftarPengguna(auth);
-  const baru = akun.filter((u) => u.email && !kenal.has(u.uid));
+  const orang = (await klien.query(`SELECT p.uid, p.nama, (p.aktif AND EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = p.uid AND k.aktif)) AS anggota,
+      COALESCE((SELECT jsonb_object_agg(t.kode, k.peran) FROM keanggotaan_toko k JOIN toko t ON t.id = k.toko_id
+                WHERE k.pengguna_uid = p.uid AND k.aktif), '{}'::jsonb) AS peran
+    FROM pengguna p`)).rows;
+  for (const p of orang) ingat(p.uid);
+  const kenal = new Set(orang.map((p) => p.uid));
+  const akun = await daftarAkun(auth, `Nobody was added. ${LAGI_ATAU_AGEN}`);
+  // [rev 3.56] new = no row AND no mark of the right in any state. An account with a mark was a member before (an emptying
+  // removes the rows, never the mark), was made by `pengguna.mjs buat`, or had its right taken away: nobody chose it in THIS
+  // run, so it never gets the name and role typed here. `bekas` counts the enabled ones, for the refusal's words only.
+  const tanpaBaris = akun.filter((u) => u.email && !kenal.has(u.uid));
+  const baru = tanpaBaris.filter((u) => u.belum);
+  const bekas = tanpaBaris.filter((u) => !u.belum && !u.nonaktif).length;
   const calon = baru.filter((u) => !u.nonaktif);
   // [rev 3.56] Repair first, and a run that repaired anybody adds NOBODY: the retry "with the same choices" after a
   // member was saved without the right must never give that name and role to the next person's account, which may have
@@ -319,21 +444,34 @@ export async function tambahAnggota({ auth, klien, nama, peran, toko }) {
   // is still missing when the retry starts; the right may have been set after all (its answer was lost), set by another
   // run in between, or the account disabled. With a member of this name already there, the "one new account" is somebody
   // else's: nobody is added. Every user row counts, switched off or not.
-  const senama = (await klien.query(`SELECT p.uid, (p.aktif AND EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = p.uid AND k.aktif)) AS anggota
-    FROM pengguna p
-    WHERE lower(regexp_replace(btrim(p.nama), '\\s+', ' ', 'g')) = lower(regexp_replace(btrim($1), '\\s+', ' ', 'g'))`, [namaBersih])).rows;
+  const kerangka = kerangkaNama(namaBersih);
+  const senama = orang.filter((p) => kerangkaNama(p.nama) === kerangka);
   if (senama.length > 0) {
     if (!senama.every((x) => x.anggota && akun.some((u) => u.uid === x.uid && !u.nonaktif && u[KLAIM]))) {
       throw new Error("A member with this name already exists, but cannot sign in to the app: the sign-in account is disabled or gone, the right to sign in was taken away, or the member is switched off. Nobody was added. For the same person, tell the agent. For another person, run this again with a name that tells them apart.");
     }
+    // [rev 3.56] a green run must mean "nothing more is needed": only the same role in the same stores is a retry ...
+    const sama = (x) => Object.keys(x.peran).length === kode.length && kode.every((kd) => x.peran[kd] === peran);
+    if (!senama.some(sama)) {
+      throw new Error("A member with this name already exists and can sign in, but with another role or store than chosen here. Nobody was added and nothing was changed. To change that member's role or store, tell the agent. For another person, run this again with a name that tells them apart.");
+    }
+    // ... and only while no new account waits: otherwise the owner may take the green run for "that account was added"
+    if (calon.length > 0) {
+      throw new Error("A member with this name already exists and can sign in, with the chosen role and store: for that person nothing more is needed. But a new sign-in account is waiting, and nobody was added to it in this run. For another person, run this again with that person's own name (two people need names that tell them apart).");
+    }
     return { toko: null, menunggu: baru.length, diperbaiki: 0, senama: true };
   }
   if (calon.length > 1) throw new Error(pesanBanyakAkunBaru(calon.length));
-  if (calon.length === 0) throw new Error(PESAN_TIDAK_ADA_AKUN_BARU);
-  // an explicit add sets the right whatever it was before (also after a removal with klaim --cabut): the owner chose this account
+  if (calon.length === 0) throw new Error(bekas > 0 ? `${PESAN_TIDAK_ADA_AKUN_BARU} ${pesanAkunBekas(bekas)}` : PESAN_TIDAK_ADA_AKUN_BARU);
   const { uid } = calon[0];
 
   await dalamTransaksi(klien, async () => {
+    // [rev 3.56] still new HERE: simpan_pengguna on a uid that has a row renames that member. The row list above was read
+    // before the accounts; another run may have added this very account meanwhile (the workflows run one at a time, a
+    // run by hand need not)
+    if ((await klien.query("SELECT 1 FROM pengguna WHERE uid = $1", [uid])).rowCount > 0) {
+      throw new Error("The new sign-in account became a member in another run while this one was working. Nobody was added in this run. Run this again.");
+    }
     await aksiPipa(klien, "simpan_pengguna", pemilik, tujuan[0].id, { versi: 1, uid, nama: namaBersih });
     for (const t of tujuan) await aksiPipa(klien, "ubah_keanggotaan", pemilik, t.id, { versi: 1, pengguna_uid: uid, peran });
   });
@@ -350,14 +488,18 @@ export async function tambahAnggota({ auth, klien, nama, peran, toko }) {
  * Makes every enabled e-mail account without a pengguna row a kasir of every store. The rows are all or nothing per run.
  * [rev 3.56] Left out (`dilewati`): an account whose right to sign in was taken away on purpose, or holds a value no tool here
  * writes. This is a bulk step, and nobody chose that account: after --atur-ulang emptied the member list the mark on the
- * account is all that is left of the removal. A right that cannot be set is counted (`gagal`), not thrown: the rows are saved.
+ * account is all that is left of the removal. Left out too: the uids in `lewati`, the members who were switched off in the
+ * app before --atur-ulang emptied the list (aturUlang remembers them; their accounts carry no mark of that).
+ * A right that cannot be set is counted (`gagal`), not thrown: the rows are saved. A listing that fails throws GalatAkun
+ * before anything is written.
  * @returns {Promise<{ baru: number, gagal: number, dilewati: number }>} how many were added, for how many of them the right to
  *   sign in could not be set, and how many accounts were left out
  */
-export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
+export async function tambahKasir({ auth, klien, uidPemilik, toko, lewati = [] }) {
   const kenal = new Set((await klien.query("SELECT uid FROM pengguna")).rows.map((r) => r.uid));
-  const calon = (await daftarPengguna(auth)).filter((u) => !u.nonaktif && u.email && !kenal.has(u.uid));
-  const baru = calon.filter((u) => u[KLAIM] || u.belum);
+  const tinggal = new Set(lewati);
+  const calon = (await daftarAkun(auth)).filter((u) => !u.nonaktif && u.email && !kenal.has(u.uid));
+  const baru = calon.filter((u) => (u[KLAIM] || u.belum) && !tinggal.has(u.uid));
   const dilewati = calon.length - baru.length;
   if (baru.length === 0) return { baru: 0, gagal: 0, dilewati };
   const idToko = Object.values(toko);
@@ -389,6 +531,7 @@ export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
 
 /**
  * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, nama: string, kasir?: boolean, uidTetap?: string | null,
+ *           lewati?: string[], salinanSatu?: boolean,
  *           muatContoh?: null | ((klien: import("pg").Client, o: { uid: string, toko: Record<string, string> }) => Promise<any>) }} o
  * @returns {Promise<{ baru: boolean, toko: string[], contoh: any, kasirBaru: number | null, kasirGagal: number, kasirDilewati: number,
  *   diperbaiki: number, gagal: number, dikembalikan: boolean }>} `baru` false: the database was set up before
@@ -397,16 +540,22 @@ export async function tambahKasir({ auth, klien, uidPemilik, toko }) {
  * command line can tell what was done. The owner's own right failing stops the run at once (fixed words too): the next run
  * finishes the setup.
  */
-export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false, uidTetap = null }) {
-  const namaBersih = rapikanNama(nama);
+export async function pasang({ auth, klien, nama, muatContoh = null, kasir = false, salinanSatu = false, uidTetap = null, lewati = [] }) {
+  // after --atur-ulang the name is the one remembered from this database: it is not judged again (the copy is empty by now)
+  const namaBersih = uidTetap ? String(nama ?? "").trim() || "Pemilik" : rapikanNama(nama);
   const sudah = await sudahDipasang(klien);
-  const akun = await daftarPengguna(auth);
+  // [rev 3.56] fixed words when the accounts cannot be listed; after --atur-ulang they say what state the copy is in
+  const akun = await daftarAkun(auth, uidTetap
+    ? "The practice copy was emptied and has its owner and fresh stores again, but the rest of the setup was not done. Run this again WITHOUT atur_ulang (tick tambah_kasir if the other accounts should be cashiers again)."
+    : `Nothing was changed. ${LAGI_ATAU_AGEN}`);
+  ingat(uidTetap);
   let uid;
   if (sudah) {
     // set up before: the owner is the active pemilik of the stores; anything else is not for this tool
     const p = await klien.query("SELECT DISTINCT pengguna_uid AS uid FROM keanggotaan_toko WHERE peran = 'pemilik' AND aktif");
     if (p.rows.length !== 1) throw new Error("The database is already set up, with no single owner. Nothing was changed. Tell the agent.");
     uid = p.rows[0].uid;
+    ingat(uid);
     if (!akun.some((u) => u.uid === uid && !u.nonaktif)) {
       throw new Error("The database is already set up, but its owner's sign-in account no longer exists or is disabled. Nothing was changed. Tell the agent.");
     }
@@ -438,10 +587,23 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
   // [rev 3.18] --salinan-satu: one printed copy per document (decision 288), for practice stores made when the default was two
   if (salinanSatu) for (const id of Object.values(toko)) await aksiPipa(klien, "simpan_toko", uid, id, { versi: 1, salinan_cetak: 1 });
   const contoh = muatContoh ? await muatContoh(klien, { uid, toko }) : null;
-  const k = kasir ? await tambahKasir({ auth, klien, uidPemilik: uid, toko }) : null;
+  // [rev 3.56] the cashier step reads the accounts again; when that fails, everything above is done and is told all the same
+  let k = null;
+  let kasirTakTerbaca = false;
+  if (kasir) {
+    try {
+      k = await tambahKasir({ auth, klien, uidPemilik: uid, toko, lewati });
+    } catch (err) {
+      if (!(err instanceof GalatAkun)) throw err;
+      kasirTakTerbaca = true;
+    }
+  }
   const hasil = { baru: !sudah, toko: Object.keys(toko), contoh, kasirBaru: k ? k.baru : null, kasirGagal: k?.gagal ?? 0, kasirDilewati: k?.dilewati ?? 0,
     diperbaiki: r.diperbaiki, gagal: r.gagal, dikembalikan };
   const masalah = [];
+  if (kasirTakTerbaca) {
+    masalah.push(`The sign-in accounts could not be read from Firebase a second time, so no cashier was added. Run this again${uidTetap ? " WITHOUT atur_ulang and with tambah_kasir ticked" : ""}: it adds the cashiers. If it keeps failing, tell the agent.`);
+  }
   if (r.gagal > 0) masalah.push(`${pesanPerbaikan(r)} ${saranGagal(r)}`);
   if (hasil.kasirGagal > 0) masalah.push(`${hasil.kasirBaru} cashier(s) were saved, but the right to sign in could not be set for ${hasil.kasirGagal}. Run this again: it only sets that right.`);
   if (masalah.length > 0) throw Object.assign(new Error(masalah.join(" ")), { hasil });
@@ -452,8 +614,10 @@ export async function pasang({ auth, klien, nama, muatContoh = null, kasir = fal
  * --atur-ulang: remembers the owner and whether cashiers existed, then empties the practice copy (kosongkan).
  * Refused, with nothing removed, when the word is not KOSONGKAN, when there is no single active owner, or when that
  * owner's sign-in account no longer exists or is disabled.
+ * [rev 3.56] It also remembers who was switched off in the app (`dimatikan`: a user switched off, or without any active
+ * membership): the emptying removes every trace of that from the database, and the cashier step must not bring them back.
  * @param {{ auth: import("firebase-admin/auth").Auth, klien: import("pg").Client, lingkungan: string, kata: string }} o
- * @returns {Promise<{ uid: string, nama: string, kasirAda: boolean }>}
+ * @returns {Promise<{ uid: string, nama: string, kasirAda: boolean, dimatikan: string[] }>}
  */
 export async function aturUlang({ auth, klien, lingkungan, kata }) {
   if (lingkungan === "produksi") throw new Error("--atur-ulang is for the practice copy only");
@@ -462,15 +626,18 @@ export async function aturUlang({ auth, klien, lingkungan, kata }) {
     JOIN pengguna g ON g.uid = k.pengguna_uid WHERE k.peran = 'pemilik' AND k.aktif`);
   if (p.rows.length !== 1) throw new Error("The practice copy has no single owner, so it cannot be started again safely. Nothing was removed. Tell the agent.");
   const { uid, nama } = p.rows[0];
-  const akun = await daftarPengguna(auth);
+  ingat(uid);
+  const akun = await daftarAkun(auth, `Nothing was removed. ${LAGI_ATAU_AGEN}`);
   if (!akun.some((u) => u.uid === uid && !u.nonaktif)) {
     throw new Error("The owner's sign-in account no longer exists or is disabled. Nothing was removed. Tell the agent.");
   }
   const kasirAda = (await klien.query("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE peran <> 'pemilik' AND aktif")).rows[0].n > 0;
+  const dimatikan = (await klien.query(`SELECT p.uid FROM pengguna p
+    WHERE NOT p.aktif OR NOT EXISTS (SELECT 1 FROM keanggotaan_toko k WHERE k.pengguna_uid = p.uid AND k.aktif) ORDER BY p.uid`)).rows.map((x) => x.uid);
   // [owner 13 Dec 2026] emptying and the owner's pasang_awal are ONE transaction: a failure in between can never leave a
   // database with no owner. The practice copy may hold nota dated 2027 (its clock moves on), so that guard is skipped here.
   await kosongkan(klien, { lingkungan, abaikanNotaNyata: true, sebelumCommit: (k) => pasangPemilik(k, uid, nama.trim()) });
-  return { uid, nama, kasirAda };
+  return { uid, nama, kasirAda, dimatikan };
 }
 
 /** Options that do not go together, refused before anything is opened. */
@@ -496,10 +663,23 @@ function periksaOpsi(a, lingkungan, env) {
 
 /**
  * The command line. `auth` and `cetak` are replaced only by the tests (a fake Auth, captured output).
+ * [rev 3.56] Whatever stops the run leaves through pesanLog: no account's e-mail or uid in the words that are thrown.
  * @param {string[]} argv
  * @param {{ env?: NodeJS.ProcessEnv, auth?: any, cetak?: (baris: string) => void }} [o]
  */
-export async function utama(argv, { env = process.env, auth: authLuar = null, cetak = console.log } = {}) {
+export async function utama(argv, o = {}) {
+  dikenal.clear();
+  try {
+    return await jalankan(argv, o);
+  } catch (err) {
+    // [rev 3.56] the last net before the public log (see pesanLog)
+    const pesan = pesanLog(err);
+    if (err instanceof Error && pesan === err.message) throw err;
+    throw new Error(pesan);
+  }
+}
+
+async function jalankan(argv, { env = process.env, auth: authLuar = null, cetak = console.log } = {}) {
   const { values: a } = parseArgs({
     args: argv,
     options: {
@@ -588,9 +768,10 @@ export async function utama(argv, { env = process.env, auth: authLuar = null, ce
     let galat = null;
     try {
       h = await pasang({ auth, klien, nama: ulang?.nama ?? namaDiketik ?? "Pemilik", muatContoh, kasir: a["tambah-kasir"] || (ulang?.kasirAda ?? false),
-        salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null });
+        salinanSatu: a["salinan-satu"], uidTetap: ulang?.uid ?? null, lewati: ulang?.dimatikan ?? [] });
     } catch (err) {
-      // [rev 3.56] a member's right that could not be set stopped nothing: what WAS done is told first, then the run ends with the error
+      // [rev 3.56] a member's right that could not be set, or a cashier step that could not read the accounts, stopped nothing:
+      // what WAS done is told first, then the run ends with the error
       if (!err?.hasil) throw err;
       h = err.hasil;
       galat = err;
@@ -601,7 +782,7 @@ export async function utama(argv, { env = process.env, auth: authLuar = null, ce
     if (h.contoh?.dasar) cetak(`  no sample items (--tanpa-contoh); practice settings set: tax rows added ${h.contoh.dasar.pajak}, Toko kedua Stok minus Blokir`);
     else if (h.contoh) cetak(h.contoh.dilewati ? "  sample data: items already exist, nothing loaded" : `  sample data loaded: ${JSON.stringify(h.contoh)}`);
     if (h.kasirBaru !== null) cetak(`  cashier accounts added: ${h.kasirBaru}`);
-    if (h.kasirDilewati > 0) cetak(`  left out: ${h.kasirDilewati} account(s) whose right to sign in was taken away (to add one again, use the one-member step with that person's name)`);
+    if (h.kasirDilewati > 0) cetak(`  left out: ${h.kasirDilewati} account(s): the right to sign in was taken away, or the member was switched off in the app before this copy was started again. To let such a person in again, delete that sign-in account in the Firebase console, add it again, then use the one-member step.`);
     if (h.diperbaiki > 0) cetak(`  right to sign in set for ${h.diperbaiki} member(s) who lacked it`);
     cetak("  The owner can now sign in to the practice app with the e-mail and password they typed in the Firebase console.");
     if (galat) throw galat;

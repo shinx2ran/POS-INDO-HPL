@@ -10,6 +10,7 @@ import { urlDb } from "../lib/koneksi.mjs";
 import { terapkanSql } from "../lib/migrasi.mjs";
 import { MULAI_JUAL_ASLI, MULAI_JUAL_GLADI_PALING_LAMBAT, NAMA_NOTA_GLADI, NAMA_NOTA_KOSONG } from "../lib/tahap.mjs";
 import { PERAN_ANGGOTA, PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN_BARU, PESAN_TIDAK_ADA_AKUN_PRODUKSI, aturanTahap, pasang, perbaikiKlaim, pesanBanyakAkunBaru, utama } from "../pasang-awal.mjs";
+import * as alatPasang from "../pasang-awal.mjs";
 import { aturKlaim, daftarPengguna } from "../pengguna.mjs";
 import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
 import { salinDb } from "./saldo-bantu.mjs";
@@ -472,15 +473,24 @@ describe("--tambah-anggota", () => {
     assert.match(h1.galat, /member was saved, but the right to sign in could not be set\. Run this again with the same choices \(the same name\)/);
     const sesudah1 = await potret();
     auth.akun.push(orang("tiga"));
-    // the same name, typed a little differently
+    // the same name, typed a little differently. [k4A-5] With the next person's account waiting the run does not end well:
+    // a green run would read as "that account was added"
     const h2 = await tambah("pemilik", "keduanya", { POS_NAMA: "  orang  uji DUA " });
-    assert.equal(h2.galat, null);
-    assert.match(h2.keluar, /A member with this name already exists and can sign in/);
-    assert.match(h2.keluar, /nobody was added in this run/i);
-    assert.match(h2.keluar, /not members yet: 1\./);
-    assert.doesNotMatch(h2.keluar, /uid-uji|@|Orang|orang/);
+    assert.match(h2.galat, /already exists and can sign in, with the chosen role and store: for that person nothing more is needed\. But a new sign-in account is waiting, and nobody was added to it in this run/);
+    assert.equal(h2.keluar, "");
+    assert.doesNotMatch(h2.galat, /uid-uji|@|Orang|orang/);
     assert.deepEqual(await potret(), sesudah1, "the retry wrote nothing");
     assert.equal(auth.akun[2].klaim, undefined);
+    // with that account disabled for the moment (kept for the next run) the true retry ends well and says how many wait
+    auth.akun[2].nonaktif = true;
+    const h2b = await tambah("pemilik", "keduanya", { POS_NAMA: "Orang Uji Dua" });
+    assert.equal(h2b.galat, null);
+    assert.match(h2b.keluar, /A member with this name already exists and can sign in/);
+    assert.match(h2b.keluar, /nobody was added in this run/i);
+    assert.match(h2b.keluar, /not members yet: 1\./);
+    assert.doesNotMatch(h2b.keluar, /uid-uji|@|Orang|orang/);
+    assert.deepEqual(await potret(), sesudah1);
+    auth.akun[2].nonaktif = false;
     // another name is another person: that account is added
     const h3 = await tambah("kasir", "CV", { POS_NAMA: "Orang Uji Tiga" });
     assert.equal(h3.galat, null);
@@ -495,8 +505,7 @@ describe("--tambah-anggota", () => {
     const sebelum = await potret();
     auth.akun.push(orang("tiga"));
     const h2 = await tambah("pemilik", "keduanya", { POS_NAMA: "Orang Uji Dua" });
-    assert.equal(h2.galat, null);
-    assert.match(h2.keluar, /already exists and can sign in/);
+    assert.match(h2.galat, /already exists and can sign in, with the chosen role and store.*a new sign-in account is waiting, and nobody was added to it/s); // [k4A-5]
     assert.deepEqual(await potret(), sebelum);
     assert.deepEqual(await anggota("uid-uji-tiga"), []);
     assert.equal(auth.akun[2].klaim, undefined);
@@ -561,9 +570,17 @@ describe("--tambah-anggota", () => {
     auth.akun[0].nonaktif = true;
     await aturKlaim(auth, "uid-uji-dua", false);
     const h2 = await alat(auth, ["--tahap", "asli"]);
-    assert.equal(h2.galat, null);
     assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: false }, { pos_anggota: true }]);
-    assert.doesNotMatch(h2.keluar, /given back/);
+    // [k4A-8] TOKO2 is fine, but the CV's only owner is the disabled account: the run says so and does not end well
+    assert.match(h2.galat, /^Production is already set up\. 1 store\(s\) have no owner who can sign in, and no right was given back for them/);
+    assert.doesNotMatch(`${h2.galat} ${h2.keluar}`, /given back, because/);
+    // with a second owner of the CV who signs in, every store has somebody: it ends well, and the right stays away
+    auth.akun.push(orang("empat"));
+    assert.equal((await tambah("pemilik", "CV", { POS_NAMA: "Orang Uji empat" })).galat, null);
+    const h3 = await alat(auth, ["--tahap", "asli"]);
+    assert.equal(h3.galat, null);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: false }, { pos_anggota: true }, { pos_anggota: true }]);
+    assert.doesNotMatch(h3.keluar, /given back/);
   });
 
   it("[kA2-2] the way back in: when NO owner of a store can sign in, the setup run gives one owner the right back and says so", async () => {
@@ -574,8 +591,9 @@ describe("--tambah-anggota", () => {
     assert.deepEqual(auth.akun[0].klaim, { pos_anggota: true });
     assert.match(h.keluar, /right to sign in of 1 owner\(s\) had been taken away and was given back, because otherwise no owner of a store could sign in/);
     assert.doesNotMatch(h.keluar, /uid-uji|@/);
-    // per store: the CV has an owner of its own whose right was taken away, the full owner's account is disabled, and
-    // TOKO2 has an owner who signs in. Only the CV's owner gets the right back.
+    // per store: the CV has an owner of its own whose right was taken away; the full owner's account is disabled AND their
+    // right was taken away too (were it only disabled, enabling it would be the way in: [k4A-4]); TOKO2 has an owner who
+    // signs in. Only the CV's owner gets the right back.
     auth.akun.push(orang("dua"));
     assert.equal((await tambah("pemilik", "CV", { POS_NAMA: "Orang Uji Dua" })).galat, null);
     auth.akun.push(orang("tiga"));
@@ -583,12 +601,13 @@ describe("--tambah-anggota", () => {
     auth.akun.push(orang("empat"));
     assert.equal((await tambah("pemilik", "TOKO2", { POS_NAMA: "Orang Uji Empat" })).galat, null);
     auth.akun[0].nonaktif = true;
+    await aturKlaim(auth, "uid-uji-satu", false);
     await aturKlaim(auth, "uid-uji-dua", false);
     await aturKlaim(auth, "uid-uji-empat", false);
     const h2 = await alat(auth, ["--tahap", "gladi"]);
     assert.equal(h2.galat, null);
     assert.match(h2.keluar, /right to sign in of 1 owner\(s\) had been taken away and was given back/);
-    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: true }, { pos_anggota: true }, { pos_anggota: false }]);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: false }, { pos_anggota: true }, { pos_anggota: true }, { pos_anggota: false }]);
     // and when that cannot be set, the message says so without the cause
     await aturKlaim(auth, "uid-uji-dua", false);
     const h3 = await alat(authPalsu(auth.akun, { gagalKlaim: true }), ["--tahap", "gladi"]);
@@ -649,6 +668,218 @@ describe("--tambah-anggota", () => {
     auth.getUser = async (uid) => ({ ...(await baca(uid)), disabled: auth.akun.find((x) => x.uid === uid).nonaktif === true });
     assert.deepEqual(await perbaikiKlaim(auth, k, lama2), { diperbaiki: 0, gagal: 0, gagalPemilik: 0 });
     assert.equal(auth.akun[1].klaim, undefined);
+  });
+
+  // ---- [rev 3.56] the independent check of the setup tools (k4A-1 .. k4A-8)
+  it("[k4A-1, k4A-3] an account that ever carried a mark of the right to sign in is never the 'one new account'", async () => {
+    // taken away on purpose, in place without a member row (as `pengguna.mjs buat` leaves it), and a value no tool writes
+    for (const klaim of [{ pos_anggota: false }, { pos_anggota: true }, { pos_anggota: "true", lain: 3 }]) {
+      auth.akun.length = 1;
+      auth.akun.push(orang("dua", { klaim: { ...klaim } }));
+      const awal = await potret();
+      const h = await tambah("kasir", "CV", { POS_NAMA: "Orang Uji Dua" });
+      assert.match(h.galat, /^No new sign-in account found\..* 1 sign-in account\(s\) without a member are not new/s, JSON.stringify(klaim));
+      assert.match(h.galat, /delete that sign-in account in the Firebase console, add it again/);
+      assert.doesNotMatch(h.galat, /uid-uji|@|Orang/);
+      assert.deepEqual(await potret(), awal, "nothing was written");
+      assert.deepEqual(auth.akun[1].klaim, klaim, "the mark is as it was");
+      // with a truly new account beside it, that one is added, and the old one is not counted as waiting
+      auth.akun.push(orang("tiga"));
+      const h2 = await tambah("kasir", "CV", { POS_NAMA: `Orang Uji Tiga ${JSON.stringify(klaim).length}` });
+      assert.equal(h2.galat, null);
+      assert.deepEqual(await anggota("uid-uji-tiga"), [{ kode: "CV", peran: "kasir", aktif: true }]);
+      assert.deepEqual(await anggota("uid-uji-dua"), []);
+      assert.match(h2.keluar, /still waiting \(disabled in the Firebase console\): 0\./);
+      assert.deepEqual(auth.akun[1].klaim, klaim);
+      await dbSegar();
+      auth = authPalsu([orang("satu")]);
+      assert.equal((await alat(auth, ["--tahap", "gladi"])).galat, null);
+    }
+  });
+
+  it("[k4A-5] the same name ends well only for a true retry: the same role and store, and no new account waiting", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV", { POS_NAMA: "Budi Uji" })).galat, null);
+    const awal = await potret();
+    // the same choices again: nothing more is needed
+    const sama = await tambah("kasir", "CV", { POS_NAMA: "budi  UJI" });
+    assert.equal(sama.galat, null);
+    assert.match(sama.keluar, /already exists and can sign in.*nothing more is needed/s);
+    // another role or store: not "nothing more is needed", and nothing is changed
+    for (const [peran, toko] of [["admin", "keduanya"], ["admin", "CV"], ["kasir", "TOKO2"], ["kasir", "keduanya"]]) {
+      const h = await tambah(peran, toko, { POS_NAMA: "Budi Uji" });
+      assert.match(h.galat, /already exists and can sign in, but with another role or store than chosen here\. Nobody was added and nothing was changed/, `${peran} ${toko}`);
+      assert.doesNotMatch(`${h.galat} ${h.keluar}`, /uid-uji|@|Budi|nothing more is needed/);
+    }
+    // the same choices, but a new account is waiting: the run does not end well, so nobody thinks that account was added
+    auth.akun.push(orang("tiga"));
+    const h = await tambah("kasir", "CV", { POS_NAMA: "Budi Uji" });
+    assert.match(h.galat, /already exists and can sign in, with the chosen role and store: for that person nothing more is needed\. But a new sign-in account is waiting/);
+    assert.doesNotMatch(h.galat, /uid-uji|@|Budi/);
+    assert.deepEqual(await potret(), awal);
+    assert.equal(auth.akun[2].klaim, undefined);
+    // ... a DISABLED new account (the next person's, kept for the next run) does not stop the true retry
+    auth.akun[2].nonaktif = true;
+    assert.equal((await tambah("kasir", "CV", { POS_NAMA: "Budi Uji" })).galat, null);
+  });
+
+  /** 'dua' saved as pemilik of both stores, the right set but its answer lost; then the next person's account 'tiga' is there. */
+  const jawabanHilang = async (nama) => {
+    auth.akun.push(orang("dua"));
+    const asli = auth.setCustomUserClaims;
+    auth.setCustomUserClaims = async (uid, c) => { await asli(uid, c); throw new Error("socket hang up"); };
+    const h1 = await tambah("pemilik", "keduanya", { POS_NAMA: nama });
+    auth.setCustomUserClaims = asli;
+    assert.match(h1.galat, /adds nobody twice/);
+    auth.akun.push(orang("tiga"));
+  };
+  const SERUPA = {
+    "capitals and spaces": ["Istri Uji", "  ISTRI   uji "],
+    "a tab": ["Istri Uji", "Istri\tUji"],
+    "a no-break space": ["Istri Uji", "Istri\u00a0Uji"],
+    "a zero-width space inside": ["Istri Uji", "Istri\u200b Uji"],
+    "a zero-width space at the end": ["Istri Uji", "Istri Uji\u200b"],
+    "an accent typed as its own character": ["Ren\u00e9 Uji", "Rene\u0301 Uji"],
+    "a capital accent": ["Ren\u00e9 Uji", "REN\u00c9 UJI"],
+    "a curly apostrophe": ["Ma'ruf Uji", "Ma\u2019ruf Uji"],
+    "no space at all": ["Istri Uji", "IstriUji"],
+    "punctuation the database treats specially": ["100%_O'Uji\\s", "100%_O'Uji\\s"],
+  };
+  for (const [apa, [n1, n2]] of Object.entries(SERUPA)) {
+    it(`[k4A-6] a name that only looks different (${apa}) is the same name: the retry adds nobody`, async () => {
+      await jawabanHilang(n1);
+      const sebelum = await potret();
+      const h = await tambah("pemilik", "keduanya", { POS_NAMA: n2 });
+      assert.ok(h.galat, "a new account is waiting, so the run does not end well");
+      assert.match(h.galat, /already exists and can sign in/);
+      assert.deepEqual(await anggota("uid-uji-tiga"), [], "the next person's account became an owner under the first person's name");
+      assert.deepEqual(await potret(), sebelum);
+      assert.equal(auth.akun[2].klaim, undefined);
+    });
+  }
+  it("[k4A-6] the name as stored: no character that cannot be seen, single plain spaces; only Latin letters; at least one letter or digit", async () => {
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV", { POS_NAMA: "\u200b  Rene\u0301\u00a0\tUji\u200b " })).galat, null);
+    assert.deepEqual(await q("SELECT nama FROM pengguna WHERE uid = 'uid-uji-dua'"), [{ nama: "Ren\u00e9 Uji" }]);
+    auth.akun.push(orang("tiga"));
+    const awal = await potret();
+    // a look-alike letter of another alphabet (here a Cyrillic i) cannot be told from the Latin one by eye
+    const h = await tambah("kasir", "CV", { POS_NAMA: "Istri Uj\u0456" });
+    assert.match(h.galat, /--nama may hold Latin letters only/);
+    for (const kosong of ["' -", "\u200b\u200b", "...", "\u00a0"]) assert.match((await tambah("kasir", "CV", { POS_NAMA: kosong })).galat, /--nama must/);
+    assert.deepEqual(await potret(), awal);
+    assert.equal(auth.akun[2].klaim, undefined);
+    // the first setup cleans the owner's name the same way
+    await dbSegar();
+    const baru = authPalsu([orang("satu")]);
+    assert.match((await alat(baru, ["--tahap", "asli"], { POS_NAMA: "\u041f\u0435\u043c\u0438\u043b\u0438\u043a" })).galat, /--nama may hold Latin letters only/);
+    assert.equal((await alat(baru, ["--tahap", "asli"], { POS_NAMA: " Pemilik\u00a0Uji\u200b " })).galat, null);
+    assert.deepEqual(await q("SELECT nama FROM pengguna"), [{ nama: "Pemilik Uji" }]);
+  });
+
+  it("[k4A-4] no right is given back while an owner of that store is only disabled: the run says to enable that account", async () => {
+    // 'satu' owns both stores and holds the right, but the account is disabled; 'dua' (TOKO2) had the right taken away
+    // on purpose; 'tiga' owns the CV and can sign in
+    for (const [n, toko] of [["dua", "TOKO2"], ["tiga", "CV"]]) {
+      auth.akun.push(orang(n));
+      assert.equal((await tambah("pemilik", toko, { POS_NAMA: `Orang Uji ${n}` })).galat, null);
+    }
+    auth.akun[0].nonaktif = true;
+    await aturKlaim(auth, "uid-uji-dua", false);
+    const awal = await potret();
+    const h = await alat(auth, ["--tahap", "asli"]);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: false }, { pos_anggota: true }], "the right taken away stayed away");
+    assert.match(h.galat, /^Production is already set up\. 1 store\(s\) have no owner who can sign in, and no right was given back for them: the sign-in account of an owner of such a store is only disabled\. Enable it in the Firebase console/);
+    assert.doesNotMatch(`${h.galat} ${h.keluar}`, /uid-uji|@|Orang|given back, because/);
+    assert.deepEqual(await potret(), awal);
+    // the same when that disabled owner's right was never set: enabling the account lets the next run set it
+    auth.akun[0].klaim = undefined;
+    assert.match((await alat(auth, ["--tahap", "asli"])).galat, /1 store\(s\) have no owner who can sign in, and no right was given back/);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: false });
+    auth.akun[0].nonaktif = false;
+    const h2 = await alat(auth, ["--tahap", "asli"]);
+    assert.equal(h2.galat, null);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: false }, { pos_anggota: true }]);
+  });
+
+  it("[k4A-8] a store left with no owner who can sign in is never passed over in silence", async () => {
+    // 'satu' owns both stores, the account is disabled; 'dua' owns TOKO2 only and can sign in: the CV has nobody
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("pemilik", "TOKO2", { POS_NAMA: "Orang Uji Dua" })).galat, null);
+    auth.akun[0].nonaktif = true;
+    const h = await alat(auth, ["--tahap", "asli"]);
+    assert.match(h.galat, /1 store\(s\) have no owner who can sign in, and no right was given back for them.*Enable it in the Firebase console/s);
+    assert.doesNotMatch(h.keluar, /The owner can sign in/);
+    // disabled AND taken away, so enabling would not help, and nobody else owns the CV: said too, with other advice
+    auth.akun[0].klaim = { pos_anggota: false };
+    const h2 = await alat(auth, ["--tahap", "asli"]);
+    assert.match(h2.galat, /^Production is already set up\. 1 store\(s\) have no owner who can sign in, and this run cannot change that: .* Tell the agent\.$/);
+    assert.doesNotMatch(h2.galat, /uid-uji|@|Enable it/);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: false }, { pos_anggota: true }]);
+  });
+
+  it("[k4A-2] when the accounts cannot be listed, Firebase's words never reach the output, and what was done is told", async () => {
+    const RAHASIA = /uid-uji|contoh\.test|Budi|raw cause/;
+    auth.akun.push(orang("dua"));
+    assert.equal((await tambah("kasir", "CV", { POS_NAMA: "Budi Uji" })).galat, null);
+    const asli = auth.listUsers;
+    // the first listing fails: the setup run and the add run
+    auth.listUsers = async () => { throw new Error("raw cause dua@contoh.test uid-uji-dua"); };
+    const awal = await potret();
+    const a = await alat(auth, ["--tahap", "asli"]);
+    assert.match(a.galat, /^The sign-in accounts could not be read from Firebase\. Nothing was changed\. Run this again/);
+    const b = await tambah("kasir", "CV", { POS_NAMA: "Budi Uji" });
+    assert.match(b.galat, /^The sign-in accounts could not be read from Firebase\. Nobody was added\. Run this again/);
+    assert.doesNotMatch(JSON.stringify([a, b]), RAHASIA);
+    assert.deepEqual(await potret(), awal);
+    // the second listing fails, after the repair set a member's right: the count is told
+    delete auth.akun[1].klaim;
+    let n = 0;
+    auth.listUsers = async () => { n += 1; if (n === 2) throw new Error("raw cause dua@contoh.test uid-uji-dua"); return asli(); };
+    const c = await alat(auth, ["--tahap", "asli"]);
+    assert.deepEqual(auth.akun[1].klaim, { pos_anggota: true });
+    assert.match(c.galat, /^Production is already set up\. The right to sign in was set for 1 member\(s\) but could not be set for 0\. The sign-in accounts could not be read a second time, so it was not checked that every store has an owner who can sign in\. Run this again\.$/);
+    assert.doesNotMatch(JSON.stringify(c), RAHASIA);
+  });
+
+  it("[k4A-2] the last net: an error from outside the tool that names an account is replaced by fixed words with its kind and code", async () => {
+    // the database itself refuses the first setup with words that carry the uid (a stand-in for any error nobody foresaw)
+    await dbSegar();
+    await k.query("RESET ROLE");
+    await k.query("CREATE FUNCTION zz_tolak() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'raw cause %', NEW.uid USING ERRCODE = 'P0001'; END $$");
+    await k.query("CREATE TRIGGER zz_tolak BEFORE INSERT ON pengguna FOR EACH ROW EXECUTE FUNCTION zz_tolak()");
+    await k.query(`SET ROLE ${PEMILIK_UJI}`);
+    const h = await alat(authPalsu([orang("satu")]), ["--tahap", "asli"]);
+    assert.match(h.galat, /^Stopped by an error whose words are not printed here, because they may name an account and this log is public \(kind [A-Za-z]+, code P0001\)\./);
+    assert.doesNotMatch(h.galat, /uid-uji|raw cause/);
+    assert.equal((await q("SELECT count(*)::int AS n FROM pengguna"))[0].n, 0);
+    // the words themselves: an e-mail address or a uid of this run hides the message; the deploy account and plain words do not
+    const { pesanLog } = alatPasang; // (nothing remembered is needed for an e-mail address)
+    assert.match(pesanLog(new Error("no such user siapa@contoh.test")), /^Stopped by an error whose words are not printed/);
+    assert.equal(pesanLog(new Error("IAM login failed for github-deploy@kasir-toko-ih.iam.")), "IAM login failed for github-deploy@kasir-toko-ih.iam.");
+    assert.equal(pesanLog(new Error("simpan_pengguna: BUKAN_PEMILIK")), "simpan_pengguna: BUKAN_PEMILIK");
+    assert.match(pesanLog(Object.assign(new Error("x@y.z"), { name: "Aneh <b>", code: "uid-uji-satu" })), /\(kind Error, code none\)/);
+    assert.match(pesanLog(Object.assign(new Error("x@y.z"), { name: "FirebaseAuthError", code: "auth/internal-error" })), /\(kind FirebaseAuthError, code auth\/internal-error\)/);
+  });
+
+  it("[k4A] an account that another run made a member while this run was reading is not renamed or given another role", async () => {
+    auth.akun.push(orang("dua"));
+    const asli = auth.listUsers;
+    let sekali = true;
+    // the second run happens between this run's reading of the member rows and its reading of the accounts
+    auth.listUsers = async () => {
+      const r = await asli();
+      if (sekali) {
+        sekali = false;
+        assert.equal((await tambah("kasir", "CV", { POS_NAMA: "Orang Lain" })).galat, null);
+      }
+      return r;
+    };
+    const h = await tambah("pemilik", "keduanya", { POS_NAMA: "Istri Uji" });
+    assert.match(h.galat, /became a member in another run while this one was working\. Nobody was added in this run/);
+    assert.doesNotMatch(h.galat, /uid-uji|@|Istri|Orang/);
+    assert.deepEqual(await anggota("uid-uji-dua"), [{ kode: "CV", peran: "kasir", aktif: true }]);
+    assert.deepEqual(await q("SELECT nama FROM pengguna WHERE uid = 'uid-uji-dua'"), [{ nama: "Orang Lain" }]);
   });
 
   it("works on a local (practice-kind) database too, outside GitHub, through --url", async () => {

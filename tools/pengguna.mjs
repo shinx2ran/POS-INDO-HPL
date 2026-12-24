@@ -11,10 +11,11 @@
 //   options: --proyek <project id> (default GCLOUD_PROJECT); with FIREBASE_AUTH_EMULATOR_HOST set the
 //            Admin SDK talks to the Auth emulator (tools/emu.mjs jalankan -- node tools/pengguna.mjs ...)
 //
-// [rev 3.56] A right taken away with --cabut comes back in three ways only, each somebody's explicit choice: this command;
-// adding that very account as a member again, one person at a time (pasang-awal.mjs --tambah-anggota); and the setup run
-// when otherwise NO owner of a store could sign in (it says so). No repair of missing rights and no bulk step (--tambah-kasir,
-// --atur-ulang) gives it back.
+// [rev 3.56] A right taken away with --cabut comes back in two ways only: this command, and the setup run when otherwise NO
+// owner of a store could sign in and no disabled owner's account could simply be enabled (it says so). No repair of missing
+// rights, no bulk step (--tambah-kasir, --atur-ulang) and no one-member step gives it back: pasang-awal.mjs --tambah-anggota
+// takes NEW accounts only (no member row and no mark of the right in any state). An account made with `buat` carries the
+// mark from the start, so that step never picks it either: its row and memberships are written as said below.
 // [Builder decision] The tool touches only Authentication. The database user row and the memberships are
 // written by actions: simpan_pengguna (jalur S or T) with the uid printed here, then ubah_keanggotaan.
 // A user without a pengguna row or a membership gets PENGGUNA_TIDAK_DIKENAL / BUKAN_ANGGOTA from every
