@@ -544,6 +544,7 @@ Fixed before the freeze and therefore not listed: k7K-1 to -3, k7D-4, k7L-1, -2,
 One line each; the full findings were not kept. Where a guide line or a test names the behaviour, start there.
 
 - **Structural fix for a sale in doubt:** a database action that burns an idempotency key, so "Masukkan dari awal" can never be followed by the first request landing late. Today the till guards this on the device (doubt record, four tries, Periksa). The largest single item of this list.
+- **Till, a sale whose outcome is unknown:** after three sends in a row whose answers are lost (the first cart, a changed cart, the changed cart refused), the record of the first sale goes although its request could still land; left open on purpose in commit 4864025 (`kirimTercatat` in `web/src/hal/Kasir.tsx` drops the record when the refused request equals the one recorded). The "burn the key" action closes it.
 - **Schema lane:** the points of the first review that need a schema change (kept for one migration after the opening).
 - **Refund "as paid" (`sesuai_bayar`):** a cancelled nota paid by several methods is refunded by one chosen method only.
 - **Koreksi:** the payment comparison of a Koreksi left out in K9; a second press while the first answer is under way (H11-1, H11-2); the re-press points of the approval dialog.

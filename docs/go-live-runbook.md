@@ -36,7 +36,7 @@ The plan assumes the shop is open 28 to 31 Dec and closed on 1 and 2 Jan.
 ## B. Sat 26 Dec: merge and first production release
 
 8. Wait for the builder to say "ready to merge".
-9. Reply **merge**. The builder puts the work on the main branch.
+9. Reply **merge**. The builder puts the work on the repository's default branch (the one GitHub shows when you open the repository). The merge itself starts nothing: no release, and no tests either (they run as the first step of every release and stop it when one fails).
 10. On GitHub, open **Actions**. You should now see **Siapkan produksi**, **Kosongkan produksi**, **Muat saldo awal** and **Periksa siap jual**.
 11. From 18:00 WIB (or before 06:00), make the first production release: release guide Part 3, with **Where to** on `latihan-lalu-produksi`. The first one can take up to an hour. From this release Google charges for the production database (about Rp 250,000 a month).
 12. Send the builder the result: a green tick, or a screenshot of the red step. A red **One-time setup in place** means a block of release guide Part 1 is missing: the summary names it.

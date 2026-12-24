@@ -425,7 +425,7 @@ A red cross: send me a screenshot of the run's summary. If the drill made a copy
 
 Added Thu 24 Dec 2026.
 
-**Before you start.** The work branch must be merged into the default branch (`main`): until then **Siapkan produksi**, **Muat saldo awal**, **Periksa siap jual**, **Akun pertama (latihan)** and **Kosongkan produksi** do not appear in GitHub's **Actions** list. Release first (Part 3): the release updates the database first and the app after, so there is nothing for you to order by hand.
+**Before you start.** The work branch must be merged into the repository's default branch (the one GitHub shows when you open the repository; here it is named `claude/new-session-8qr4vb`, there is no `main`): until then **Siapkan produksi**, **Muat saldo awal**, **Periksa siap jual**, **Akun pertama (latihan)** and **Kosongkan produksi** do not appear in GitHub's **Actions** list. Release first (Part 3): the release updates the database first and the app after, so there is nothing for you to order by hand.
 
 ### 8.1 Add a sign-in account (Firebase console)
 
