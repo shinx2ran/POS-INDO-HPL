@@ -613,3 +613,21 @@ paid at once; Toko kedua's PPh 21 rate (question 24; the owner said the CV withh
 - [ ] Numbered paper books for both stores, printed price list, cash float, hotspot phone, printed pages at the till.
 
 After opening: a copy outside Google, a lock file for the functions, a second factor for the owner, the branch in Google's production rule.
+
+## Go-live: the last checks and the code freeze (24 Dec 2026)
+
+- [x] Bug hunt, repair rounds 1 to 1l and independent re-checks 1 to 6 (22 to 24 Dec). Every check found new points and the last
+  repairs caused most of the last findings, so the repairs stop here: what is left is rare, loud, or has a way out in a guide.
+  After check 6 only three small fixes went in, each with its own re-check (7 to 9): the readiness check's early-payment
+  reminder, and the opening load's rule for a sales export that was pasted together (each amount column on its own).
+- [x] The points left open, with scenario and fix idea each: `docs/backlog-after-opening.md`. This is the work list after 3 Jan;
+  its largest item is a database action that burns an idempotency key (a sale whose outcome is unknown).
+- [x] The owner's steps from 24 Dec to 3 Jan, numbered: `docs/go-live-runbook.md`. Guides for the count and for purchases:
+  `docs/panduan-hitung-stok.md`, `docs/panduan-pembelian.md`.
+- [ ] Spec rev 3.56: the header line, the decision rows from 417 on and the log entry for everything marked `[rev 3.56]` in the
+  code and tests (drafted per area from the code comments, merged into the spec, then checked against the code).
+- [ ] Merge the work branch into the default branch, on the owner's word: GitHub shows the go-live workflows (Siapkan produksi,
+  Kosongkan produksi, Muat saldo awal, Periksa siap jual, Akun pertama) only once their files are there.
+- [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
+  run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
+- [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.
