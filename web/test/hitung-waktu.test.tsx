@@ -59,6 +59,12 @@ const tulis = async (u: U, t: string) => {
   await u.type(screen.getByRole("textbox", { name: "Pesan hitung" }), t.replaceAll("\n", "{Enter}"));
   await u.click(screen.getByRole("button", { name: "Kirim pesan" }));
 };
+/** An entry on a phone whose clock was measured wrong at the open: the list takes none then (hitung-jam-salah.test.tsx), the chat does. */
+const catat = async (u: U, isi: string) => {
+  await keChat(u);
+  await tulis(u, `gudang\n${isi}`);
+  await keDaftar(u);
+};
 const jawab = async (u: U, tombol: string) => u.click(within(await screen.findByRole("region", { name: "Tulisan ganda" })).getByRole("button", { name: tombol }));
 const kirim = async (u: U) => {
   await u.click(screen.getByRole("button", { name: /Periksa dan kirim/ }));
@@ -191,7 +197,7 @@ describe("a row keeps the clock offset in force when it was typed (kO-2)", () =>
     geser = -60 * MENIT;
     ke(0);
     const h = halaman(a);
-    await u.type(await jumlah(HPL), "7");
+    await catat(u, "HPL-0001 7");
     await muatUlang(a, h, 0, 20);
     await u.type(await jumlah(LEM), "2");                      // typed on the corrected clock
     await kirim(u);
@@ -249,9 +255,8 @@ describe("a row keeps the clock offset in force when it was typed (kO-2)", () =>
     geser = -60 * MENIT;
     ke(0);
     const h = halaman(a);
-    await u.type(await jumlah(HPL), "7");
     await keChat(u);
-    await tulis(u, "gudang\nEDG-0022 1\nEDG-0022 3");          // the question stays open: the 3 waits in the chat
+    await tulis(u, "gudang\nHPL-0001 7\nEDG-0022 1\nEDG-0022 3");          // the question stays open: the 3 waits in the chat
     await screen.findByRole("region", { name: "Tulisan ganda" });
     const s = JSON.parse(localStorage.getItem(kunciSimpanan(KODE_HITUNG_PALSU))!) as Simpanan;
     expect(s.tautan!.selisih_jam_ms).toBe(60 * MENIT);
@@ -292,7 +297,7 @@ describe("a row keeps the clock offset in force when it was typed (kO-2)", () =>
     geser = -60 * MENIT;
     ke(0);
     const h = halaman(a);
-    await u.type(await jumlah(HPL), "7");
+    await catat(u, "HPL-0001 7");
     await muatUlang(a, h, 3 * 24 * 60, 20);
     await kirim(u);
     expect(diterima(a)).toEqual([["7", 0]]);
@@ -443,7 +448,7 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     geser = 0;
     ke(30);
     ke(40);
-    await u.type(await jumlah(HPL), "10");
+    await catat(u, "HPL-0001 10");
     ke(45);
     h.unmount();
     halaman(a);
@@ -463,10 +468,10 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     halaman(a);
     await jumlah(HPL);
     ke(10);
-    await u.type(await jumlah(LEM), "2");
+    await catat(u, "LEM-0001 2");
     geser = 0;
     ke(40);
-    await u.type(await jumlah(HPL), "10");
+    await catat(u, "HPL-0001 10");
     ke(110);
     await kirim(u);
     expect(diterima(a)).toEqual([["2", 10], ["10", 40]]);
@@ -481,7 +486,7 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     await jumlah(HPL);
     geser = 0;
     ke(40);
-    await u.type(await jumlah(HPL), "10");
+    await catat(u, "HPL-0001 10");
     ke(45);
     if (muat) { h.unmount(); halaman(a); await jumlah(HPL); }
     ke(110);
@@ -550,7 +555,7 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     ke(10);
     layarPonsel("visible");
     ke(40);
-    await u.type(await jumlah(HPL), "10");
+    await catat(u, "HPL-0001 10");
     ke(110);
     await kirim(u);
     expect(diterima(a)).toEqual([["10", 40]]);
@@ -596,7 +601,7 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
     geser = 0;
     tidur = 20 * MENIT;
     ke(60);
-    await u.type(await jumlah(HPL), "10");
+    await catat(u, "HPL-0001 10");
     ke(110);
     await kirim(u);
     expect(diterima(a)).toEqual([["10", 60]]);
@@ -668,7 +673,7 @@ describe("the phone's clock is moved while the page stays open (O8-1)", () => {
       halaman(a);
       await jumlah(HPL);
       ke(40);
-      await u.type(await jumlah(HPL), "10");
+      await catat(u, "HPL-0001 10");
       expect(simpanan().isian.map((x) => [x.teks, x.selisih_jam_ms])).toEqual([["10", 60 * MENIT]]);
       expect(dibaca).toBeGreaterThan(0);   // the app did ask for it, and was given none
     } finally {
@@ -711,10 +716,10 @@ describe("choosing another unit is not a count (O8-2)", () => {
     const u = userEvent.setup();
     const a = adapter();
     const p = rekam(a);
-    geser = -60 * MENIT;
-    ke(0);
     halaman(a);
     await keChat(u);
+    geser = -60 * MENIT;                                       // set back after the open, so the list still takes changes
+    ke(0);
     await tulis(u, "gudang\nLEM-0001 10");
     ke(20);
     await tulis(u, "LEM-0001 2");

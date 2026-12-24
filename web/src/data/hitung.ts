@@ -114,6 +114,21 @@ export const simpanKode = (kode: string): void => {
  *  set meanwhile). It is the 2 minutes under which kirim_hitung treats an offset as none. */
 const UKUR_JAM_MAKS_MS = 120_000;
 
+/** [rev 3.56] Server time minus phone time (ms) as an open measured it, however large; undefined when the open measured nothing. */
+export function ukurBedaJam(waktuServer: string | undefined, dikirim: number, tiba: number): number | undefined {
+  const server = Date.parse(waktuServer ?? "");
+  const lama = tiba - dikirim;
+  return Number.isNaN(server) || lama < 0 || lama > UKUR_JAM_MAKS_MS ? undefined : server - tiba;
+}
+
+/** [rev 3.56] The page's own text for a phone whose clock was measured more than 2 minutes wrong (`beda`: ukurBedaJam): the list then takes
+ *  no new typing. null within 2 minutes. */
+export function pesanJamSalah(beda: number): string | null {
+  if (Math.abs(beda) <= UKUR_JAM_MAKS_MS) return null;
+  const menit = Math.round(Math.abs(beda) / 60_000);
+  return `Jam ponsel ini berbeda ${menit >= 120 ? "lebih dari 2 jam" : `sekitar ${menit} menit`} dari jam server. Setel tanggal dan waktu ponsel ke otomatis, lalu muat ulang halaman ini. Sebelum itu hitungan tidak bisa diketik.`;
+}
+
 /**
  * [rev 3.56] Server time minus phone time, in whole milliseconds, when the answer of an open arrives. Measured at the
  * open and never at a send: a send may arrive long after it was made, and that delay is not an error of the clock.
@@ -121,10 +136,8 @@ const UKUR_JAM_MAKS_MS = 120_000;
  * sent (kirim_hitung refuses it): undefined, and the database then goes by the time of the send and marks the rows.
  */
 export function ukurSelisihJam(waktuServer: string | undefined, dikirim: number, tiba: number, tersimpan?: number): number | undefined {
-  const server = Date.parse(waktuServer ?? "");
-  const lama = tiba - dikirim;
-  if (Number.isNaN(server) || lama < 0 || lama > UKUR_JAM_MAKS_MS) return tersimpan;
-  const selisih = server - tiba;
+  const selisih = ukurBedaJam(waktuServer, dikirim, tiba);
+  if (selisih === undefined) return tersimpan;
   return Math.abs(selisih) <= SELISIH_JAM_MAKS_MS ? selisih : undefined;
 }
 

@@ -17,8 +17,8 @@ import {
   daftarTautanLain, denganTambahan, gabungDaftar,
   hapusKunci, hapusSimpanan, type InfoTautanHitung, isianBerselisih, type IsianHitung, KODE_TAUTAN_MATI, KODE_TRANSPORT_PASTI, kodeDariHash, kodeTersimpan,
   type KirimTertunda, kunciSimpanan, majukanJam,
-  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanTerlaluBanyak, pisahHilang, satuanAwal, selisihKirim, simpanKode,
-  type Simpanan, simpananBerselisih, simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurSelisihJam, waktuKetik, type WaktuKetik,
+  type MetaTautan, pengaturanHitung, perangkatHitung, pesanHilang, pesanJamSalah, pesanTerlaluBanyak, pisahHilang, satuanAwal, selisihKirim, simpanKode,
+  type Simpanan, simpananBerselisih, simpananKosong, susunBaris, tolakTawaran, tulisKunci, tulisSimpanan, ukurBedaJam, ukurSelisihJam, waktuKetik, type WaktuKetik,
 } from "../data/hitung.ts";
 import { gabungBagian } from "../data/hitung-chat.ts";
 import { KotakQty } from "../komponen/KotakQty.tsx";
@@ -93,6 +93,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   const [catatanTab, setCatatanTab] = useState(false);
   const [tawaran, setTawaran] = useState<Tawaran[]>([]);
   const [tampilan, setTampilan] = useState<"daftar" | "chat">("daftar");
+  /** [rev 3.56] the red box's text while the newest measured open found the phone's clock more than 2 minutes wrong: the list takes no
+   *  new typing then. In memory only: a page loaded again measures anew. */
+  const [jamSalah, setJamSalah] = useState<string | null>(null);
   const hidup = useRef(true);
   const simpananRef = useRef(simpanan);
   simpananRef.current = simpanan;
@@ -173,6 +176,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
             ...(selisih_jam_ms === undefined ? {} : { selisih_jam_ms }) };
           metaRef.current = meta;
           jamRef.current = jam;
+          // [rev 3.56] an open that measured nothing neither sets nor clears it
+          const beda = ukurBedaJam(h.waktu_server, dikirim, tiba);
+          if (beda !== undefined) setJamSalah(pesanJamSalah(beda));
           // [rev 3.56] what was typed before any measurement takes this first one, written at once: a later one is not for it
           if (selisih_jam_ms !== undefined && adaTanpaSelisih(simpananRef.current)) ubahSimpanan((s) => simpananBerselisih(s, selisih_jam_ms));
           setBuka({ s: "ok", info, barang: daftar });
@@ -427,6 +433,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
     const kebanyakan = (baris?.length ?? 0) > BATAS_BARIS_KIRIM;
     return (
       <Kerangka>
+        {jamSalah ? <Kotak warna="merah">{jamSalah}</Kotak> : null}
         <h1 className="text-xl font-bold">Periksa hitungan</h1>
         <p className="text-sm text-slate-700">{info.toko_nama} · {info.judul} · {info.nama_penghitung}</p>
         {info.hitung_ulang ? <Kotak warna="kuning">{PESAN_HITUNG_ULANG}</Kotak> : null}
@@ -478,6 +485,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
 
   return (
     <Kerangka lebar>
+      {jamSalah ? <Kotak warna="merah">{jamSalah}</Kotak> : null}
       <header className="flex flex-col gap-1">
         <h1 className="text-xl font-bold leading-tight">{info.judul}</h1>
         <p className="text-sm text-slate-700">{info.toko_nama}</p>
@@ -533,7 +541,7 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
         </div>
         <ul className="flex flex-col gap-2" aria-label="Daftar barang">
           {cocok.slice(0, tampil).map((b) => (
-            <BarisBarang key={b.barang_id} b={b} area={area} isian={isianPeta.get(kunciIsian(area, b.barang_id))} ubah={ubahIsian} />
+            <BarisBarang key={b.barang_id} b={b} area={area} isian={isianPeta.get(kunciIsian(area, b.barang_id))} ubah={ubahIsian} terkunci={jamSalah !== null} />
           ))}
         </ul>
         {cocok.length === 0 ? <p className="text-slate-600">Tidak ada barang yang cocok.</p> : null}
@@ -549,8 +557,9 @@ export function Hitung({ adapter }: { adapter: Adapter }) {
   );
 }
 
-const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
+const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah, terkunci }: {
   b: BarangTautanHitung; area: string; isian: IsianHitung | undefined; ubah: (area: string, b: BarangTautanHitung, teks: string, satuanId?: string) => void;
+  terkunci: boolean;
 }) {
   const satuanId = isian?.satuan_jual_id ?? satuanAwal(b)?.satuan_jual_id ?? "";
   const satuan = b.satuan.find((s) => s.satuan_jual_id === satuanId);
@@ -566,14 +575,14 @@ const BarisBarang = memo(function BarisBarang({ b, area, isian, ubah }: {
       {b.nama_toqoo ? <div className="text-xs text-slate-500">Nama lama: {b.nama_toqoo}</div> : null}
       <div className="mt-2 flex items-stretch gap-2">
         <KotakQty
-          id={idInput} aria-label={`Jumlah ${b.nama}`} autoComplete="off" placeholder="Jumlah"
+          id={idInput} aria-label={`Jumlah ${b.nama}`} autoComplete="off" placeholder="Jumlah" disabled={terkunci}
           value={isian?.teks ?? ""} onTeks={(t) => ubah(area, b, t)}
           aria-invalid={hasil?.jenis === "salah"}
-          className={`min-h-12 w-full min-w-0 flex-1 rounded border px-3 text-right text-xl ${hasil?.jenis === "salah" ? "border-red-600" : "border-slate-400"}`}
+          className={`min-h-12 w-full min-w-0 flex-1 rounded border px-3 text-right text-xl disabled:bg-slate-100 disabled:text-slate-600 ${hasil?.jenis === "salah" ? "border-red-600" : "border-slate-400"}`}
         />
         {b.satuan.length > 1 ? (
-          <select aria-label={`Satuan ${b.nama}`} value={satuanId} onChange={(e) => ubah(area, b, isian?.teks ?? "", e.target.value)}
-            className="min-h-12 w-28 shrink-0 rounded border border-slate-400 bg-white px-2 text-base">
+          <select aria-label={`Satuan ${b.nama}`} value={satuanId} disabled={terkunci} onChange={(e) => ubah(area, b, isian?.teks ?? "", e.target.value)}
+            className="min-h-12 w-28 shrink-0 rounded border border-slate-400 bg-white px-2 text-base disabled:bg-slate-100 disabled:text-slate-600">
             {b.satuan.map((s) => <option key={s.satuan_jual_id} value={s.satuan_jual_id}>{s.satuan}{s.isi !== 1 ? ` (${s.isi})` : ""}</option>)}
           </select>
         ) : <span className="flex min-w-14 shrink-0 items-center text-base font-semibold">{satuan?.satuan}</span>}

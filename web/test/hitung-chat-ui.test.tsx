@@ -17,10 +17,15 @@ const HPL = "HPL Putih Doff 0,8mm";
 const EDG = "Edging PVC Putih 22 mm";
 
 beforeEach(() => {
+  // the phone's clock is the server's: the list takes no typing on a clock that is more than 2 minutes wrong
+  vi.useFakeTimers({ toFake: ["Date"], now: SEKARANG });
   pengaturanHitung.jeda = [1, 1, 1];
   pengaturanHitung.acak = () => 0;
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 function halaman(a = new AdapterPalsu({ sekarang: () => SEKARANG })) {
   const r = render(<MemoryRouter initialEntries={[ALAMAT]}><Hitung adapter={a} /></MemoryRouter>);

@@ -20,10 +20,13 @@ const kunciDaftar = () => Object.keys(localStorage).filter((k) => KUNCI_DAFTAR.t
 const sibuk = () => new GalatTransport("SIBUK", "resource-exhausted", null);
 
 beforeEach(() => {
+  // the phone's clock is the server's: the list takes no typing on a clock that is more than 2 minutes wrong
+  vi.useFakeTimers({ toFake: ["Date"], now: SEKARANG });
   pengaturanHitung.jeda = [1, 1, 1];
   pengaturanHitung.acak = () => 0;
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   pengaturanHitung.batasTry = 60_000;
 });
@@ -636,8 +639,9 @@ describe("a successful send", () => {
 
   it("shows the warning of a phone clock that does not match (WAKTU_PONSEL_DISESUAIKAN) and none when it does", async () => {
     const u = userEvent.setup();
-    // the fake's clock is a fixed day in 2026; the phone's real clock is far from it
     halaman();
+    await jumlah(HPL);
+    vi.setSystemTime(SEKARANG.getTime() + 10 * 60_000);   // set 10 minutes fast after the open, so the list still takes typing
     await isiLalu(u, HPL, "7");
     await keRingkasan(u);
     await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
@@ -1059,6 +1063,12 @@ describe("the count time: the phone's clock offset is measured at the open and f
   });
   const pengguna = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const majukan = (menit: number) => vi.setSystemTime(new Date(Date.now() + menit * MENIT));
+  /** An entry through the chat: the list takes none when the open measured a wrong clock (hitung-jam-salah.test.tsx). */
+  const catat = async (u: ReturnType<typeof userEvent.setup>, isi: string) => {
+    await u.click(await screen.findByRole("button", { name: "Chat" }));
+    await u.type(screen.getByRole("textbox", { name: "Pesan hitung" }), `gudang{Enter}${isi}`);
+    await u.click(screen.getByRole("button", { name: "Kirim pesan" }));
+  };
   const kirimkan = async (u: ReturnType<typeof userEvent.setup>) => {
     await keRingkasan(u);
     await u.click(screen.getByRole("button", { name: /Kirim hitungan/ }));
@@ -1093,7 +1103,7 @@ describe("the count time: the phone's clock offset is measured at the open and f
     const a = new AdapterPalsu({ sekarang: () => new Date(Date.now() + 30 * MENIT) });
     const panggilan = rekam(a);
     halaman(a);
-    await isiLalu(u, HPL, "7");
+    await catat(u, "HPL-0001 7");
     const diketik = Date.parse(baca().isian[0]!.pada);
     await kirimkan(u);
     await screen.findByRole("heading", { name: "Hitungan terkirim" });
@@ -1109,7 +1119,7 @@ describe("the count time: the phone's clock offset is measured at the open and f
     const a = new AdapterPalsu({ sekarang: () => new Date(Date.now() + 30 * MENIT) });
     const panggilan = rekam(a);
     const { unmount } = halaman(a);
-    await isiLalu(u, HPL, "7");
+    await catat(u, "HPL-0001 7");
     const s = baca().tautan!.selisih_jam_ms!;
     expect(Math.abs(s - 30 * MENIT)).toBeLessThan(5_000);
     unmount();
