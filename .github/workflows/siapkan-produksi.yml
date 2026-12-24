@@ -7,8 +7,10 @@
 #   tambah-anggota  the ONE new account the owner just added in the Firebase console becomes a member with the chosen
 #                   name, role and store. For the next person: add or enable the next account, then run this again.
 #                   "New" means never a member before: an account that was a member, or whose right to sign in was
-#                   taken away, is never picked (to let that person in, delete the account in the console and add it
-#                   again). A name that a member already has adds nobody (two people need names that tell them
+#                   taken away, is never picked. To let such a person in again: while they are still a member in the
+#                   app, do NOT delete the account; tell the agent, who gives the right back. Only when they are no
+#                   member any more (after an emptying without the staff put back): delete the account in the
+#                   console and add it again. A name that a member already has adds nobody (two people need names that tell them
 #                   apart; names are compared by their letters and digits only, and may hold Latin letters only), so
 #                   running it again with the same choices after a failed run is safe. It ends well only when
 #                   nothing more is needed: the member can sign in, has the chosen role and store, and no new account

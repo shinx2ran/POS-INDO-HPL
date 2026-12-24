@@ -21,8 +21,10 @@
 # account like any other account.
 # One new member: fill in anggota_nama (and the role and store). After the normal step, the ONE new account the owner
 # added in the Firebase console gets that name, role and store. "New" means added in the console and never a member
-# before: an account that was a member, or whose right to sign in was taken away, is never picked (to let that person
-# in, delete the account in the console and add it again). Leave tambah_kasir off then: it would take the account
+# before: an account that was a member, or whose right to sign in was taken away, is never picked. To let such a person
+# in again: while they are still a member in the app, do NOT delete the account; tell the agent, who gives the right
+# back. Only when they are no member any more (after atur_ulang): delete the account in the console and add it again.
+# Leave tambah_kasir off then: it would take the account
 # first. The name is read from the event file and masked, because the values of env are printed in the public log.
 # A name that a member already has adds nobody (names are compared by their letters and digits only, and may hold Latin
 # letters only). The run ends well only when nothing more is needed: that member can sign in, has the chosen role and

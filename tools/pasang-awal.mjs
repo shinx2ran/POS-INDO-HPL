@@ -81,6 +81,9 @@ export const PESAN_TIDAK_ADA_AKUN =
 export const PESAN_TIDAK_ADA_AKUN_PRODUKSI = PESAN_TIDAK_ADA_AKUN.replace("the practice project", "the production project");
 export const PESAN_BANYAK_AKUN =
   "More than one sign-in account exists, so the tool cannot tell which one is the owner. Nothing was changed. Tell the agent.";
+/** [rev 3.56] (k7A-2) The first setup of production: the one account it could pick carries a mark that is not "may sign in". */
+export const PESAN_AKUN_DICABUT =
+  "The one enabled sign-in account had its right to sign in taken away, so it is not made the owner. Nothing was changed. In the Firebase console (Authentication, Users) enable the owner's own account and disable this one, then run this again. If this IS the owner's account, tell the agent.";
 export const PESAN_TIDAK_ADA_AKUN_BARU =
   "No new sign-in account found. Add it first in the Firebase console (Authentication, Users, Add user), then run this again.";
 export const pesanBanyakAkunBaru = (n) =>
@@ -106,10 +109,26 @@ export function pesanLog(err) {
   const pesan = err instanceof Error ? err.message : String(err);
   const kecil = pesan.replace(AKUN_DEPLOY, " ").toLowerCase();
   if (!/[^\s@]@[^\s@]/.test(kecil) && ![...dikenal].some((t) => kecil.includes(t))) return pesan;
+  const [jenis, kode] = jenisKode(err);
+  return `Stopped by an error whose words are not printed here, because they may name an account and this log is public (kind ${jenis}, code ${kode}). What this run printed above was done; nothing after it. Tell the agent.`;
+}
+/** The kind and the code of an error, when they are plain (a name of letters; a Firebase, system or database code); never its words. */
+function jenisKode(err) {
   const e = /** @type {any} */ (err);
   const jenis = typeof e?.name === "string" && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "Error";
   const kode = typeof e?.code === "string" && /^(?:(?:auth|app)\/[a-z-]{1,60}|E[A-Z_]{2,30}|[0-9A-Z]{5})$/.test(e.code) ? e.code : "none";
-  return `Stopped by an error whose words are not printed here, because they may name an account and this log is public (kind ${jenis}, code ${kode}). What this run printed above was done; nothing after it. Tell the agent.`;
+  return [jenis, kode];
+}
+/**
+ * [rev 3.56] (k7A-5) The words for an error that reached nobody. In practice: the server ended the database session while the tool
+ * waited for Firebase, and the database client raised its 'error' event outside every promise. Node would then print the server's
+ * own message and a stack trace into the public log, and nothing about what was saved. Never the error's own words.
+ * @param {unknown} err
+ */
+export function pesanTakTerduga(err) {
+  const [jenis, kode] = jenisKode(err);
+  return `Stopped by an error outside the tool's own steps, most likely a lost connection to the database (kind ${jenis}, code ${kode}). `
+    + "What this run printed above was done; whether the step it was working on was saved is not known. Run this again with the same choices; if it stops the same way, tell the agent.";
 }
 
 /** [rev 3.56] The listing failed. Fixed words: Firebase's own may name an account. The caller adds what was (not) done. */
@@ -377,6 +396,12 @@ export async function pasangProduksi({ auth, klien, nama, tahap }) {
     return { baru: false, diperbaiki: r.diperbaiki, dikembalikan: jalan.dikembalikan };
   }
   const uid = pilihAkun(akun, "produksi");
+  // [rev 3.56] (k7A-2) After an emptying without the staff put back, the database knows nobody, and the account that is enabled may
+  // be one that was shut out on purpose (klaim --cabut) while the owner's own is the disabled one. The mark on the account is all
+  // that is left to tell them apart: only an account that never carried one (new) or that may sign in becomes the owner. A right
+  // that was taken away is never given back without saying so.
+  const terpilih = akun.find((u) => u.uid === uid);
+  if (!terpilih?.belum && !terpilih?.[KLAIM]) throw new Error(PESAN_AKUN_DICABUT);
   await dalamTransaksi(klien, async () => {
     const hariIni = (await klien.query("SELECT tanggal_wib(now())::text AS t")).rows[0].t;
     const a = aturanTahap(tahap, hariIni);
@@ -793,6 +818,11 @@ async function jalankan(argv, { env = process.env, auth: authLuar = null, cetak 
 }
 
 if (adalahSkripUtama(import.meta.url)) {
+  // [rev 3.56] (k7A-5) the last net under the last net: an error raised outside every promise (pesanTakTerduga)
+  process.on("uncaughtException", (err) => {
+    console.error(`pasang-awal: ${pesanTakTerduga(err)}`);
+    process.exit(1);
+  });
   utama(process.argv.slice(2)).then(
     (kode) => process.exit(kode),
     (err) => {

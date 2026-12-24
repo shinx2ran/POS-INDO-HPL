@@ -12,7 +12,8 @@ import { MULAI_JUAL_ASLI, MULAI_JUAL_GLADI_PALING_LAMBAT, NAMA_NOTA_GLADI, NAMA_
 import { PERAN_ANGGOTA, PESAN_BANYAK_AKUN, PESAN_TIDAK_ADA_AKUN_BARU, PESAN_TIDAK_ADA_AKUN_PRODUKSI, aturanTahap, pasang, perbaikiKlaim, pesanBanyakAkunBaru, utama } from "../pasang-awal.mjs";
 import * as alatPasang from "../pasang-awal.mjs";
 import { aturKlaim, daftarPengguna } from "../pengguna.mjs";
-import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
+import http from "node:http";
+import { AKAR, PEMILIK_UJI, bukaKlien, dbBaru, folderSementara, jalankanAlat, jalankanAlatAsync, siapkanServer } from "./bantu.mjs";
 import { salinDb } from "./saldo-bantu.mjs";
 
 const ROLE_DEPLOY = "github-deploy@kasir-toko-ih.iam"; // the IAM login of the cloud route on production
@@ -198,6 +199,35 @@ describe("production: the first setup", () => {
     }
     await tolak(satu, ["--tambah-anggota", "--peran", "kasir", "--toko", "CV", "--nama", "Uji"], {}, /not set up yet/);
   });
+
+  it("[k7A-2] the first setup never makes an account whose right to sign in was taken away the owner: refused, nothing written", async () => {
+    // the picture after an emptying without the staff put back, and a wrong choice in the Firebase console: the owner's own
+    // account is the disabled one, a former cashier's (right taken away) the enabled one
+    const auth = authPalsu([orang("satu", { nonaktif: true, klaim: { pos_anggota: true } }), orang("dua", { klaim: { pos_anggota: false } })]);
+    const h = await alat(auth, ["--tahap", "asli"], { POS_NAMA: "Nama Uji Pemilik" });
+    assert.equal(h.galat, alatPasang.PESAN_AKUN_DICABUT);
+    assert.match(h.galat, /^The one enabled sign-in account had its right to sign in taken away.*Nothing was changed\./);
+    assert.doesNotMatch(h.galat, /uid-uji|@|Nama Uji/);
+    assert.equal(h.keluar, "");
+    assert.deepEqual(await potret(), KOSONG);
+    assert.deepEqual(auth.akun.map((u) => u.klaim), [{ pos_anggota: true }, { pos_anggota: false }]);
+    // a value that no tool here writes lets nobody in either, and is not turned into the owner's right
+    for (const klaim of [{ pos_anggota: "ya" }, { pos_anggota: null }]) {
+      const lain = authPalsu([orang("dua", { klaim })]);
+      assert.equal((await alat(lain, ["--tahap", "gladi"])).galat, alatPasang.PESAN_AKUN_DICABUT);
+      assert.deepEqual(lain.akun[0].klaim, klaim);
+      assert.deepEqual(await potret(), KOSONG);
+    }
+  });
+
+  for (const [apa, klaim] of [["still carries the right (after an emptying)", { pos_anggota: true }], ["is new and carries another custom claim", { lain: 1 }]]) {
+    it(`[k7A-2] control: an account that ${apa} is set up as the owner`, async () => {
+      const auth = authPalsu([orang("satu", { klaim })]);
+      assert.equal((await alat(auth, ["--tahap", "asli"])).galat, null);
+      assert.deepEqual(auth.akun[0].klaim, { ...klaim, pos_anggota: true });
+      assert.equal((await q("SELECT count(*)::int AS n FROM keanggotaan_toko WHERE pengguna_uid = 'uid-uji-satu' AND peran = 'pemilik'"))[0].n, 2);
+    });
+  }
 
   it("a database of the practice kind is refused as production", async () => {
     await k.query("CREATE FUNCTION _jalankan_aksi_pada(timestamptz,text,text,uuid,uuid,jsonb) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb'");
@@ -861,6 +891,55 @@ describe("--tambah-anggota", () => {
     assert.match(pesanLog(Object.assign(new Error("x@y.z"), { name: "Aneh <b>", code: "uid-uji-satu" })), /\(kind Error, code none\)/);
     assert.match(pesanLog(Object.assign(new Error("x@y.z"), { name: "FirebaseAuthError", code: "auth/internal-error" })), /\(kind FirebaseAuthError, code auth\/internal-error\)/);
   });
+
+  it("[k7A-5] the words for an error that reached nobody: its kind and code only, never its message", () => {
+    const { pesanTakTerduga } = alatPasang;
+    const putus = Object.assign(new Error("terminating connection due to administrator command for siapa@contoh.test"), { name: "error", code: "57P01" });
+    assert.equal(pesanTakTerduga(putus), "Stopped by an error outside the tool's own steps, most likely a lost connection to the database (kind error, code 57P01). "
+      + "What this run printed above was done; whether the step it was working on was saved is not known. Run this again with the same choices; if it stops the same way, tell the agent.");
+    assert.match(pesanTakTerduga(Object.assign(new Error("x"), { name: "Aneh <b>", code: "uid-uji-satu" })), /\(kind Error, code none\)/);
+    assert.match(pesanTakTerduga("teks saja"), /\(kind Error, code none\)/);
+    assert.match(pesanTakTerduga(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), /\(kind Error, code ECONNRESET\)/);
+  });
+
+  for (const saat of ["accounts:batchGet", "accounts:update"]) {
+    it(`[k7A-5] the database connection is cut while the tool waits for Firebase (${saat}): fixed words, no trace, exit 1`, async () => {
+      const l = await dbBaru(saat.includes("batch") ? "siap_putus_a" : "siap_putus_b");
+      const kl = await bukaKlien(l.url);
+      // a stand-in for Firebase Auth that answers the calls the tool makes, and ends the tool's database session before one of them
+      const akun = [{ localId: "uid-uji-satu", email: "satu@contoh.test", customAttributes: '{"pos_anggota":true}' }, { localId: "uid-uji-dua", email: "dua@contoh.test" }];
+      const srv = http.createServer((minta, jawab) => {
+        let isi = "";
+        minta.on("data", (x) => (isi += x));
+        minta.on("end", async () => {
+          if (minta.url.includes(saat)) {
+            await kl.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [l.db]);
+            await new Promise((s) => setTimeout(s, 1500));
+          }
+          jawab.setHeader("content-type", "application/json");
+          if (minta.url.includes("batchGet")) jawab.end(JSON.stringify({ users: akun }));
+          else if (minta.url.includes("lookup")) jawab.end(JSON.stringify({ users: akun.filter((u) => isi.includes(u.localId)) }));
+          else jawab.end(JSON.stringify({ localId: "uid-uji-dua" }));
+        });
+      });
+      try {
+        await kl.query(`SET ROLE ${PEMILIK_UJI}`);
+        await terapkanSql(kl, { lingkungan: "lokal", cetak: () => {} });
+        await pasang({ auth: authPalsu([orang("satu")]), klien: kl, nama: "Pemilik Uji" });
+        await kl.query("RESET ROLE");
+        await new Promise((s) => srv.listen(0, "127.0.0.1", s));
+        const h = await jalankanAlatAsync("tools/pasang-awal.mjs", ["--lingkungan", "lokal", "--url", l.url, "--peran-db", PEMILIK_UJI, "--tambah-anggota", "--peran", "kasir", "--toko", "CV"],
+          { POS_NAMA: "Dodi Uji", FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${srv.address().port}`, GCLOUD_PROJECT: "demo-pos" });
+        assert.equal(h.status, 1, h.semua);
+        assert.match(h.galat, /^pasang-awal: Stopped by an error outside the tool's own steps, most likely a lost connection to the database \(kind [A-Za-z]+, code [0-9A-Z_]+\)\. .*Run this again with the same choices/m);
+        assert.doesNotMatch(h.semua, /\n\s+at |Unhandled|terminating connection|node:internal|uid-uji|@contoh|Dodi/);
+      } finally {
+        await new Promise((s) => srv.close(s));
+        await kl.end();
+        await l.hapus();
+      }
+    });
+  }
 
   it("[k4A] an account that another run made a member while this run was reading is not renamed or given another role", async () => {
     auth.akun.push(orang("dua"));
