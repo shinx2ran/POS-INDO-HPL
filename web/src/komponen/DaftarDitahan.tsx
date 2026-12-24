@@ -1,16 +1,18 @@
 // Held carts (nota ditahan), shared by the Ditahan screen and the quick list inside Kasir: the read of the list, the row, and the one
 // code path of "Lanjutkan" / "Buang" (the request, its key, the refusal messages, the hand-off to Kasir). A held cart is not a sale.
 import type { Jawaban } from "@pos/kontrak";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { catatMasuk, hapusLanjut, type LanjutTertahan, lanjutTersimpan, type RingkasDitahan, simpanLanjut } from "../data/ditahan-simpan.ts";
 import type { NotaDitahan } from "../data/jenis.ts";
-import { kunciBaru } from "../data/kirim.ts";
+import { jawabanLokal, kunciBaru } from "../data/kirim.ts";
 import { waktuTampil } from "../data/waktu.ts";
 import { useApp } from "../konteks.tsx";
 import { useBaca, useKirim } from "./kirim.ts";
 import { Tombol, PesanTolak } from "./umum.tsx";
 import { jebakTab } from "./useJebakFokus.ts";
 
-export const jumlahBarisDitahan = (d: NotaDitahan) => ((d.muatan.baris as unknown[]) ?? []).length;
+/** A held cart in the list. `muatan`: the cart itself, only when the list read returned it (not for one that is only known by its kept key). */
+export type BarisTahan = RingkasDitahan & { muatan?: Record<string, unknown> };
 
 /** [rev 3.54] (finding 14) "Proyek: …" or, without a project, "Tukang: …" of a held cart (the names Kasir kept with it); null for neither. */
 function proyekDitahan(d: NotaDitahan): string | null {
@@ -18,14 +20,18 @@ function proyekDitahan(d: NotaDitahan): string | null {
   return typeof t.proyek === "string" && t.proyek ? `Proyek: ${t.proyek}` : typeof t.tukang === "string" && t.tukang ? `Tukang: ${t.tukang}` : null;
 }
 
-/** The name, the project (or tukang), the time and the number of lines of a held cart (the same in both lists). */
-export function IsiBarisDitahan({ d }: { d: NotaDitahan }) {
-  const proyek = proyekDitahan(d);
+const barisTahan = (d: NotaDitahan): BarisTahan => ({
+  id: d.id, namaTahan: d.namaTahan, dibuatPada: d.dibuatPada, keterangan: proyekDitahan(d), jumlahBaris: ((d.muatan.baris as unknown[]) ?? []).length, muatan: d.muatan,
+});
+
+/** The name, the project (or tukang), the time and the number of lines of a held cart (the same in both lists). `belumMasuk`: it was asked for and has not reached Kasir. */
+export function IsiBarisDitahan({ d, belumMasuk }: { d: BarisTahan; belumMasuk: boolean }) {
   return (
     <div className="flex-1">
       <div className="font-semibold">{d.namaTahan}</div>
-      {proyek ? <div className="text-sm">{proyek}</div> : null}
-      <div className="text-xs text-slate-500">{waktuTampil(d.dibuatPada)} · {jumlahBarisDitahan(d)} baris</div>
+      {d.keterangan ? <div className="text-sm">{d.keterangan}</div> : null}
+      <div className="text-xs text-slate-500">{waktuTampil(d.dibuatPada)} · {d.jumlahBaris} baris</div>
+      {belumMasuk ? <div className="text-sm text-amber-800">Belum masuk ke Kasir. Tekan Lanjutkan lagi.</div> : null}
     </div>
   );
 }
@@ -35,15 +41,43 @@ type StatusUbah = "dilanjutkan" | "dibuang";
  * [rev 3.56] (6.3 rule 1) The key of each Lanjutkan / Buang that has no answer yet, per signed-in user, store, held cart and status. It is
  * kept here, not in a component, so it outlives the F8 dialog and the Ditahan screen: the next press sends the same key and gets the stored
  * answer with the cart, where a new key would be refused (the cart is used up). It ends at any answer, ok or refused, that was taken by the
- * press it belongs to: a late one that nobody could take (see useUbahDitahan) leaves it here. Each press puts an entry of its own.
+ * press it belongs to: a late one that nobody could take (see useUbahDitahan) leaves it here. Each press puts an entry of its own (`jalan`: it
+ * is still being answered). Those of Lanjutkan are kept in the tab as well (data/ditahan-simpan.ts), so they outlive a reload of the page.
  */
-const belumDijawab = new Map<string, { kunci: string; d: NotaDitahan }>();
+const belumDijawab = new Map<string, LanjutTertahan & { d: BarisTahan; jalan: boolean }>();
 const awalanBelum = (uid: string, toko: string, status: StatusUbah) => `${uid}|${toko}|${status}|`;
-/** The list as read, plus the carts whose Lanjutkan has no answer yet: the database may have used them up, and only their row brings them back. */
-function denganBelumDijawab(daftar: NotaDitahan[], uid: string, toko: string): NotaDitahan[] {
+let versiBelum = 0;
+const pendengarBelum = new Set<() => void>();
+const langgananBelum = (f: () => void) => { pendengarBelum.add(f); return () => { pendengarBelum.delete(f); }; };
+const kabariBelum = () => { versiBelum++; for (const f of [...pendengarBelum]) f(); };
+const dipulihkan = new Set<string>();   // the users and stores whose kept copies were read since the page was loaded
+/** The carts of this user and store whose Lanjutkan was not delivered to Kasir. */
+function lanjutBelum(uid: string, toko: string) {
   const awalan = awalanBelum(uid, toko, "dilanjutkan");
-  const hilang = [...belumDijawab].filter(([k, x]) => k.startsWith(awalan) && !daftar.some((d) => d.id === x.d.id)).map(([, x]) => x.d);
-  return hilang.length ? [...hilang, ...daftar] : daftar;
+  if (uid && !dipulihkan.has(awalan)) {
+    dipulihkan.add(awalan);
+    for (const x of lanjutTersimpan(uid, toko)) if (!belumDijawab.has(awalan + x.d.id)) belumDijawab.set(awalan + x.d.id, { ...x, jalan: false });
+  }
+  return [...belumDijawab].filter(([k]) => k.startsWith(awalan)).map(([, x]) => x);
+}
+/**
+ * [rev 3.56] The list as read, with the carts of `lanjutBelum` on top, also those it no longer has: the database may have used them up, and only
+ * their row brings them back. The order is made when the list is read, not at a press: no row moves under the cashier's finger.
+ */
+function denganBelumDijawab(daftar: NotaDitahan[], uid: string, toko: string): BarisTahan[] {
+  const baris = daftar.map(barisTahan);
+  const atas = lanjutBelum(uid, toko).map((x) => baris.find((d) => d.id === x.d.id) ?? x.d);
+  return [...atas, ...baris.filter((d) => !atas.includes(d))];
+}
+/**
+ * [rev 3.56] For the two lists: `belumMasuk`, whether a row gets the note that its cart waits for another press (not while one is being answered),
+ * and `baris`, the list as read, or while there is none (no connection) the carts that wait.
+ */
+export function useBelumMasuk(toko: string, daftar: BarisTahan[] | null) {
+  const uid = useApp().saya?.uid ?? "";
+  useSyncExternalStore(langgananBelum, () => versiBelum);
+  const belum = lanjutBelum(uid, toko);
+  return { baris: daftar ?? belum.map((x) => x.d), belumMasuk: (id: string) => belum.some((x) => x.d.id === id && !x.jalan) };
 }
 
 /**
@@ -54,7 +88,7 @@ export function useDaftarDitahan(toko: string | null, diam = false) {
   const { adapter, saya, tandaiKoneksi } = useApp();
   const uid = saya?.uid ?? "";
   const baca = useBaca();
-  const [isi, setIsi] = useState<{ toko: string; daftar: NotaDitahan[] } | null>(null);
+  const [isi, setIsi] = useState<{ toko: string; daftar: BarisTahan[] } | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const nomor = useRef(0);   // only the newest read may set the list
   const muat = useCallback(async () => {
@@ -113,7 +147,7 @@ export function useUbahDitahan(o: {
   const sedang = useRef(false);   // a press is being answered (the state below is one render late)
   const beres = useRef(new Set<string>());   // [rev 3.56] carts finished here: their rows are still in the list until it is read again
   const [tolak, setTolak] = useState<Jawaban | null>(null);
-  const ubah = async (d: NotaDitahan, status: StatusUbah) => {
+  const ubah = async (d: BarisTahan, status: StatusUbah) => {
     if (!toko || sedang.current || kasir.serah || beres.current.has(d.id)) return;
     setTolak(null);
     setPesan(null);
@@ -131,32 +165,42 @@ export function useUbahDitahan(o: {
     const ragu = belumDijawab.has(namaLanjut);
     const lama = belumDijawab.get(nama);
     const kunci = lama?.kunci ?? kunciBaru();
-    const tekanan = { kunci, d };
+    const tekanan = { kunci, d, jalan: true };
     belumDijawab.set(nama, tekanan);
+    if (reservasi) simpanLanjut(uid, toko, tekanan);   // before the first send: the tab may die while the answer is on its way
+    kabariBelum();
+    const lupakan = (n: string) => { belumDijawab.delete(n); if (n === namaLanjut) hapusLanjut(uid, toko, d.id); };
     try {
       const h = await kirim<{ nota_ditahan: { keranjang?: Record<string, unknown> } }>("lanjutkan_nota_ditahan", toko, kunci, { versi: 1, nota_ditahan_id: d.id, status });
       // [rev 3.56] a late answer: of an earlier sign-in, or its key was answered or pressed again meanwhile
       if (adapter.penggunaKini() !== uid || belumDijawab.get(nama) !== tekanan) return;
-      if (h.jenis === "jawaban" && h.jawaban.ok && status === "dilanjutkan" && !bisaSerah()) return;
+      const keranjang = h.jenis === "jawaban" && h.jawaban.ok ? h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan : undefined;
+      if (h.jenis === "jawaban" && h.jawaban.ok && status === "dilanjutkan" && (!keranjang || !bisaSerah())) return;
       // (a refusal made on this device, a red money box, is no answer to an earlier press of this key)
       const lokal = h.jenis === "jawaban" && !h.jawaban.ok && h.jawaban.rincian?.lokal === true;
-      if (h.jenis === "jawaban" && !(lokal && lama)) belumDijawab.delete(nama);
+      if (h.jenis === "jawaban" && !(lokal && lama)) lupakan(nama);
       if (h.jenis === "jawaban" && h.jawaban.ok) {
         beres.current.add(d.id);
-        if (status === "dilanjutkan") {
+        if (status === "dilanjutkan" && !catatMasuk(kunci)) {
+          // a copy of this tab has the same key and has brought the cart into its Kasir already
+          setTolak(jawabanLokal("lanjutkan_nota_ditahan", kunci, "NOTA_DITAHAN_SUDAH_SELESAI"));
+          void muat();
+        } else if (status === "dilanjutkan" && keranjang) {
           diserahkan = true;
-          serahkan(h.jawaban.data?.nota_ditahan.keranjang ?? d.muatan, toko);
+          serahkan(keranjang, toko);
         } else {
-          belumDijawab.delete(namaLanjut);
+          lupakan(namaLanjut);
           void muat();
         }
       } else if (h.jenis === "jawaban") {
         setTolak(h.jawaban);
         // an earlier Lanjutkan without an answer kept this row in the list; the cart is finished now, so the row goes (Buang asked for that)
-        if (ragu && h.jawaban.kode === "NOTA_DITAHAN_SUDAH_SELESAI") { belumDijawab.delete(namaLanjut); void muat(); }
+        if (ragu && h.jawaban.kode === "NOTA_DITAHAN_SUDAH_SELESAI") { lupakan(namaLanjut); void muat(); }
       } else setPesan("Tidak ada koneksi");
     } finally {
       sedang.current = false;
+      tekanan.jalan = false;
+      kabariBelum();
       if (reservasi && !diserahkan) kasir.setSerah(false);
     }
   };
@@ -171,7 +215,7 @@ export const PESAN_KERANJANG_ISI = "Keranjang masih berisi. Proses, tahan atau k
  */
 export function DialogDitahan({ toko, daftar, pesan, setPesan, muat, belumSelesai, terima, selesai, tutup, bukaDaftar }: {
   toko: string;
-  daftar: NotaDitahan[] | null;
+  daftar: BarisTahan[] | null;
   pesan: string | null;
   setPesan: (p: string | null) => void;
   muat: () => Promise<void>;
@@ -189,6 +233,7 @@ export function DialogDitahan({ toko, daftar, pesan, setPesan, muat, belumSelesa
     kasir: { belumSelesai, serah, setSerah },
     serahkan: (keranjang, t) => { terima(keranjang, t); setSerah(false); selesai(); tutup(); },
   });
+  const { baris, belumMasuk } = useBelumMasuk(toko, daftar);
   const tutupBila = () => { if (!serah) tutup(); };
   const latar = useRef<HTMLDivElement>(null);
   useEffect(() => { latar.current?.focus(); }, []);
@@ -208,9 +253,9 @@ export function DialogDitahan({ toko, daftar, pesan, setPesan, muat, belumSelesa
           {daftar === null && !pesan ? <p className="text-slate-400">Memuat…</p> : null}
           {daftar?.length === 0 ? <p className="text-slate-400">Tidak ada nota ditahan</p> : null}
           <ul className="flex flex-col gap-2">
-            {(daftar ?? []).map((d) => (
+            {baris.map((d) => (
               <li key={d.id} className="flex items-center gap-2 rounded bg-slate-50 p-3">
-                <IsiBarisDitahan d={d} />
+                <IsiBarisDitahan d={d} belumMasuk={belumMasuk(d.id)} />
                 <Tombol disabled={belumSelesai || serah} onClick={() => ubah(d, "dilanjutkan")}>Lanjutkan</Tombol>
               </li>
             ))}

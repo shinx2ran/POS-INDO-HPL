@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { saring } from "../data/saring.ts";
 import { waktuTampil } from "../data/waktu.ts";
-import { IsiBarisDitahan, jumlahBarisDitahan, useDaftarDitahan, useUbahDitahan } from "../komponen/DaftarDitahan.tsx";
+import { IsiBarisDitahan, useBelumMasuk, useDaftarDitahan, useUbahDitahan } from "../komponen/DaftarDitahan.tsx";
 import { PesanKasirPenuh, usePenolakanKasir } from "../komponen/Kerangka.tsx";
 import { SaringDaftar, TidakCocok } from "../komponen/SaringDaftar.tsx";
 import { Judul, PesanInfo, PesanTolak, Tombol } from "../komponen/umum.tsx";
@@ -42,7 +42,8 @@ function DitahanToko({ toko, bisaSerah, serahkan }: { toko: string; bisaSerah: (
     toko, kasir, muat, setPesan, setPenuh: setKasirPenuh, bisaSerah, serahkan,
   });
 
-  const tampil = saring(daftar ?? [], cari, (d) => [d.namaTahan, waktuTampil(d.dibuatPada), d.dibuatPada.slice(0, 10), `${jumlahBarisDitahan(d)} baris`]);
+  const { baris, belumMasuk } = useBelumMasuk(toko, daftar);
+  const tampil = saring(baris, cari, (d) => [d.namaTahan, waktuTampil(d.dibuatPada), d.dibuatPada.slice(0, 10), `${d.jumlahBaris} baris`]);
   return (
     <div className="max-w-5xl">
       <Judul kanan={<Tombol varian="kedua" onClick={muat}>Muat ulang</Tombol>}>Nota ditahan</Judul>
@@ -55,7 +56,7 @@ function DitahanToko({ toko, bisaSerah, serahkan }: { toko: string; bisaSerah: (
       <ul className="flex flex-col gap-2">
         {tampil.map((d) => (
           <li key={d.id} className="flex items-center gap-2 rounded bg-white p-3">
-            <IsiBarisDitahan d={d} />
+            <IsiBarisDitahan d={d} belumMasuk={belumMasuk(d.id)} />
             <Tombol disabled={kasir.serah} onClick={() => ubah(d, "dilanjutkan")}>Lanjutkan</Tombol>
             <Tombol varian="kedua" disabled={kasir.serah} onClick={() => ubah(d, "dibuang")}>Buang</Tombol>
           </li>
