@@ -313,6 +313,12 @@ try {
 
   // The import screens' file picker: a tap on the DRAWN "Pilih berkas" button must open the device's file chooser (the real
   // input lies invisible over it). A pointer click at the button's centre, as a finger or a mouse does, not a click on the input.
+  // The browser reports the chooser to this script only while a "filechooser" listener is registered, and switching
+  // that on takes it a moment. Asked for in the same breath as the tap, it came too late on a busy machine: the tap
+  // reached the file input, nothing cancelled it, and no chooser was reported (11 of 22 tries). So the listener is
+  // registered before the screen is opened (42 of 42 tries on the same machine).
+  const dengarPemilih = () => {};
+  page.on("filechooser", dengarPemilih);
   await page.evaluate(() => { history.pushState({}, "", "/pelanggan/impor"); dispatchEvent(new PopStateEvent("popstate")); });
   const tombolBerkas = page.locator(".pilih-berkas-tombol").first();
   await tombolBerkas.waitFor();
@@ -322,6 +328,7 @@ try {
     page.waitForEvent("filechooser", { timeout: 5000 }),
     page.mouse.click(kotak.x + kotak.width / 2, kotak.y + kotak.height / 2),
   ]);
+  page.off("filechooser", dengarPemilih);
   if (pemilih.isMultiple()) throw new Error("the file chooser takes several files");
   ok("Impor: a tap on the Pilih berkas button opens the file chooser");
 
@@ -336,13 +343,23 @@ try {
   ok("Laporan > Penjualan: the sale lines in a table and the Excel download");
 
   // [8.4, second half] Laporan > Pembelian (the purchase just entered, its PPN state) and > Opname (the approved count)
+  // Each report has a "Muat" button and "Dari"/"Sampai" boxes of its own, and the report asked for takes a moment to
+  // replace the one on the screen: wait for it before touching them. Without the wait, on a busy machine, the dates
+  // below went into the report that was being left (5 of 9 tries) and the new one opened with its own dates. The
+  // count of 5 Dec 2026 was then found only while "this month so far" happened to hold it, that is in December 2026:
+  // with the browser's clock on 1 Feb 2027 and on 1 Jan 2028 this step failed.
   await page.getByRole("navigation", { name: "Jenis laporan" }).getByRole("link", { name: "Pembelian", exact: true }).click();
+  await page.getByRole("tablist", { name: "Tampilan pembelian" }).waitFor();
   await page.getByRole("button", { name: "Muat", exact: true }).click();
   await page.getByRole("table", { name: "Laporan pembelian" }).getByText("INV-ASAP-1").waitFor();
   await page.getByTestId("total-Total pembelian").waitFor();
   await page.getByRole("navigation", { name: "Jenis laporan" }).getByRole("link", { name: "Opname", exact: true }).click();
+  await page.getByRole("tablist", { name: "Tampilan opname" }).waitFor();
+  // the fake backend's approved count is dated 5 Dec 2026, whatever day the browser is on
   await page.getByLabel("Dari").fill("2026-12-01");
   await page.getByLabel("Sampai").fill("2026-12-31");
+  const rentang = [await page.getByLabel("Dari").inputValue(), await page.getByLabel("Sampai").inputValue()].join(" .. ");
+  if (rentang !== "2026-12-01 .. 2026-12-31") throw new Error(`the Opname report's dates are ${rentang}`);
   await page.getByRole("button", { name: "Muat", exact: true }).click();
   await page.getByRole("table", { name: "Laporan stok opname" }).getByText("Opname contoh gudang").waitFor();
   ok("Laporan > Pembelian and Opname: the rows and totals shown");
