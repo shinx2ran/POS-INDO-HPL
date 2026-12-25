@@ -571,10 +571,23 @@ describe("simpan_nota: the print list", () => {
 });
 
 describe("simpan_nota: the WIB day (9)", () => {
+  /** The number the next counted CV nota of that day gets: 001, except on the real 31 Dec 2026 and 1 Jan 2027 (WIB),
+   *  when the tests of this file that run on the real clock have already taken the day's first numbers. */
+  const nomorBerikut = async (tanggal: string): Promise<string> => {
+    const r = await k.query("SELECT coalesce(max(nomor_urut), 0)::int + 1 AS n FROM nota WHERE toko_id = $1 AND tanggal = $2", [CV, tanggal]);
+    return `CV-${tanggal.slice(2).replace(/-/g, "")}-${String(r.rows[0].n).padStart(3, "0")}`;
+  };
+
   it("16:30Z on 31 Dec is still 2026-12-31; 17:30Z is 2027-01-01 with its own counter", async () => {
+    // both read before either nota is saved: the second day's number must not move when the first day's nota is saved
+    const [na, nb] = [await nomorBerikut("2026-12-31"), await nomorBerikut("2027-01-01")];
     const a = await simpanNota(k, KASIR, CV, { baris: [kabel("1")], bayar: "transfer" }, { waktu: "2026-12-31T16:30:00.000Z" });
-    expect(a.data.nota).toMatchObject({ tanggal: "2026-12-31", nomor: "CV-261231-001" });
+    expect(a.data.nota).toMatchObject({ tanggal: "2026-12-31", nomor: na });
     const b = await simpanNota(k, KASIR, CV, { baris: [kabel("1")], bayar: "transfer" }, { waktu: "2026-12-31T17:30:00.000Z" });
-    expect(b.data.nota).toMatchObject({ tanggal: "2027-01-01", nomor: "CV-270101-001" });
+    expect(b.data.nota).toMatchObject({ tanggal: "2027-01-01", nomor: nb });
+    // on any other real day these are the first nota of their own day
+    const hari = (await k.query("SELECT tanggal_wib(now())::text AS h")).rows[0].h as string;
+    if (hari !== "2026-12-31") expect(na).toBe("CV-261231-001");
+    if (hari !== "2027-01-01") expect(nb).toBe("CV-270101-001");
   });
 });

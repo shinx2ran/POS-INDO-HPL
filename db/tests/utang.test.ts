@@ -70,9 +70,12 @@ describe("the views of schema.gql = _sisa_utang (4.8)", () => {
     expect([Number(va.total), Number(va.dibayar), Number(va.sisa)]).toEqual([400_000, 0, 400_000]);
     const vb = v.find((x) => x.pembelian_id === b.id)!;
     expect([Number(vb.dibayar), Number(vb.sisa)]).toEqual([100_000, 150_000]);
-    // due 14 days after the note (the supplier's tempo_hari); lewat compares with today's date (now()), not yet due
-    expect((await k.query(`SELECT jatuh_tempo::text AS j, lewat FROM (${sqlView("VUtangSupplier")}) v WHERE pembelian_id = $1`, [b.id])).rows[0])
-      .toEqual({ j: "2027-01-19", lewat: false });
+    // due 14 days after the note (the supplier's tempo_hari); lewat compares with today's WIB date (now()): not yet due
+    // up to the real 19 Jan 2027, past due from the 20th on
+    const jt = (await k.query(`SELECT jatuh_tempo::text AS j, lewat, tanggal_wib(now())::text AS hari FROM (${sqlView("VUtangSupplier")}) v
+      WHERE pembelian_id = $1`, [b.id])).rows[0] as { j: string; lewat: boolean; hari: string };
+    expect(jt.hari).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect([jt.j, jt.lewat]).toEqual(["2027-01-19", jt.hari > "2027-01-19"]);
     const s = (await view("VSaldoSupplier", "toko_id = $1 AND supplier_id = $2", [CV, SUP.non]))[0]!;
     const harap = v.filter((x) => x.toko_id === CV && x.supplier_id === SUP.non).reduce((t, x) => t + Math.max(Number(x.sisa), 0), 0);
     expect(Number(s.utang)).toBe(harap);

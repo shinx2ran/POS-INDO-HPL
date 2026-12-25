@@ -101,7 +101,9 @@ describe("minta_persetujuan", () => {
 
 describe("putuskan_persetujuan", () => {
   it("only on jalur S or T, only by kasir_senior or pemilik", async () => {
-    const id = (await minta(KASIR, { jenis_aksi: "batalkan", nota_id: NOTA_TUNAI })).data.permintaan_persetujuan.id;
+    // Jalur S exists only with the database's own clock, so the request is made on that clock too. (Made at W1 and
+    // decided "now", this test passed only until the real 5 Jan 2027 10:30 WIB, when that request runs out.)
+    const id = (await minta(KASIR, { jenis_aksi: "batalkan", nota_id: NOTA_TUNAI }, {})).data.permintaan_persetujuan.id;
     expect((await putuskan(SENIOR, id, {}, {})).kode).toBe("JALUR_TIDAK_BOLEH");
     expect((await putuskan(KASIR, id, {}, { jalur: "S" })).kode).toBe("PERAN_TIDAK_BOLEH");
     expect((await putuskan(LUAR, id, {}, { jalur: "S" })).kode).toBe("BUKAN_ANGGOTA");
