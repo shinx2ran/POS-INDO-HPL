@@ -212,12 +212,18 @@ export function bacaInstance(proyek, instance = INSTANCE) {
   return Array.isArray(daftar) && daftar.length ? daftar[0] : null;
 }
 
+/** Cloud SQL states that never become RUNNABLE by themselves. */
+const KEADAAN_BUNTU = ["FAILED", "SUSPENDED", "PENDING_DELETE"];
+
 /** Waits until pos-instance is RUNNABLE; `ins` is the last answer of bacaInstance. Returns the new answer. */
 async function tungguSiap(proyek, ins) {
   const maks = Number(process.env.POS_TUNGGU_MAKS_DETIK ?? 2400) * 1000;
   const jeda = Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 30) * 1000;
   const awal = Date.now();
   while (ins?.state !== "RUNNABLE") {
+    // waiting cures none of these: Google could not make the instance, or it is switched off or being deleted.
+    // (An empty answer is waited on as before: it may be a hiccup of the list, and a wrong stop here costs a release.)
+    if (KEADAAN_BUNTU.includes(ins?.state)) throw new Error(`${INSTANCE} is ${ins.state}: waiting will not change that. Stop and tell the agent`);
     if (Date.now() - awal > maks) throw new Error(`${INSTANCE} is ${ins?.state} after ${maks / 60000} minutes; run the release again later`);
     console.log(`pastikan-instance: ${INSTANCE} is ${ins?.state}; waiting`);
     await tidur(jeda);
@@ -296,13 +302,14 @@ async function pastikanSetelanProduksi(proyek) {
 async function langkahPastikanInstance(a) {
   const proyek = idProyek(a.lingkungan);
   let ins = bacaInstance(proyek);
+  let skemaOlehGoogle = false; // the first deploy passed while the instance was being created: Google builds the tables itself
   if (!ins) {
     console.log(`pastikan-instance: ${INSTANCE} does not exist in ${proyek}: the first deploy of dataconnect creates it (spec 0.1 stage 5)`);
     // [practice release 5, 8 Dec] This deploy makes the SQL Connect service, starts the instance and then stores the
     // schema. On the practice project's first run the last part ended with "Could not validate the Cloud SQL instance:
     // permission_denied" seconds after the service was made (the deploy account did hold the role the message names),
-    // and the next run, which found the instance, built the tables. So an error here stops the release only when no
-    // instance was started; `migrasi` links the instance and builds the tables either way. The deploy is never repeated.
+    // and the next run, which found the instance, linked it in `migrasi` and built the tables. So an error here stops
+    // the release only when no instance was started. The deploy is never repeated.
     const h = firebase(["deploy", "--only", "dataconnect", "--project", a.lingkungan, "--non-interactive"], { boleh: true });
     ins = bacaInstance(proyek);
     // the deploy ends seconds after it asked for the instance: look for a minute before deciding that none was started
@@ -318,14 +325,29 @@ async function langkahPastikanInstance(a) {
       // The deploy passed while the instance is still being created: firebase-tools 15.38.1 then stores the schema with
       // "schemaMigration: MIGRATE_COMPATIBLE" and leaves the tables to Google (schemaMigration.js, "Skip SQL schema
       // migration because Cloud SQL is still being created"). No release of this pipeline has gone this way yet.
-      if (ins.state !== "RUNNABLE") console.log(`pastikan-instance: NOTE: the first dataconnect deploy passed while ${INSTANCE} is ${ins.state}. No release has gone this way before: the next step shows whether the tables are there`);
+      if (ins.state !== "RUNNABLE") {
+        console.log(`pastikan-instance: NOTE: the first dataconnect deploy passed while ${INSTANCE} is ${ins.state}. No release has gone this way before: the next step shows whether the tables are there`);
+        skemaOlehGoogle = true;
+      }
       ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy`);
     }
   }
   if (!ins) throw new Error(`${INSTANCE} still does not exist after the dataconnect deploy`);
-  if (ins.region && ins.region !== WILAYAH) throw new Error(`${INSTANCE} is in ${ins.region}, not ${WILAYAH}: stop and tell the agent`);
+  const tolakWilayah = () => {
+    if (ins.region && ins.region !== WILAYAH) throw new Error(`${INSTANCE} is in ${ins.region}, not ${WILAYAH}: stop and tell the agent`);
+  };
+  tolakWilayah();
   ins = await tungguSiap(proyek, ins);
+  tolakWilayah(); // again: the answer from before the wait may not have named the region yet
   console.log(`pastikan-instance: ${INSTANCE} is RUNNABLE in ${ins.region ?? WILAYAH} (${ins.databaseVersion ?? "?"})`);
+  if (skemaOlehGoogle) {
+    // Google's own operation starts on the tables when the instance is ready. The safety settings below restart the
+    // instance, and `migrasi` would meet that operation half-way: give it time first.
+    const detik = Number(process.env.POS_TUNGGU_SKEMA_DETIK ?? 600);
+    console.log(`pastikan-instance: waiting ${detik / 60} minutes before anything else touches ${INSTANCE}, so that Google's own work on the tables is not cut short`);
+    await tidur(detik * 1000);
+    ringkasan(`- ${a.lingkungan}: the first SQL Connect deploy passed while ${INSTANCE} was still being created, so Google builds the tables by itself. No release has gone this way before; the step waited ${detik / 60} minutes before going on`);
+  }
   // the practice copy is never patched: switching backups on would end its free trial
   if (a.lingkungan === "produksi") await pastikanSetelanProduksi(proyek);
 }

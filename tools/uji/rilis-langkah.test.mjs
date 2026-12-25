@@ -423,12 +423,35 @@ describe("pastikan-instance and migrasi", () => {
     const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
       g("^sql instances list --project=indo-hpl-pos-latihan --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("PENDING_CREATE"), daftar("RUNNABLE")),
       f("^deploy --only dataconnect --project latihan --non-interactive$"),
-    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "0" });
     assert.equal(h.status, 0, h.semua);
     assert.deepEqual(h.panggilan.filter((p) => p.startsWith("firebase")), ["firebase\tdeploy --only dataconnect --project latihan --non-interactive"]);
     assert.match(h.keluar, /RUNNABLE in asia-southeast2 \(POSTGRES_18\)/);
     assert.match(h.keluar, /NOTE: the first dataconnect deploy passed while pos-instance is PENDING_CREATE/);
     assert.doesNotMatch(h.keluar, /exited with/);
+    // Google works on the tables by itself on this way: the step waits before anything else touches the instance
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2[^]*waiting 0 minutes before anything else touches pos-instance/);
+  });
+
+  it("first run on production, the deploy passed while the instance was being created: the wait comes before the settings are touched", () => {
+    const awal = Date.now();
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project produksi --non-interactive$"),
+      g("^sql instances describe pos-instance --project=kasir-toko-ih", setelan(LENGKAP)),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "2" });
+    assert.equal(h.status, 0, h.semua);
+    assert.ok(Date.now() - awal >= 2000, "the wait is real");
+    assert.ok(h.keluar.indexOf("before anything else touches pos-instance") < h.keluar.indexOf("sql instances describe pos-instance"), h.keluar);
+  });
+
+  it("an instance that was RUNNABLE at once after the first deploy: no wait", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }, daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$"),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "900" });
+    assert.equal(h.status, 0, h.semua);
+    assert.doesNotMatch(h.keluar, /before anything else touches/);
   });
 
   // Practice project, first run ever (8 Dec 2026, run 48101322952): the deploy made the service, started the instance and
@@ -470,6 +493,40 @@ describe("pastikan-instance and migrasi", () => {
     const urut = h.panggilan.map((p) => (/^firebase\tdeploy/.test(p) ? "deploy" : /instances describe/.test(p) ? "describe" : /instances list/.test(p) ? "list" : "?"));
     assert.deepEqual(urut, ["list", "deploy", "list", "list", "describe"], h.panggilan.join("\n"));
     assert.match(h.keluar, /backups and the other safety settings are on/);
+  });
+
+  it("after a deploy error there is no wait for Google's own work: none was handed over", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "900" });
+    assert.equal(h.status, 0, h.semua);
+    assert.doesNotMatch(h.keluar, /before anything else touches/);
+  });
+
+  it("the region is looked at again after the wait: missing while the instance is made, then RUNNABLE elsewhere -> stops", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }, { keluar: JSON.stringify([{ name: "pos-instance", state: "PENDING_CREATE" }]) }, daftar("RUNNABLE", "asia-southeast1")),
+      f("^deploy --only dataconnect ", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 1, h.keluar);
+    assert.match(h.galat, /asia-southeast1, not asia-southeast2/);
+    assert.doesNotMatch(h.keluar, /is RUNNABLE in/);
+  });
+
+  it("an instance Google could not make, switched off or being deleted stops at once, not after 40 minutes", () => {
+    for (const keadaan of ["FAILED", "SUSPENDED", "PENDING_DELETE"]) {
+      const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [g("^sql instances list", daftar(keadaan))], { POS_TUNGGU_JEDA_DETIK: "0" });
+      assert.equal(h.status, 1, keadaan);
+      assert.match(h.galat, new RegExp(`pos-instance is ${keadaan}: waiting will not change that`));
+      assert.equal(h.panggilan.length, 1, `${keadaan}: one look, no describe, no patch`);
+    }
+    // an empty answer in the middle of the wait is not such a state: the step waits on, as before
+    const kosong = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }, daftar("PENDING_CREATE"), { keluar: "[]" }, daftar("RUNNABLE")),
+      f("^deploy --only dataconnect ", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(kosong.status, 0, kosong.semua);
   });
 
   it("first run: the creating deploy fails and NO instance appears -> the release stops, nothing is patched", () => {
@@ -539,6 +596,17 @@ describe("pastikan-instance and migrasi", () => {
     assert.match(gagal.galat, /dataconnect:sql:migrate exited with 1/);
     const sekali = langkah(["migrasi", "--lingkungan", "latihan"], [f("^dataconnect:sql:migrate --project latihan --non-interactive$")], { POS_TUNGGU_JEDA_DETIK: "0" });
     assert.equal(sekali.panggilan.length, 1, "a try that passes is not repeated");
+  });
+
+  it("migrasi waits between the tries, and not after the last one", () => {
+    const SIBUK = { status: 1, galat: "Error: While checking the service pos, Cloud SQL Instance pos-instance is being created.\n" };
+    const awal = Date.now();
+    const h = langkah(["migrasi", "--lingkungan", "latihan"], [f("^dataconnect:sql:migrate", SIBUK)], { POS_TUNGGU_JEDA_DETIK: "1" });
+    const lama = Date.now() - awal;
+    assert.equal(h.status, 1);
+    assert.equal(h.panggilan.length, 3);
+    assert.ok(lama >= 2000, `two waits of one second: took ${lama} ms`);
+    assert.equal((h.keluar.match(/waiting, then trying again/g) ?? []).length, 2, "no wait is announced after the last try");
   });
 });
 
