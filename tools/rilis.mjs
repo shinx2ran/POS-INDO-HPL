@@ -302,10 +302,9 @@ async function pastikanSetelanProduksi(proyek) {
 async function langkahPastikanInstance(a) {
   const proyek = idProyek(a.lingkungan);
   let ins = bacaInstance(proyek);
-  // Why the step waits before anything else touches a new instance (null = no wait). "lulus": the first deploy passed
-  // while the instance was being created, so Google builds the tables itself. "galat": it ended with an error while
-  // the instance was being created, and may have handed the tables to Google before that error.
-  /** @type {null | "lulus" | "galat"} */
+  // Set when this run's own deploy created the instance: the step then waits before anything else touches it.
+  // `lulus`: how that deploy ended. `dibuat`: the instance was still being created at the first look after it.
+  /** @type {null | { lulus: boolean, dibuat: boolean }} */
   let tungguSkema = null;
   if (!ins) {
     console.log(`pastikan-instance: ${INSTANCE} does not exist in ${proyek}: the first deploy of dataconnect creates it (spec 0.1 stage 5)`);
@@ -325,21 +324,21 @@ async function langkahPastikanInstance(a) {
       if (!ins) throw new Error(`the first dataconnect deploy exited with ${h.status} and ${INSTANCE} does not exist: its error is above`);
       console.log(`pastikan-instance: the first dataconnect deploy exited with ${h.status}, but ${INSTANCE} exists (${ins.state}): going on, the next step links it and builds the tables`);
       ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy. That deploy then ended with an error (exit ${h.status}; the practice project's first run ended the same way, with "Could not validate the Cloud SQL instance"). The error is in this step's log; the release went on`);
-      // [re-check 25 Dec] While the instance is being created, firebase-tools 15.38.1 hands the schema to Google
-      // without waiting for it and goes on to the connectors (deploy/dataconnect/release.js); an error there (a 503, a
-      // timeout) still ends the deploy with exit 1. The tool cannot read which error it was (the deploy writes
-      // straight to the log), so the wait below follows the instance's state, not the way the deploy ended.
-      if (ins.state !== "RUNNABLE") tungguSkema = "galat";
     } else if (ins) {
       // The deploy passed while the instance is still being created: firebase-tools 15.38.1 then stores the schema with
       // "schemaMigration: MIGRATE_COMPATIBLE" and leaves the tables to Google (schemaMigration.js, "Skip SQL schema
       // migration because Cloud SQL is still being created"). No release of this pipeline has gone this way yet.
       if (ins.state !== "RUNNABLE") {
         console.log(`pastikan-instance: NOTE: the first dataconnect deploy passed while ${INSTANCE} is ${ins.state}. No release has gone this way before: the next step shows whether the tables are there`);
-        tungguSkema = "lulus";
       }
       ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy`);
     }
+    // [re-check 25 Dec] While the instance is being created, firebase-tools 15.38.1 hands the schema to Google without
+    // waiting for it and goes on to the connectors (deploy/dataconnect/release.js); an error there (a 503, a timeout)
+    // still ends the deploy with exit 1, and a deploy that ran long can end after the instance is ready. The tool
+    // cannot read which error it was (the deploy writes straight to the log). So the wait below follows neither the
+    // way the deploy ended nor the state seen here: a run that created the instance always waits.
+    if (ins) tungguSkema = { lulus: h.status === 0, dibuat: ins.state !== "RUNNABLE" };
   }
   if (!ins) throw new Error(`${INSTANCE} still does not exist after the dataconnect deploy`);
   const tolakWilayah = () => {
@@ -355,10 +354,14 @@ async function langkahPastikanInstance(a) {
     const detik = Number(process.env.POS_TUNGGU_SKEMA_DETIK ?? 600);
     console.log(`pastikan-instance: waiting ${detik / 60} minutes before anything else touches ${INSTANCE}, so that Google's own work on the tables is not cut short`);
     await tidur(detik * 1000);
+    const kapan = tungguSkema.dibuat ? `while ${INSTANCE} was still being created` : `and ${INSTANCE} was RUNNABLE at the next look`;
+    const tunggu = `the step waited ${detik / 60} minutes before going on`;
     ringkasan(
-      tungguSkema === "lulus"
-        ? `- ${a.lingkungan}: the first SQL Connect deploy passed while ${INSTANCE} was still being created, so Google builds the tables by itself. No release has gone this way before; the step waited ${detik / 60} minutes before going on`
-        : `- ${a.lingkungan}: the first SQL Connect deploy ended with its error while ${INSTANCE} was still being created. It may have handed the tables to Google before that, so the step waited ${detik / 60} minutes before going on`,
+      !tungguSkema.lulus
+        ? `- ${a.lingkungan}: the first SQL Connect deploy ended with its error ${kapan}. It may have handed the tables to Google before that, so ${tunggu}`
+        : tungguSkema.dibuat
+          ? `- ${a.lingkungan}: the first SQL Connect deploy passed ${kapan}, so Google builds the tables by itself. No release has gone this way before; ${tunggu}`
+          : `- ${a.lingkungan}: the first SQL Connect deploy passed ${kapan}. That deploy may still have left the tables to Google, so ${tunggu}`,
     );
   }
   // the practice copy is never patched: switching backups on would end its free trial

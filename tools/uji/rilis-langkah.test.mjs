@@ -446,12 +446,32 @@ describe("pastikan-instance and migrasi", () => {
     assert.ok(h.keluar.indexOf("before anything else touches pos-instance") < h.keluar.indexOf("sql instances describe pos-instance"), h.keluar);
   });
 
-  it("an instance that was RUNNABLE at once after the first deploy: no wait", () => {
+  // A deploy that ran longer than Google took to make the instance ends with the instance RUNNABLE, and may still
+  // have left the tables to Google: the wait does not depend on the state seen at the first look.
+  it("an instance that was RUNNABLE at the first look after the first deploy: the wait still comes, before the settings are touched", () => {
+    const awal = Date.now();
+    const berkas = path.join(kerja, `ringkasan-${nomorSkenario + 1}.md`);
+    fs.writeFileSync(berkas, "");
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih --filter=name=pos-instance", { keluar: "[]" }, daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project produksi --non-interactive$"),
+      g("^sql instances describe pos-instance --project=kasir-toko-ih", setelan(LENGKAP)),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "2", GITHUB_STEP_SUMMARY: berkas });
+    assert.equal(h.status, 0, h.semua);
+    assert.ok(Date.now() - awal >= 2000, "the wait is real");
+    const tunggu = h.keluar.indexOf("before anything else touches pos-instance");
+    assert.ok(tunggu >= 0, h.keluar);
+    assert.ok(tunggu < h.keluar.indexOf("sql instances describe pos-instance"), h.keluar);
+    assert.doesNotMatch(h.keluar, /NOTE: the first dataconnect deploy passed while/);
+    assert.match(fs.readFileSync(berkas, "utf8"), /deploy passed and pos-instance was RUNNABLE at the next look\. That deploy may still have left the tables to Google, so the step waited/);
+  });
+
+  it("an instance that exists before the step: no deploy and no wait", () => {
     const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
-      g("^sql instances list", { keluar: "[]" }, daftar("RUNNABLE")),
-      f("^deploy --only dataconnect --project latihan --non-interactive$"),
+      g("^sql instances list", daftar("PENDING_CREATE"), daftar("RUNNABLE")),
     ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "900" });
     assert.equal(h.status, 0, h.semua);
+    assert.equal(h.panggilan.filter((p) => p.startsWith("firebase")).length, 0);
     assert.doesNotMatch(h.keluar, /before anything else touches/);
   });
 
@@ -528,14 +548,17 @@ describe("pastikan-instance and migrasi", () => {
     assert.doesNotMatch(ringkas, /deploy passed while/);
   });
 
-  it("after a deploy error with the instance RUNNABLE at the first look: no wait", () => {
+  it("after a deploy error with the instance RUNNABLE at the first look: the wait still comes", () => {
+    const berkas = path.join(kerja, `ringkasan-${nomorSkenario + 1}.md`);
+    fs.writeFileSync(berkas, "");
     const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
       g("^sql instances list", { keluar: "[]" }, daftar("RUNNABLE")),
       f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
-    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "900" });
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "0", GITHUB_STEP_SUMMARY: berkas });
     assert.equal(h.status, 0, h.semua);
     assert.match(h.keluar, /but pos-instance exists \(RUNNABLE\): going on/);
-    assert.doesNotMatch(h.keluar, /before anything else touches/);
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2[^]*waiting 0 minutes before anything else touches pos-instance/);
+    assert.match(fs.readFileSync(berkas, "utf8"), /deploy ended with its error and pos-instance was RUNNABLE at the next look\. It may have handed the tables to Google before that, so the step waited/);
   });
 
   it("the region is looked at again after the wait: missing while the instance is made, then RUNNABLE elsewhere -> stops", () => {

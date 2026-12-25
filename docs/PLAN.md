@@ -788,8 +788,10 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
       backup setting, a wrong region, a vanished instance and a refused migrate all still end red.
       *One gap, fixed the same hour, test first:* the 10-minute wait was skipped when the creating deploy ended with an
       error AFTER it had handed the tables to Google (the schema goes first, the connectors after it; a 503 there still
-      ends with exit 1). The wait now follows the instance's state, not the way the deploy ended. On the known
-      practice error this costs 10 more minutes.
+      ends with exit 1). Reading that fix, the builder saw the same gap for a deploy that runs longer than Google
+      takes to make the instance. So the rule is now the simplest one: a run that created the instance always waits
+      10 minutes after RUNNABLE, however the deploy ended and whatever state was seen. This costs 10 minutes once in
+      a project's life (tonight, for production).
       *Filed, not fixed (all low):* a FAILED or SUSPENDED state that would have passed by itself now stops the release
       (safe; a new start passes); after a list command that wrongly answered "no instance" for an existing one, the
       summary says "created by the first SQL Connect deploy"; the "going on" lines describe any deploy error as the
