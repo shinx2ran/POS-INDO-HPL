@@ -229,17 +229,17 @@ describe("the mark of a fresh sign-in counts for that sign-in only (k6K-2)", () 
   it("the mark of one user's sign-in does not open another user's lock; without a name yet (the sign-in is still under way) it counts for whoever it is", () => {
     const t = 1_800_000_000_000;
     localStorage.setItem("pos:terkunci", U);
-    tandaiBaruMasuk(true, t); sahkanBaruMasuk("uid-lain", t);
+    tandaiBaruMasuk(true, t); sahkanBaruMasuk("uid-lain");
     expect(pakaiBaruMasuk(U, t + 1_000, BATAS)).toBe(false);
     expect(localStorage.getItem("pos:terkunci")).toBe(U);
     expect(aktifTercatat()).toBeNull();           // another user's mark is no activity of this one
-    tandaiBaruMasuk(true, t); sahkanBaruMasuk(U, t);
+    tandaiBaruMasuk(true, t); sahkanBaruMasuk(U);
     expect(pakaiBaruMasuk(U, t + 1_000, BATAS)).toBe(true);
     localStorage.setItem("pos:terkunci", U);
     tandaiBaruMasuk(true, t);
     expect(pakaiBaruMasuk(U, t + 1_000, BATAS)).toBe(true);
     // a name given after the mark was used up, or after a wrong password, brings nothing back
-    sahkanBaruMasuk(U, t + 1_500);
+    sahkanBaruMasuk(U);
     expect(sessionStorage.getItem("pos:baru-masuk")).toBeNull();
     expect(pakaiBaruMasuk(U, t + 2_000, BATAS)).toBe(false);
   });

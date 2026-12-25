@@ -32,10 +32,10 @@ describe("impor_barang: the Isi of a stored unit", () => {
     await isiStok(k, CV, dus.barang_id, "120", 40000);
     const audit = await hitungBaris(k, "log_audit");
     const j = await impor([B("ISI-LEM", { b: "Nama Lain Uji" })], S("1"));
-    // the drawer and the sales of this file run on the database's own clock, as the imports before them do: a price starts
-    // at the moment of its import, so a sale at a fixed time found no price once the real clock had passed that time
-    await aksiOk(k, KASIR, CV, "buka_sesi_kas", { versi: 1, modal_awal: 500000 });
-    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }] });
+    // the sales of this file run on the database's own clock, as the imports before them do: a price starts at the moment
+    // of its import, so a sale at a fixed time found no price once the real clock had passed that time. They are paid by
+    // transfer: a cash sale would need a drawer opened on the same WIB day, and a run across midnight would break that
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }], bayar: "transfer" });
     expect(n.ok, JSON.stringify(n)).toBe(true);
     expect(await sisaStok(k, dus.barang_id), "stock after selling 1 dus of 12").toBe("108.000");
     expect([j.kode, galat(j)]).toEqual(["IMPOR_ADA_GALAT", ["Satuan & Harga:3:C:ISI_SATUAN_BERUBAH"]]);
@@ -120,7 +120,7 @@ describe("impor_barang: a wrong base unit corrected by loading again", () => {
       { tabel: "satuan_jual", dari: null, ke: null, isi_dari: 1, isi_ke: 12 }, { tabel: "satuan_jual", dari: null, ke: null, isi_dari: null, isi_ke: 1 }]);
     const dus = await satuan("KD-1", "dus");
     await isiStok(k, CV, dus.barang_id, "120", 7000);
-    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }] });
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }], bayar: "transfer" });
     expect(n.ok, JSON.stringify(n)).toBe(true);
     expect(await sisaStok(k, dus.barang_id), "120 pcs less 1 dus of 12").toBe("108.000");
   });
@@ -160,7 +160,7 @@ describe("impor_barang: a wrong base unit corrected by loading again", () => {
     expect((await impor([B("KD-5", { f: "pcs" })], S("KD-5", ["pcs", 1, 10000], ["dus", 12, 110000, YA]))).kode).toBe("OK");
     const dus = await satuan("KD-5", "dus");
     await isiStok(k, CV, dus.barang_id, "120", 7000);
-    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }] });
+    const n = await simpanNota(k, KASIR, CV, { baris: [{ barang_id: dus.barang_id, satuan_jual_id: dus.id, qty: "1" }], bayar: "transfer" });
     expect(n.ok, JSON.stringify(n)).toBe(true);
     expect(await sisaStok(k, dus.barang_id)).toBe("108.000");
   });

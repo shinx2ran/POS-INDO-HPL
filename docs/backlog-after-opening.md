@@ -593,3 +593,40 @@ Made by four read-only mappers and one critic, then checked against the records 
 - Get the real file, printer and device before building a tool for them.
 - Run every suite on GitHub at every push and watch the number of tests: 87 of 752 tool tests were silently left out until 24 Dec, and the PostgreSQL 18 run came only that day.
 - Keep a table of area by check that also records "looked, found nothing". Without it, 0 findings reads as clean.
+
+## Tests and the calendar (25 Dec 2026): what was fixed, what is filed
+
+**What was found.** No suite had ever been run on a date other than the day it was written. Run on 25 Dec with every clock moved (method and results in `docs/PLAN.md`, "Tests and the calendar"), tests failed for the date alone, none for a fault of the app. Fixed before the opening: the screen tests (one fixed clock, `web/test/jam-uji.ts`), `db/tests/persetujuan.test.ts`, `impor-isi-harga.test.ts`, `utang.test.ts`, `simpan-nota.test.ts` and `tools/uji/saldo-awal-penjualan.test.mjs`. Filed here: what is left.
+
+**Midnight windows.** A test run that crosses 00:00 WIB can fail in one of these tests; a new run passes. Each window is seconds wide, because the test reads "today" twice or opens a drawer in one step and sells in a later one. Until they are cured, a release is not started between 23:40 and 00:10 WIB.
+
+| Test | What crosses midnight | Cure |
+|---|---|---|
+| `tools/uji/periksa-siap.test.mjs:187` | the tool's own day, then a second read of the day | read the day before and after the run and accept either |
+| `tools/uji/kosongkan-pulih.test.mjs:131` (nights from 1 Jan 2027) | the tax rows' start day, then a second read | take the day from what the tool stored, bounded by the days read before and after |
+| `tools/uji/contoh-latihan.test.mjs:219` and `:124-125` | a drawer opened in one test, cash sales in the next | pay by transfer, or reopen the drawer on `SESI_KAS_HARI_LALU` |
+| `tools/uji/isi-latihan.test.mjs:240` | a purchase's note date, then a second read | compare with `pembelian.tanggal` of the same row |
+| `tools/uji/isi-latihan.test.mjs:334` | drawer, cash sale and commission in three calls | one instant for the three (`_jalankan_aksi_pada`) |
+| `tools/uji/siapkan-produksi.test.mjs:121-124` | the tool's day, then the test's | as periksa-siap |
+| `tests/emu/laporan-stok.test.ts:96` (month ends) | the view's last month, then a second read | read the month before and after, repeat the pair if it changed |
+| `tests/emu/gaji.test.ts:157` | the payment's day, then a second read | take the day from the payment's own row |
+| `tests/emu/*.test.ts` that read `HARI` once per file | the whole file | read the day per test, or pin the file's clock |
+| `web/e2e/asap.mjs` (whole smoke test, on the browser's clock) | the drawer, Riwayat and the reports' default ranges; a month end also empties Laporan | pin a running browser clock away from midnight before the first page (`page.clock.install`); untested, it also moves the page's timers |
+
+**A structural cure.** The date-bound tests came from three habits: fixed moments close to the real date (W1 = 5 Jan 2027, W2 = 3 Feb 2027, drawer and count days in January), routes that exist only on the database's own clock (jalur A and S), and literal day counters (`CV-270105-001`). Three ways out, cheapest first:
+
+1. A scheduled "Uji" run with the clocks moved 14 days ahead, so a date problem shows two weeks before it can stop a release. It needs a clock library built without the wrappers around waits and timers: the packaged `libfaketime` slows Chromium about 100 times (a page that opens in 0.2 s takes 30 s) and stops PostgreSQL's lock and statement time limits from firing. Built from the same source without `-DFAKE_SLEEP -DFAKE_PTHREAD -DFAKE_TIMERS`, with `FAKETIME_DONT_FAKE_MONOTONIC=1 NO_FAKE_STAT=1`, every suite runs at its normal speed, the emulator suite's browser included.
+2. Move the fixed moments of the test world far from any real date (one change over about 100 literal dates in `db/tests`, 55 in `tools/uji`, 9 in `tests/emu`).
+3. Give the database tests a pinned clock for jalur A and S as well, so that no test reads `now()`.
+
+**The screen tests' fixed clock: what it does not cover** (`web/test/jam-uji.ts` lists the same).
+
+- A green screen-test run says nothing about how a screen behaves on another date. That is checked only by tests that set their own moment and by `tests/emu/web.test.ts` (the real app in a browser, on the machine's clock; run on nine moved dates on 25 Dec, all passing).
+- 11 places on 9 screens show a date from the database where the device's "now" could be swapped in without any test failing (found by the breaker with in-memory mutants; older than the fixed clock).
+- `Intl.DateTimeFormat().format()` without an argument and `vi.getRealSystemTime()` read the machine's clock; `new Date().constructor` is the machine's `Date`. None is used by the app today.
+- A module loaded by the setup file before `jam-uji.ts` would read the machine's clock at load; `siap.ts` imports the clock first for that reason.
+
+**Smaller test gaps the checkers noticed** (older than these changes).
+
+- `db/tests/impor-isi-harga.test.ts`: a sale after an import that took an older price would pass; `simpanNota` accepts whatever total the database gives. Assert the nota's total.
+- `tools/uji/alur.test.mjs:153-198` checks `kosongkan.yml`; remove those tests together with the workflow after 3 Jan 2027.

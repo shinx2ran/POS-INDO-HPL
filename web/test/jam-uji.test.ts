@@ -1,6 +1,7 @@
 // The one clock of the web tests (jam-uji.ts): where it starts, that it runs on, and that a test's own clock wins and
 // leaves cleanly. If this file fails, tests that lean on "today" or "this month" follow the calendar again.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { tanggalWib } from "../src/data/waktu.ts";
 import { SEKARANG } from "./bantu.ts";
 import { AWAL_JAM_UJI, jamUjiTerpasang } from "./jam-uji.ts";
 
@@ -11,13 +12,23 @@ const dekatAwal = (t: number): boolean => t >= AWAL_JAM_UJI - 1000 && t < AWAL_J
 describe("the clock of the web tests", () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it("starts on the fake backend's moment, whatever day the tests are run on", () => {
-    expect(AWAL_JAM_UJI).toBe(SEKARANG.getTime());
+  it("starts on its fixed moment, whatever day the tests are run on", () => {
+    expect(new Date(AWAL_JAM_UJI).toISOString()).toBe("2026-12-24T22:40:00.000Z");
     expect(jamUjiTerpasang()).toBe(true);
     expect(dekatAwal(Date.now())).toBe(true);
     expect(dekatAwal(new Date().getTime())).toBe(true);
     expect(dekatAwal(Date.parse(Date()))).toBe(true);       // Date() called as a function: no milliseconds
-    expect(new Date().toISOString().slice(0, 10)).toBe("2026-12-07");
+    expect(tanggalWib(new Date())).toBe("2026-12-25");
+  });
+
+  it("the fixed moment keeps what the tests lean on: the backend's month, another day, and a UTC day that is not the WIB day", () => {
+    const [uji, backend] = [tanggalWib(new Date(AWAL_JAM_UJI)), tanggalWib(SEKARANG)];
+    expect(backend).toBe("2026-12-07");
+    expect(uji.slice(0, 7)).toBe(backend.slice(0, 7));       // "this month" on the screens is the backend's month
+    expect(uji > backend).toBe(true);                        // typing the backend's day into a date field changes the field
+    // a screen that takes the day from UTC shows the 24th where its test expects the 25th
+    expect(new Date(AWAL_JAM_UJI).toISOString().slice(0, 10)).toBe("2026-12-24");
+    expect(new Date(AWAL_JAM_UJI + 60 * 60_000).toISOString().slice(0, 10)).toBe("2026-12-24");   // also an hour into a file
   });
 
   it("runs on: two looks a moment apart differ, and the ways of reading it agree", async () => {
@@ -86,6 +97,15 @@ describe("the clock of the web tests", () => {
     expect(dekatAwal(Date.now())).toBe(true);
     expect(lihat).toHaveBeenCalledTimes(1);
     lihat.mockRestore();
+    expect(dekatAwal(Date.now())).toBe(true);
+    expect(jamUjiTerpasang()).toBe(true);
+  });
+
+  it("a getter for Date.now is refused with an error, and the clock is left as it was", () => {
+    // (the cast: Vitest's types offer the getter form only for properties that are not functions)
+    expect(() => vi.spyOn(Date as unknown as { now: number }, "now", "get")).toThrow(/jam-uji\.ts: Date\.now takes a function/);
+    expect(() => Object.defineProperty(Date, "now", { get: () => () => 5, configurable: true })).toThrow(TypeError);
+    expect(typeof Date.now).toBe("function");
     expect(dekatAwal(Date.now())).toBe(true);
     expect(jamUjiTerpasang()).toBe(true);
   });

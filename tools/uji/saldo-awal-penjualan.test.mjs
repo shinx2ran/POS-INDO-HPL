@@ -158,10 +158,12 @@ describe("[rev 3.56] a count date that cannot be right stops the run", () => {
   });
 
   it("a Tanggal a year ahead (only day and month typed in January) is stopped with its row, also with --muat", async () => {
-    const h = muat(["--hitung", dengan(serial("2027-11-26")), ...arg, "--tanggal-hitung", H1, "--muat"]);
+    // the run has its own day (a January, as in the title): on the machine's clock this Tanggal is "belum terjadi" only
+    // until the real 25 Nov 2027, and the row is stopped for another reason after that
+    const h = muat(["--hitung", dengan(serial("2027-11-26")), ...arg, "--tanggal-hitung", H1, "--muat"], WIB("2027-01-04", "10:00"));
     assert.equal(await jumlahBatch(), 0, `a count date a year ahead was loaded: SAP-A is ${await stok("SAP-A")}, not 7`);
     assert.equal(h.status, 1, h.semua);
-    assert.ok(h.keluar.includes(`Hitung!2: Tanggal 2027-11-26 untuk "SAP-A" belum terjadi (hari ini `), h.semua);
+    assert.ok(h.keluar.includes(`Hitung!2: Tanggal 2027-11-26 untuk "SAP-A" belum terjadi (hari ini 2027-01-04`), h.semua);
     assert.ok(h.keluar.includes(`): mungkin salah tahun, karena ${EXCEL}. Ketik tanggalnya lengkap dengan tahun\n`), h.semua);
     assert.doesNotMatch(h.keluar, /Hitung!3:/);
     assert.doesNotMatch(h.keluar, /Tidak ada baris penjualan untuk/); // not one question for each day of a year

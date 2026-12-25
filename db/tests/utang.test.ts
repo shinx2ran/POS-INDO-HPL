@@ -495,4 +495,20 @@ describe("replay and packages/kontrak", () => {
   });
 });
 
+// Last in the file: its bills add to the supplier's totals that the tests above read.
+describe("VUtangSupplier.lewat on both sides of today (4.8)", () => {
+  it("a bill still owed past its due date is lewat; one due later is not; a bill paid in full never is", async () => {
+    // the bills carry their own due dates, far from any day these tests run on (the bill of the test above is due on
+    // 19 Jan 2027 and shows one side only, whichever day it is)
+    const lalu = await beliNon(110_000, { tanggal_nota: "2026-12-01", jatuh_tempo: "2026-12-08" });
+    const nanti = await beliNon(120_000, { jatuh_tempo: "2099-12-31" });
+    const lunas = await beliNon(130_000, { tanggal_nota: "2026-12-01", jatuh_tempo: "2026-12-08", bayar: { tempat: "rekening", jumlah: 130_000 } });
+    const baris = async (id: string) => (await k.query(`SELECT jatuh_tempo::text AS j, sisa::int AS sisa, lewat,
+        umur_hari = tanggal_wib(now()) - jatuh_tempo AS umur_benar FROM (${sqlView("VUtangSupplier")}) v WHERE pembelian_id = $1`, [id])).rows;
+    expect(await baris(lalu.id)).toEqual([{ j: "2026-12-08", sisa: 110_000, lewat: true, umur_benar: true }]);
+    expect(await baris(nanti.id)).toEqual([{ j: "2099-12-31", sisa: 120_000, lewat: false, umur_benar: true }]);
+    expect(await baris(lunas.id)).toEqual([{ j: "2026-12-08", sisa: 0, lewat: false, umur_benar: true }]);
+  });
+});
+
 void W2;
