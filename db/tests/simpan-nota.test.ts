@@ -120,11 +120,19 @@ describe("simpan_nota: a cash sale to Umum (5.3, 5.4)", () => {
   });
 
   it("through the writer role and route A, at the real clock", async () => {
-    // today (2026-12-07 on the test machine or later) is in the CV's selling period; no session is open today
+    // today (2026-12-07 on the test machine or later) is in the CV's selling period; paid by transfer, which needs no
+    // drawer of today
+    // (the day in Jakarta by PostgreSQL's own time zone table, not by tanggal_wib, which the action itself uses)
+    const hariDb = async (): Promise<string> => (await k.query("SELECT (now() AT TIME ZONE 'Asia/Jakarta')::date::text AS h")).rows[0].h;
+    const sebelum = await hariDb();
     const j = await simpanNota(penulis, SENIOR, CV, { baris: [trip("1")], bayar: "transfer" });
+    const sesudah = await hariDb();
     expect(j.ok, JSON.stringify(j)).toBe(true);
     HARI_NOTA_NYATA = j.data.nota.tanggal;
-    expect(HARI_NOTA_NYATA).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // booked on the database's own WIB day (either of the two, if midnight passed while the nota was saved): the tests
+    // further down lean on this day, so it is checked here and not taken on trust
+    expect(sebelum).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect([sebelum, sesudah]).toContain(HARI_NOTA_NYATA);
     expect(j.data.nota.pembayaran[0]).toMatchObject({ metode: "transfer", uang_diterima: null, kembalian: null });
     const u = await k.query("SELECT tempat, sesi_kas_id FROM mutasi_uang WHERE nota_id = $1", [j.data.nota.id]);
     expect(u.rows).toEqual([{ tempat: "rekening", sesi_kas_id: null }]);
@@ -506,8 +514,8 @@ describe("simpan_nota: the two stores never mix", () => {
     // a faktur pajak from the non-PKP store
     expect((await simpanNota(k, PEMILIK, TOKO2, { jenis_nota: "faktur_pajak", pelanggan_id: PLG_FAKTUR,
       baris: [{ barang_id: BRG.cat, satuan_jual_id: SJ.cat_kaleng, qty: "1" }], bayar: "transfer" }, o2)).kode).toBe("FAKTUR_TOKO_NON_PKP");
-    // the CV's own numbering is untouched by store 2's: its next number is what it was before store 2 sold, and that is
-    // the day's first (except on the real 3 Feb 2027, when the nota saved on the real clock above took the first)
+    // the CV's own numbering is untouched by store 2's: after store 2's nota the CV's next number is still the day's
+    // first (except on the real 3 Feb 2027, when the nota saved on the real clock above took the first)
     const berikut = await nomorCvBerikut("2027-02-03");
     const cv = await simpanNota(k, PEMILIK, CV, { baris: [kabel("1")], bayar: "transfer" }, o2);
     expect(cv.data.nota.nomor).toBe(berikut);

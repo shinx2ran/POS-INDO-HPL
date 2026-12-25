@@ -26,7 +26,7 @@ describe("the clock of the web tests", () => {
     expect(backend).toBe("2026-12-07");
     expect(uji.slice(0, 7)).toBe(backend.slice(0, 7));       // "this month" on the screens is the backend's month
     expect(uji > backend).toBe(true);                        // typing the backend's day into a date field changes the field
-    // a screen that takes the day from UTC shows the 24th where its test expects the 25th
+    // a screen that takes the day from UTC shows the 24th where a test of its starting day expects the 25th
     expect(new Date(AWAL_JAM_UJI).toISOString().slice(0, 10)).toBe("2026-12-24");
     expect(new Date(AWAL_JAM_UJI + 60 * 60_000).toISOString().slice(0, 10)).toBe("2026-12-24");   // also an hour into a file
   });

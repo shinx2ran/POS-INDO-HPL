@@ -497,17 +497,47 @@ describe("replay and packages/kontrak", () => {
 
 // Last in the file: its bills add to the supplier's totals that the tests above read.
 describe("VUtangSupplier.lewat on both sides of today (4.8)", () => {
-  it("a bill still owed past its due date is lewat; one due later is not; a bill paid in full never is", async () => {
-    // the bills carry their own due dates, far from any day these tests run on (the bill of the test above is due on
-    // 19 Jan 2027 and shows one side only, whichever day it is)
-    const lalu = await beliNon(110_000, { tanggal_nota: "2026-12-01", jatuh_tempo: "2026-12-08" });
-    const nanti = await beliNon(120_000, { jatuh_tempo: "2099-12-31" });
-    const lunas = await beliNon(130_000, { tanggal_nota: "2026-12-01", jatuh_tempo: "2026-12-08", bayar: { tempat: "rekening", jumlah: 130_000 } });
+  it("lewat: owed past the due date, yes; due later, due today, paid in full or in credit, no; VSaldoSupplier.lewat adds the same bills", async () => {
+    // the bills carry their own due dates: 8 Dec 2026 is before any day these tests run on, 2099 after (the bill of
+    // the first test is due on 19 Jan 2027 and shows one side only, whichever day it is). Every note is dated
+    // 1 Dec 2026, a past day: a view that compared the note's date would call the bill due in 2099 overdue
+    const lama = { tanggal_nota: "2026-12-01", jatuh_tempo: "2026-12-08" };
+    const lalu = await beliNon(110_000, lama);
+    const nanti = await beliNon(120_000, { tanggal_nota: "2026-12-01", jatuh_tempo: "2099-12-31" });
+    const lunas = await beliNon(130_000, { ...lama, bayar: { tempat: "rekening", jumlah: 130_000 } });
+    // due today, on the database's own clock: not overdue before tomorrow
+    const hariDb = (await k.query("SELECT tanggal_wib(now())::text AS h")).rows[0].h as string;
+    const kini = await beliNon(140_000, { tanggal_nota: "2026-12-01", jatuh_tempo: hariDb });
+    // paid by transfer, then cancelled: the payment stays as a credit on the bill (sisa below zero), past its due date
+    const kredit = await beliNon(150_000, { ...lama, bayar: { tempat: "rekening", jumlah: 150_000 } });
+    await aksiOk(k, PEMILIK, CV, "batalkan_pembelian", { versi: 1, pembelian_id: kredit.id, alasan: "Supplier salah",
+      persetujuan_id: await setuju(k, PEMILIK, CV, "batalkan_pembelian", {}, kredit.id) }, o1);
     const baris = async (id: string) => (await k.query(`SELECT jatuh_tempo::text AS j, sisa::int AS sisa, lewat,
         umur_hari = tanggal_wib(now()) - jatuh_tempo AS umur_benar FROM (${sqlView("VUtangSupplier")}) v WHERE pembelian_id = $1`, [id])).rows;
     expect(await baris(lalu.id)).toEqual([{ j: "2026-12-08", sisa: 110_000, lewat: true, umur_benar: true }]);
     expect(await baris(nanti.id)).toEqual([{ j: "2099-12-31", sisa: 120_000, lewat: false, umur_benar: true }]);
     expect(await baris(lunas.id)).toEqual([{ j: "2026-12-08", sisa: 0, lewat: false, umur_benar: true }]);
+    expect(await baris(kredit.id)).toEqual([{ j: "2026-12-08", sisa: -150_000, lewat: false, umur_benar: true }]);
+    // the bill due today: the day is read in the same statement, so a run across midnight compares like with like
+    const k1 = (await k.query(`SELECT jatuh_tempo::text AS j, sisa::int AS sisa, lewat, umur_hari::int AS umur, tanggal_wib(now())::text AS hari
+        FROM (${sqlView("VUtangSupplier")}) v WHERE pembelian_id = $1`, [kini.id])).rows[0] as { j: string; sisa: number; lewat: boolean; umur: number; hari: string };
+    expect([k1.j, k1.sisa]).toEqual([hariDb, 140_000]);
+    expect(k1.lewat).toBe(k1.j < k1.hari);
+    if (k1.hari === hariDb) expect([k1.lewat, k1.umur]).toEqual([false, 0]);
+    // the supplier's total of overdue debt adds the same bills (bills, total and day come from one statement)
+    type Tagihan = { j: string; sisa: number; hari: string; lewat_saldo: number };
+    const t = (await k.query(`SELECT v.jatuh_tempo::text AS j, v.sisa::int AS sisa, tanggal_wib(now())::text AS hari,
+        (SELECT s.lewat::int FROM (${sqlView("VSaldoSupplier")}) s WHERE s.toko_id = v.toko_id AND s.supplier_id = v.supplier_id) AS lewat_saldo
+        FROM (${sqlView("VUtangSupplier")}) v WHERE v.toko_id = $1 AND v.supplier_id = $2`, [CV, SUP.non])).rows as Tagihan[];
+    const jumlah = (f: (x: Tagihan) => boolean): number => t.filter((x) => x.sisa > 0 && f(x)).reduce((n, x) => n + x.sisa, 0);
+    const harap = jumlah((x) => x.j < x.hari);
+    expect(harap).toBeGreaterThanOrEqual(110_000);
+    // the sums a wrong view would give are other numbers here, so the comparison below tells them apart: one that
+    // compared the other way round, one without the date, one that never calls a bill overdue ...
+    for (const lain of [jumlah((x) => x.j > x.hari), jumlah(() => true), 0]) expect(lain).not.toBe(harap);
+    // ... and one that calls a bill overdue on its due date (a bill is due today, unless midnight has just passed)
+    if (t[0]!.hari === hariDb) expect(jumlah((x) => x.j === x.hari)).toBeGreaterThanOrEqual(140_000);
+    expect(new Set(t.map((x) => x.lewat_saldo))).toEqual(new Set([harap]));
   });
 });
 

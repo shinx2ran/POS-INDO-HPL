@@ -159,8 +159,10 @@ describe("[rev 3.56] a count date that cannot be right stops the run", () => {
 
   it("a Tanggal a year ahead (only day and month typed in January) is stopped with its row, also with --muat", async () => {
     // the run has its own day (a January, as in the title): on the machine's clock this Tanggal is "belum terjadi" only
-    // until the real 25 Nov 2027, and the row is stopped for another reason after that
-    const h = muat(["--hitung", dengan(serial("2027-11-26")), ...arg, "--tanggal-hitung", H1, "--muat"], WIB("2027-01-04", "10:00"));
+    // until the real 25 Nov 2027, and the row is stopped for another reason after that. --tanggal gives the batch a
+    // day of its own that is past on any real clock: without it the batch carries the run's day (4 Jan 2027), which the
+    // database, on its own clock, refuses as a day to come, and "nothing loaded" would hold whatever the tool did
+    const h = muat(["--hitung", dengan(serial("2027-11-26")), ...arg, "--tanggal-hitung", H1, "--tanggal", "2026-12-20", "--muat"], WIB("2027-01-04", "10:00"));
     assert.equal(await jumlahBatch(), 0, `a count date a year ahead was loaded: SAP-A is ${await stok("SAP-A")}, not 7`);
     assert.equal(h.status, 1, h.semua);
     assert.ok(h.keluar.includes(`Hitung!2: Tanggal 2027-11-26 untuk "SAP-A" belum terjadi (hari ini 2027-01-04`), h.semua);
