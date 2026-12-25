@@ -397,7 +397,10 @@ check_firebase() {
   [ "$HTTP" = 200 ] || { cannot "$c" "$p"; return; }
   local state; state="$(j '.state // empty')"
   if [ "$state" = "ACTIVE" ] || { [ -z "$state" ] && [ "$(j '.projectNumber // empty')" = "$PROJECT_NUMBER" ]; }; then
-    row PASS "$c" "$(j '.displayName // ""') ${state}"
+    # The release's deploy needs the project's default Hosting site and cannot make one (firebase-tools stops with
+    # "no Hosting site" in a non-interactive deploy). Named here when the project's own record lists it; "not listed"
+    # is not a failure (firebase-tools then asks Hosting itself), only a reason to look before a first release.
+    row PASS "$c" "$(j '.displayName // ""') ${state}; default Hosting site: $(j '.resources.hostingSite // "not listed in the project record"')"
   else row FAIL "$c" "Firebase project state $state"; fi
 }
 

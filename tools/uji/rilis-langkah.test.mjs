@@ -427,6 +427,70 @@ describe("pastikan-instance and migrasi", () => {
     assert.equal(h.status, 0, h.semua);
     assert.deepEqual(h.panggilan.filter((p) => p.startsWith("firebase")), ["firebase\tdeploy --only dataconnect --project latihan --non-interactive"]);
     assert.match(h.keluar, /RUNNABLE in asia-southeast2 \(POSTGRES_18\)/);
+    assert.match(h.keluar, /NOTE: the first dataconnect deploy passed while pos-instance is PENDING_CREATE/);
+    assert.doesNotMatch(h.keluar, /exited with/);
+  });
+
+  // Practice project, first run ever (8 Dec 2026, run 48101322952): the deploy made the service, started the instance and
+  // then ended with this error; the next run, 16 minutes later, found the instance and built the tables.
+  const TAK_SAH = { status: 1, galat: "Error: Request to https://firebasedataconnect.googleapis.com/v1/projects/x/locations/asia-southeast2/services/pos/schemas/main?allowMissing=true&validateOnly=false had HTTP Error: 400, The request was invalid: Could not validate the Cloud SQL instance: generic::permission_denied: Caller does not have required permission to use project\n" };
+
+  it("first run: the creating deploy ends with an error AFTER it started the instance -> goes on, the deploy is not repeated", () => {
+    const berkas = path.join(kerja, `ringkasan-${nomorSkenario + 1}.md`);
+    fs.writeFileSync(berkas, "");
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list --project=indo-hpl-pos-latihan --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", GITHUB_STEP_SUMMARY: berkas });
+    assert.equal(h.status, 0, h.semua);
+    assert.deepEqual(h.panggilan.filter((p) => p.startsWith("firebase")), ["firebase\tdeploy --only dataconnect --project latihan --non-interactive"]);
+    assert.match(h.keluar, /the first dataconnect deploy exited with 1, but pos-instance exists \(PENDING_CREATE\): going on/);
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2 \(POSTGRES_18\)/);
+    assert.match(fs.readFileSync(berkas, "utf8"), /pos-instance created by the first SQL Connect deploy\. That deploy then ended with an error \(exit 1;/);
+  });
+
+  it("first run: after such an error the new instance is listed only at the third look -> still goes on", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list --project=indo-hpl-pos-latihan --filter=name=pos-instance", { keluar: "[]" }, { keluar: "[]" }, { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 0, h.semua);
+    assert.equal(h.panggilan.filter((p) => p.startsWith("firebase")).length, 1);
+    assert.match(h.keluar, /but pos-instance exists \(PENDING_CREATE\): going on/);
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2/);
+  });
+
+  it("first run on production: after such an error the safety settings are still checked before anything else", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project produksi --non-interactive$", TAK_SAH),
+      g("^sql instances describe pos-instance --project=kasir-toko-ih", setelan(LENGKAP)),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 0, h.semua);
+    const urut = h.panggilan.map((p) => (/^firebase\tdeploy/.test(p) ? "deploy" : /instances describe/.test(p) ? "describe" : /instances list/.test(p) ? "list" : "?"));
+    assert.deepEqual(urut, ["list", "deploy", "list", "list", "describe"], h.panggilan.join("\n"));
+    assert.match(h.keluar, /backups and the other safety settings are on/);
+  });
+
+  it("first run: the creating deploy fails and NO instance appears -> the release stops, nothing is patched", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih", { keluar: "[]" }),
+      f("^deploy --only dataconnect --project produksi --non-interactive$", { status: 1, galat: "Error: the billing account is not in good standing\n" }),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /the first dataconnect deploy exited with 1 and pos-instance does not exist/);
+    assert.equal(h.panggilan.filter((p) => /instances (patch|describe)/.test(p)).length, 0, h.panggilan.join("\n"));
+    assert.equal(h.panggilan.filter((p) => p.startsWith("firebase")).length, 1, "tried once, never repeated");
+    assert.equal(h.panggilan.filter((p) => /instances list/.test(p)).length, 8, "before the deploy, right after it, and six more looks");
+  });
+
+  it("first run: the creating deploy passes but no instance appears -> stops (as before)", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }),
+      f("^deploy --only dataconnect --project latihan --non-interactive$"),
+    ], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(h.status, 1);
+    assert.match(h.galat, /pos-instance still does not exist after the dataconnect deploy/);
   });
 
   it("an existing RUNNABLE instance: no deploy at all", () => {
@@ -457,8 +521,24 @@ describe("pastikan-instance and migrasi", () => {
     const ok = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate --project produksi --non-interactive$")]);
     assert.equal(ok.status, 0, ok.semua);
     assert.deepEqual(ok.panggilan, ["firebase\tdataconnect:sql:migrate --project produksi --non-interactive"]);
-    const tolak = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate", { status: 1, galat: "potentially destructive changes" })]);
+    const tolak = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate", { status: 1, galat: "potentially destructive changes" })], { POS_TUNGGU_JEDA_DETIK: "0" });
     assert.equal(tolak.status, 1);
+    assert.equal(tolak.panggilan.every((p) => p === "firebase\tdataconnect:sql:migrate --project produksi --non-interactive"), true, "the same command each time: never --force");
+  });
+
+  it("migrasi: a failed try is repeated, three tries at most; Google still busy with the new instance passes on a later try", () => {
+    const SIBUK = { status: 1, galat: "Error: While checking the service pos, Cloud SQL Instance pos-instance is being created.\n" };
+    const lulus = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate --project produksi --non-interactive$", SIBUK, SIBUK, {})], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(lulus.status, 0, lulus.semua);
+    assert.equal(lulus.panggilan.length, 3);
+    assert.match(lulus.keluar, /migrasi: dataconnect:sql:migrate exited with 1 \(try 1 of 3\); waiting, then trying again/);
+    assert.match(lulus.keluar, /try 2 of 3/);
+    const gagal = langkah(["migrasi", "--lingkungan", "produksi"], [f("^dataconnect:sql:migrate", SIBUK)], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(gagal.status, 1);
+    assert.equal(gagal.panggilan.length, 3, "three tries, then the step fails");
+    assert.match(gagal.galat, /dataconnect:sql:migrate exited with 1/);
+    const sekali = langkah(["migrasi", "--lingkungan", "latihan"], [f("^dataconnect:sql:migrate --project latihan --non-interactive$")], { POS_TUNGGU_JEDA_DETIK: "0" });
+    assert.equal(sekali.panggilan.length, 1, "a try that passes is not repeated");
   });
 });
 

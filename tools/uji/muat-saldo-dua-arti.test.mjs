@@ -11,7 +11,7 @@ import { after, before, describe, it } from "node:test";
 import YAML from "yaml";
 import * as saldo from "../lib/saldo-awal.mjs";
 import { utama } from "../muat-dari-wadah.mjs";
-import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, siapkanServer } from "./bantu.mjs";
+import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, jalankanAlat, siapkanServer, tanpaCapWaktu } from "./bantu.mjs";
 import { HEADER_HITUNG, TOKO_ID, UID, berkasBarang, buatXlsx, dbDunia, salinDb, serial, tulisBerkas } from "./saldo-bantu.mjs";
 
 const H1 = "2026-11-26"; // the count day (WIB)
@@ -365,7 +365,8 @@ describe("[rev 3.56] a cell or a sheet name with line breaks that imitates the t
     assert.deepEqual([h.kode, h.buku], [0, { batch: 1, "SAP-A": 10 }], h.publik);
     assert.ok(h.publik.includes("\nVisible sheets of hitung.xlsx that were NOT read: 1. Read the report.\n"), h.publik);
     assert.ok(h.publik.includes("\nSales rows taken out of the count: 0\n"), h.publik);
-    assert.doesNotMatch(h.publik, /NOTHING|77|66|55|Daftar baris|in any store/);
+    assert.match(h.publik, /\nReport: keluar\/CV\/\d{8}-\d{6}Z-stok-muat\.txt /, "the report's name carries the clock");
+    assert.doesNotMatch(tanpaCapWaktu(h.publik), /NOTHING|77|66|55|Daftar baris|in any store/);
     assert.ok(h.laporan.includes(`"Barang asing ${saldo.TANDA_TANPA_BARIS} ${saldo.TANDA_DAFTAR_TIDAK_COCOK} `), h.laporan);
   });
 

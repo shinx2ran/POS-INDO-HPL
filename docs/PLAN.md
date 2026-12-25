@@ -661,6 +661,53 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
     gives the deploy account (`secretmanager.viewer`) was reported as "extra". Fixed on the work branch with a test
     (155 checks of `npm run uji:cek-kesehatan` pass). GitHub runs the check from the default branch, so production's
     check shows the same false alarm after Part 1 until that fix is there.
+  - Read by 7 agents (6 readers, 1 critic) against the logs of the practice project's first releases (8 Dec) and the
+    source of firebase-tools 15.38.1; the main points were then confirmed by the builder in those logs and that source:
+    - **The likely first-run stop.** On 8 Dec the practice project's first run ended in "Database instance": the deploy
+      that creates the database made the service at 16:11:21 UTC, asked for the instance at 16:11:30 and ended at
+      16:11:34 with "Could not validate the Cloud SQL instance: permission_denied ... serviceUsageConsumer". The deploy
+      account had held that role since job 2 (Cek kesehatan of 7 Dec: the 12 roles, `serviceusage.services.use` = yes), so
+      release guide Part 1 block 3b was not the cure; the run 16 minutes later found the instance RUNNABLE and built the
+      tables. Production is in the state the practice project was in before that run, so the same stop is likely
+      (the builder's estimate: 3 in 4 or more). Spec rev 3.57, decision 479: the release tool now goes on after such an
+      error when the instance exists, and tries the table step three times. Work branch only until the owner's word.
+    - **The other first-run path has never run.** When that deploy passes while the instance is still being created,
+      firebase-tools stores the schema with `schemaMigration: MIGRATE_COMPATIBLE` and leaves the tables to Google. Until
+      Google is done the table step answers "is being created". What it finds afterwards is not known: tables set up
+      like firebase-tools' own (then it goes on), or not (then it stops with `isn't set up ... interactive mode` or
+      "Brownfield", a repeat does not help, and the cure is `firebase dataconnect:sql:setup` typed by the owner in Cloud
+      Shell). The tool prints a line starting "NOTE: the first dataconnect deploy passed while" when a run goes this way.
+    - **Do not create the instance by hand**: with an instance present the tool skips the only deploy that creates the
+      SQL Connect service.
+    - **The safety settings** (three `gcloud sql instances patch` commands) have never run against Google. Checked on
+      25 Dec with the real gcloud 570.0.0 parser, without a sign-in and with a made-up project: the command lines of
+      stages 1 and 2 are accepted (they stop at the missing sign-in), and a made-up flag is refused. Stage 3 needs the
+      `beta` component, which is not installed here; it is only reported when it fails. Google's documentation says that
+      switching backups on ends the no-cost trial (billing starts), which is what the plan expects. Not confirmed: whether
+      Google accepts point-in-time recovery on the smallest machine. If stage 2 is refused, the summary says
+      "STOPPED, the database safety settings are not confirmed" with "The daily backups and the deletion protection ARE
+      on": do not repeat blindly; going on without point-in-time recovery is the owner's decision.
+    - **The main deploy** is tried twice by design. On a project's first release the first try ends with an error even
+      when the functions deploy (no image cleanup policy yet; on practice also three of five builds failed and one bucket
+      race). "trying once more" in the log is expected.
+    - **Hosting.** A non-interactive deploy stops before anything is deployed when the project has no default Hosting
+      site ("Unable to deploy to Hosting as there is no Hosting site"). The practice project had one without anybody
+      creating it; production was made the same way, but nobody has looked. Cek kesehatan now names the site in the row
+      "Firebase added to the project" (work branch).
+    - **A test that failed by the clock.** `tools/uji/muat-saldo-dua-arti.test.mjs` looked for the invented numbers 77,
+      66 and 55 in the bucket tool's public text, which also carries the report's clock stamp. The stamp holds "55" in
+      5.8 % of all seconds (4,998 of 86,400), and the tool tests run in both test jobs of every release, so about one
+      release run in nine stopped at "tests" for no fault of the app (seen once, on 25 Dec at 23:56:55 UTC of the
+      24th). Fixed with `tanpaCapWaktu` in the tests' helper; two more such lines in `muat-dari-wadah.test.mjs` (300, 700)
+      got the same. Work branch only until the owner's word.
+    - **What a red step means tonight** (a repeat is always a new Run workflow, never Re-run, never the emergency
+      switch): tests, practice, sign-in or "One-time setup in place" = production untouched, fix and start again;
+      "Database instance" with "run the release again later" = wait and start again; with "does not exist" = read the
+      error first; "STOPPED, the database safety settings" = see above; "Database tables" with "is being created" or
+      "another operation" = start again after 15 minutes; with "interactive mode" or "Brownfield" = stop, the owner's
+      Cloud Shell command; the setup step or the rules = one transaction each, a new run is safe; "Deploy" red twice =
+      the tables and rules are in and the app page is not, a new run is safe unless the text says "Explicit
+      acknowledgement required"; smoke test = read it first.
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
   run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
 - [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.

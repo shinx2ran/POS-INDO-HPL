@@ -80,6 +80,16 @@ export function jalankanAlatAsync(skrip, args, env = {}) {
   });
 }
 
+/**
+ * A tool's public text without the time stamps of its report names ("20261224-235655Z"). A test that says "this number
+ * from the owner's file is not in the public text" must look at this: the stamp comes from the clock, so the bare text
+ * holds "55" in about one run of 17, and such a test then fails for no fault of the tool (seen on 25 Dec 2026).
+ * @param {string} teks
+ */
+export function tanpaCapWaktu(teks) {
+  return teks.replace(/\b\d{8}-\d{6}Z\b/g, "<cap waktu>");
+}
+
 /** A temporary folder inside .lokal/ (git-ignored; inside the repo so node_modules resolves). */
 export function folderSementara(nama) {
   const dasar = path.join(AKAR, ".lokal", "uji-alat");

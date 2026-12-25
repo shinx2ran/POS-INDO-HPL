@@ -12,7 +12,7 @@ import { urlDb } from "../lib/koneksi.mjs";
 import { idProyek, nama } from "../lib/rilis.mjs";
 import { BATAS_BYTE, GalatWadah, bukaWadah } from "../lib/wadah.mjs";
 import { susunArgumen, utama } from "../muat-dari-wadah.mjs";
-import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, siapkanServer } from "./bantu.mjs";
+import { AKAR, PEMILIK_UJI, bukaKlien, folderSementara, siapkanServer, tanpaCapWaktu } from "./bantu.mjs";
 import { AWALAN_BARIS_DILEWATI, AWALAN_BARIS_TIDAK_DIMUAT, TANDA_DAFTAR_TIDAK_COCOK, TANDA_TIDAK_DIKETAHUI } from "../lib/saldo-awal.mjs";
 import * as saldo from "../lib/saldo-awal.mjs";
 import { HEADER_HITUNG, berkasBarang, berkasHitung, berkasPiutang, buatXlsx, dbDunia, serial } from "./saldo-bantu.mjs";
@@ -270,7 +270,7 @@ describe("the load through the bucket, against a database", () => {
     assert.equal(h.status, 2, h.publik);
     assert.deepEqual(h.laporan, []);
     assert.match(h.publik, /Result: OK\nThe report could NOT be uploaded: upload: refused by Cloud Storage \(HTTP 403\)\nThe load itself was done: do not run it again\.\n/);
-    assert.doesNotMatch(h.publik, /Rp|300/);
+    assert.doesNotMatch(tanpaCapWaktu(h.publik), /Rp|300/);
     const s = await k.query("SELECT modal_awal::text AS m FROM sesi_kas s JOIN toko t ON t.id = s.toko_id WHERE t.kode = 'CV'");
     assert.deepEqual(s.rows, [{ m: "300000" }]); // the default of pasang_awal
   });
@@ -647,7 +647,7 @@ describe("the folder, the lists and the outcome, as the public log tells them", 
     const h = jalan(latihan("piutang_awal", "CV", "--muat", "--nomor-batch", "TIDAK-1"), { "masuk/CV/templat-pelanggan.xlsx": utang(["PLG-E", "CV", "N20", 1000], ["PLG-F", "Toko kedua", "N21", 700000]) });
     assert.equal(h.status, 0, h.publik + h.teks);
     assert.match(h.publik, /\nResult: OK\nRows not loaded in any store: 1\. Read the report\.\nReport: /);
-    assert.doesNotMatch(h.publik, /PLG|700/);
+    assert.doesNotMatch(tanpaCapWaktu(h.publik), /PLG|700/);
     // only a whole line of the load tool's own form counts
     const lain = await tiruan(latihan("piutang_awal", "CV"), { "masuk/CV/templat-pelanggan.xlsx": "x" }, { muat: { kode: 0, laporan: `x ${AWALAN_BARIS_TIDAK_DIMUAT}7\n${AWALAN_BARIS_TIDAK_DIMUAT}7 Zamrud` } });
     assert.doesNotMatch(lain.publik, /Rows not loaded|Zamrud/);
@@ -773,7 +773,7 @@ fs.writeFileSync = (p, ...a) => { if (String(p).endsWith("laporan.txt")) throw n
       const h = await tiruan(latihan("stok", "CV", "--muat", "--stok-tambahan"), STOK, { muat: { kode, laporan: lap(...n, akhir) } });
       assert.equal(h.status, kode, h.publik);
       assert.ok(h.publik.includes(`\n${LEMBAR_TERSEMBUNYI(n[0])}\n${BARIS_GANDA(n[1])}\n${SUDAH_PUNYA(n[2])}\nResult: ${hasil}\nReport: `), h.publik);
-      assert.doesNotMatch(h.publik, /zamrud|gudang|45|sama dengan/i);
+      assert.doesNotMatch(tanpaCapWaktu(h.publik), /zamrud|gudang|45|sama dengan/i);
     }
     const salah = await tiruan(latihan("stok", "CV"), STOK, { muat: { kode: 0, laporan: [saldo.AWALAN_LEMBAR_TERSEMBUNYI, saldo.AWALAN_BARIS_GANDA, saldo.AWALAN_SUDAH_PUNYA_STOK]
       .flatMap((x) => [`  ${x}7`, `${x}7 Zamrud`, `${x}UJI-7`, x]).join("\n") } });

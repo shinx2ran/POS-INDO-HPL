@@ -61,7 +61,9 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${
   --role=roles/secretmanager.viewer --condition=None --format=none && echo "github-deploy may list secrets"
 ```
 
-**Block 3b. The release robot may use the project's Google services.** (Added 8 Dec: the first release stopped at "Database instance" with `permission_denied ... roles/serviceusage.serviceUsageConsumer`.)
+*You should see:* `github-deploy may list secrets`.
+
+**Block 3b. The release robot may use the project's Google services.** (Added 8 Dec, when the practice project's first release stopped at "Database instance" with `permission_denied ... roles/serviceusage.serviceUsageConsumer`. Read again on 25 Dec: job 2 had already given the robot this role the day before, so this block was not the cure. The stop was Google's own timing on a brand-new database service, and the next run passed. Where job 2 was done, the block changes nothing; pasting it is harmless.)
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${DEPLOY}" \
@@ -69,8 +71,6 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${
 ```
 
 *You should see:* `github-deploy may use the project's services`.
-
-*You should see:* `github-deploy may list secrets`.
 
 **Block 4. The function secrets: the PIN secret, the count-link secret and (block 4b) the assistant's key.** [rev 3.10] For each of the first two, Google makes a random secret, keeps it in Jakarta, and lets only `pos-fungsi` read it. Nobody sees them; they are not printed. Running the block again keeps a secret that already exists.
 
@@ -141,7 +141,7 @@ What these blocks give, and why (for the record):
 | `github-deploy` | `roles/serviceusage.serviceUsageConsumer` | Linking the new database to the app's database service is checked against the project's own service usage; the role lets the robot call services the project has switched on, nothing more |
 | `github-deploy` | `roles/storage.objectAdmin` on the bucket `<project id>-saldo-awal` only | The opening load reads your files from it and writes its reports there |
 
-The release checks all of this, except the bucket of block 5, in its first step ("prasyarat") and stops with a list if anything is missing.
+The release checks blocks 1, 2, 3, 4 and 4b in its first step ("One-time setup in place") and stops with a list if anything is missing. It does not check the role of block 3b (job 2 gives it too; **Cek kesehatan** shows it in the row "Deploy account roles") or the bucket of block 5.
 
 ---
 
@@ -196,6 +196,12 @@ The workflow **Uji** runs all the tests on GitHub's machines. It touches nothing
 | Red cross on **One-time setup in place** | A block of Part 1 is missing for that project. The run's summary lists which. Paste that block again in Cloud Shell |
 | Red cross on **Sign in to Google** | Run **Cek kesehatan** (Actions, Cek kesehatan, Run workflow) and send me a screenshot of its tables |
 | Red cross on **Database instance**, saying "run the release again later" | Google is still creating the database. Wait 30 minutes and press Run workflow again |
+| Red cross on **Database instance**, with `Could not validate the Cloud SQL instance` (a project's first release, started from a version of before 25 Dec) | Known from the practice project's first release: the database was already being created when the error came. Press Run workflow again; the tests and the practice part (about 20 minutes) are the wait. Newer versions go on by themselves and only note it in the summary |
+| Red cross on **Database instance**, with `the first dataconnect deploy exited with` and `does not exist` | Google did not start the database at all. Send me the red text before you run anything again |
+| Red cross on **Database tables**, with `is being created` or `another operation` | Google was still busy with the new database after three tries. Wait 15 minutes and press Run workflow again |
+| Red cross on **Database tables**, with `isn't set up` and `interactive mode`, or with `Brownfield` | Do **not** run it again: a repeat ends the same way. Send me the red text; the cure is one command in Cloud Shell, which I will give you |
+| Red cross on **Deploy**, with `there is no Hosting site` | The project has no web address yet; nothing was deployed. Send me the red text; the cure is one command in Cloud Shell |
+| The **Deploy** step shows an error and then `the deploy failed; setting the image cleanup policy and trying once more` | Expected on a project's first release. Only the result of the second try counts |
 | Red cross on **Database instance** in the production part, with "STOPPED, the database safety settings are not confirmed" in the summary | A backup or protection setting could not be switched on, so the release stopped before the tables and the app. Send me the red text (Part 7) |
 | Any other red cross | Send me a screenshot of the red step's text. Do not change anything in Google yourself |
 

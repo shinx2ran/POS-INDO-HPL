@@ -5,9 +5,10 @@
 //   cek-jam            produksi only: refuses 06:00-18:00 WIB unless --darurat (a release takes up to an hour)
 //   prasyarat          the owner's one-time Cloud Shell grants are in place (docs/release-guide.md part 1)
 //   pastikan-instance  first run only: `firebase deploy --only dataconnect` creates pos-instance; waits RUNNABLE.
+//                      That deploy runs once; its error stops the release only when no instance was started.
 //                      produksi, every run: backups, point-in-time recovery, deletion protection and the other
 //                      safety settings are on, or the release stops here (latihan: left as it is, free trial)
-//   migrasi            1. firebase dataconnect:sql:migrate (never --force)
+//   migrasi            1. firebase dataconnect:sql:migrate (never --force), three tries at most
 //   siapkan-db         setup: IAM db user pos-fungsi, role pos_peran_fungsi, grant (7.3, 4.1, decision 169)
 //   terapkan           2. terapkan-sql --cloud --peran firebaseowner_posdb_public (and 4. again after deploy)
 //   siapkan-fungsi     builds functions/lib, vendors @pos/kontrak as JS, writes functions/.env.<alias>
@@ -297,9 +298,29 @@ async function langkahPastikanInstance(a) {
   let ins = bacaInstance(proyek);
   if (!ins) {
     console.log(`pastikan-instance: ${INSTANCE} does not exist in ${proyek}: the first deploy of dataconnect creates it (spec 0.1 stage 5)`);
-    firebase(["deploy", "--only", "dataconnect", "--project", a.lingkungan, "--non-interactive"]);
-    ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy`);
+    // [practice release 5, 8 Dec] This deploy makes the SQL Connect service, starts the instance and then stores the
+    // schema. On the practice project's first run the last part ended with "Could not validate the Cloud SQL instance:
+    // permission_denied" seconds after the service was made (the deploy account did hold the role the message names),
+    // and the next run, which found the instance, built the tables. So an error here stops the release only when no
+    // instance was started; `migrasi` links the instance and builds the tables either way. The deploy is never repeated.
+    const h = firebase(["deploy", "--only", "dataconnect", "--project", a.lingkungan, "--non-interactive"], { boleh: true });
     ins = bacaInstance(proyek);
+    // the deploy ends seconds after it asked for the instance: look for a minute before deciding that none was started
+    for (let lihat = 0; !ins && lihat < 6; lihat++) {
+      await tidur(Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 10) * 1000);
+      ins = bacaInstance(proyek);
+    }
+    if (h.status !== 0) {
+      if (!ins) throw new Error(`the first dataconnect deploy exited with ${h.status} and ${INSTANCE} does not exist: its error is above`);
+      console.log(`pastikan-instance: the first dataconnect deploy exited with ${h.status}, but ${INSTANCE} exists (${ins.state}): going on, the next step links it and builds the tables`);
+      ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy. That deploy then ended with an error (exit ${h.status}; the practice project's first run ended the same way, with "Could not validate the Cloud SQL instance"). The error is in this step's log; the release went on`);
+    } else if (ins) {
+      // The deploy passed while the instance is still being created: firebase-tools 15.38.1 then stores the schema with
+      // "schemaMigration: MIGRATE_COMPATIBLE" and leaves the tables to Google (schemaMigration.js, "Skip SQL schema
+      // migration because Cloud SQL is still being created"). No release of this pipeline has gone this way yet.
+      if (ins.state !== "RUNNABLE") console.log(`pastikan-instance: NOTE: the first dataconnect deploy passed while ${INSTANCE} is ${ins.state}. No release has gone this way before: the next step shows whether the tables are there`);
+      ringkasan(`- ${a.lingkungan}: Cloud SQL instance ${INSTANCE} created by the first SQL Connect deploy`);
+    }
   }
   if (!ins) throw new Error(`${INSTANCE} still does not exist after the dataconnect deploy`);
   if (ins.region && ins.region !== WILAYAH) throw new Error(`${INSTANCE} is in ${ins.region}, not ${WILAYAH}: stop and tell the agent`);
@@ -309,9 +330,20 @@ async function langkahPastikanInstance(a) {
   if (a.lingkungan === "produksi") await pastikanSetelanProduksi(proyek);
 }
 
-function langkahMigrasi(a) {
+/**
+ * 1. The tables. A failed try is repeated twice, a minute apart, with the same command (never --force). Right after
+ * a new instance two things pass by themselves: Google still moving the first schema into it ("is being created"),
+ * and another operation running on the instance. A refusal (a destructive change) fails all three tries the same way.
+ */
+async function langkahMigrasi(a) {
   idProyek(a.lingkungan);
-  firebase(argsMigrasi(a.lingkungan));
+  const KALI = 3;
+  for (let ke = 1; ; ke++) {
+    const h = firebase(argsMigrasi(a.lingkungan), { boleh: ke < KALI });
+    if (h.status === 0) return;
+    console.log(`migrasi: dataconnect:sql:migrate exited with ${h.status} (try ${ke} of ${KALI}); waiting, then trying again`);
+    await tidur(Number(process.env.POS_TUNGGU_JEDA_DETIK ?? 60) * 1000);
+  }
 }
 
 async function bukaAwan(lingkungan) {

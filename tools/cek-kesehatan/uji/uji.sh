@@ -130,6 +130,7 @@ has "build account role found" "| Build account has cloudbuild.builds.builder (B
 has "summary table header renders" "| Check | Result | Detail |" "$SUM"
 has "identity PASS" "| Signed in as | ✅ **PASS** | $SA" "$SUM"
 has "project name and number PASS" "INDO HPL POS LATIHAN, $PID, number $NUM, ACTIVE, parent organization 280013845632" "$SUM"
+has "Firebase row: no default Hosting site in the record is said, not failed" "| Firebase added to the project | ✅ **PASS** | INDO HPL POS LATIHAN ACTIVE; default Hosting site: not listed in the project record |" "$SUM"
 has "services PASS across two pages" "| Services from B6/C4 on | ✅ **PASS** | all 21 on |" "$SUM"
 has "web app kasir PASS" "one web app named kasir" "$SUM"
 has "email PASS" "| Email/Password sign-in on (A6) | ✅ **PASS** |" "$SUM"
@@ -197,12 +198,14 @@ echo "4b. After release guide Part 1 block 3: secretmanager.viewer is expected, 
 # turn the run red (it did on 25 Dec: "extra: secretmanager.viewer", exit code 1).
 mkdir -p "$T/rilis"
 mkpolicy "$ROLES secretmanager.viewer" >"$T/rilis/getiampolicy.json"
+echo '{"projectId":"'$PID'","projectNumber":"'$NUM'","displayName":"INDO HPL POS LATIHAN","state":"ACTIVE","resources":{"hostingSite":"'$PID'"}}' >"$T/rilis/firebaseproject.json"
 { cat "$FAKE_BASE/held.txt"; printf '%s\n' secretmanager.versions.get secretmanager.secrets.get secretmanager.secrets.getIamPolicy; } >"$T/rilis/held.txt"
 run rilis
 eq "exit code 0" "$RC" 0
 has "roles row PASS and names the release-guide role" "| Deploy account roles = B8/C6 (read from the project's role list) | ✅ **PASS** | the 12 roles of B8, and secretmanager.viewer (release guide Part 1 block 3) |" "$SUM"
 hasnot "the release-guide role is not called extra" "extra: secretmanager.viewer" "$SUM"
 has "no pipeline permission missing" "None: the deploy account holds every permission on this list." "$SUM"
+has "Firebase row names the default Hosting site" "| Firebase added to the project | ✅ **PASS** | INDO HPL POS LATIHAN ACTIVE; default Hosting site: $PID |" "$SUM"
 has "counts line" "**13 PASS, 0 FAIL, 0 CANNOT-READ, 7 NOTE**" "$SUM"
 mkdir -p "$T/rilis-lebih"
 mkpolicy "$ROLES secretmanager.viewer secretmanager.secretAccessor" >"$T/rilis-lebih/getiampolicy.json"
