@@ -748,11 +748,17 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
         own (filed). Template checks (366) and health-check tests (157): 1 Jan, 3 Jan, 1 Feb and 1 Mar 2027, 1 Jan 2028.
         The normal run of every check on the real clock, and GitHub's test job on both PostgreSQL versions (run
         51726665926): green.
-      - *The browser smoke test* (`npm run uji:web`, 35 steps; not part of GitHub's test job) failed on five clocks
-        out of five when first run this way, today's clock included. Two timing faults of the test itself: it asked
-        the browser to report the file chooser too late on a busy machine, and it typed a report's dates while the
-        report before it was still on the screen, which only December 2026 hid. Fixed in the test; 35 of 35 steps on
-        today's clock, 1 Jan 2027 00:10, 3 Jan, 1 Feb 2027 and 1 Jan 2028, and 5 runs of 5 with four busy cores.
+      - *The browser smoke test* (`npm run uji:web`, 35 steps; not part of GitHub's test job) failed on five clocks out
+        of five when first run this way, today's clock included. Two timing faults of the test itself: it asked the
+        browser to report the file chooser too late on a busy machine, and it typed a report's dates while the report
+        before it was still on the screen, which only December 2026 hid. Fixed in the test; 35 of 35 steps on today's
+        clock, 1 Jan 2027 00:10, 3 Jan, 1 Feb 2027 and 1 Jan 2028, and 5 runs of 5 with four busy cores. A third timing
+        fault showed only with the page slowed 4 times or more: after "Lanjutkan" the test typed a discount while the
+        till was still reserved for the continued cart, which a person cannot do. Fixed in the test the same day (slowed
+        4 times: 2 runs of 2, before 1 of 2; normal speed 3 of 3). Two reviewers found the fixes sound; what they and
+        the slowed runs leave open is filed in `docs/backlog-after-opening.md`, with one limit of the app itself: on a
+        very slow PC the scanner guard of Harga manual does not catch a scan. Since commit f00f6b8 only this smoke test
+        and documents have changed.
       - *Not covered.* A run that crosses midnight WIB (ten places, `docs/backlog-after-opening.md`, "Tests and the
         calendar"): **no release is started between 23:40 and 00:10 WIB, and red tests in a run that crossed midnight
         mean start again.** The screen tests' fixed clock says nothing about the screens on other dates; for that there

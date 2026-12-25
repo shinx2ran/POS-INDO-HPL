@@ -268,7 +268,13 @@ try {
   ok("Lanjutkan reserves Kasir while its request runs; the held cart lands in an empty Kasir");
 
   // Persetujuan: a discount request left waiting, decided on the Persetujuan screen with the senior's PIN
-  await page.getByLabel("Diskon nota").fill("50000");
+  // The till stays reserved (inert) for one more render after the continued cart shows. A person cannot type into it
+  // then; fill() does not notice, and its text went nowhere: the box stayed empty and the button below never came
+  // (with the page slowed 8 times in 2 runs of 2, slowed 4 times in 1 of 2, at normal speed never). So the box is
+  // tapped first, as a person does: the tap waits until the till takes input again.
+  const kotakDiskon = page.getByLabel("Diskon nota");
+  await kotakDiskon.click();
+  await kotakDiskon.fill("50000");
   await page.getByRole("button", { name: "Diskon: perlu persetujuan" }).click();
   const dd = page.getByRole("dialog", { name: "Persetujuan" });
   await dd.getByLabel("Alasan").fill("Pelanggan lama");
@@ -314,9 +320,10 @@ try {
   // The import screens' file picker: a tap on the DRAWN "Pilih berkas" button must open the device's file chooser (the real
   // input lies invisible over it). A pointer click at the button's centre, as a finger or a mouse does, not a click on the input.
   // The browser reports the chooser to this script only while a "filechooser" listener is registered, and switching
-  // that on takes it a moment. Asked for in the same breath as the tap, it came too late on a busy machine: the tap
-  // reached the file input, nothing cancelled it, and no chooser was reported (11 of 22 tries). So the listener is
-  // registered before the screen is opened (42 of 42 tries on the same machine).
+  // that on takes it a moment. Asked for in the same breath as the tap, it sometimes came too late: the tap reached
+  // the file input, nothing cancelled it, and no chooser was reported (11 of 22 tries of a script that did only
+  // this, and this step in 3 runs of 5). So the listener is registered before the screen is opened (42 of 42 tries
+  // of that script).
   const dengarPemilih = () => {};
   page.on("filechooser", dengarPemilih);
   await page.evaluate(() => { history.pushState({}, "", "/pelanggan/impor"); dispatchEvent(new PopStateEvent("popstate")); });
@@ -343,11 +350,13 @@ try {
   ok("Laporan > Penjualan: the sale lines in a table and the Excel download");
 
   // [8.4, second half] Laporan > Pembelian (the purchase just entered, its PPN state) and > Opname (the approved count)
-  // Each report has a "Muat" button and "Dari"/"Sampai" boxes of its own, and the report asked for takes a moment to
-  // replace the one on the screen: wait for it before touching them. Without the wait, on a busy machine, the dates
-  // below went into the report that was being left (5 of 9 tries) and the new one opened with its own dates. The
-  // count of 5 Dec 2026 was then found only while "this month so far" happened to hold it, that is in December 2026:
-  // with the browser's clock on 1 Feb 2027 and on 1 Jan 2028 this step failed.
+  // The reports this step walks through (Penjualan, where it comes from, then Pembelian and Opname) each have a
+  // "Muat" button and "Dari"/"Sampai" boxes of their own, and the report asked for takes a moment to replace the one
+  // on the screen: wait for it before touching them. Without the wait, one or both of the dates below went into the
+  // report that was being left, and the new one kept its own (5 of 9 tries: 2 of 3 at normal speed, none of 3 with
+  // the page slowed 6 times, 3 of 3 slowed 20 times). The count of 5 Dec 2026 was then found only while "the 1st of
+  // this month up to today" happened to hold it, that is from 5 to 31 Dec 2026: with the browser's clock on 1 Feb
+  // 2027 and on 1 Jan 2028 this step failed.
   await page.getByRole("navigation", { name: "Jenis laporan" }).getByRole("link", { name: "Pembelian", exact: true }).click();
   await page.getByRole("tablist", { name: "Tampilan pembelian" }).waitFor();
   await page.getByRole("button", { name: "Muat", exact: true }).click();
