@@ -12,9 +12,11 @@
 //   - not the backend's day: a test that types 2026-12-07 into a date field really changes the field;
 //   - an hour at which the UTC day (the 24th) is not the WIB day (the 25th): a test that looks at the day a screen
 //     starts on can tell a screen that takes it from UTC, on every run and not only between 00:00 and 07:00 WIB.
-//     Only such a test can: hari-bawaan.test.tsx, daftar-harga.test.tsx and saring-daftar.test.tsx look at that
-//     day, most screens have no such test yet (docs/backlog-after-opening.md, "Tests and the calendar"). A month
-//     taken from UTC cannot be told this way: both days are in December.
+//     Only a test that looks at such a day can: hari-bawaan.test.tsx (the day five list screens start on),
+//     daftar-harga.test.tsx (the day in a downloaded file's name), saring-daftar.test.tsx (the "Hari ini" button)
+//     and, on a clock of its own, sesi-kas.test.tsx (the day the drawer list starts on). Most screens have no
+//     such test yet (docs/backlog-after-opening.md, "Tests and the calendar"). A month taken from UTC cannot be
+//     told this way: both days are in December.
 //
 // A test that sets its own time (vi.useFakeTimers, vi.setSystemTime, vi.spyOn(Date, "now"), its own Date.now) still
 // does, and gets this clock back when it returns the timers or the function. Timers (setTimeout and the rest) are
