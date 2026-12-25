@@ -107,13 +107,18 @@ else
   fi
   unset VALUE
 fi
+```
+
+It stops and asks; nothing shows while you type. This block is in two halves on purpose, so that nothing pasted after the question can be taken for your answer. When the first half has answered, paste the second:
+
+```bash
 if gcloud secrets describe "$SECRET" --project="$PROJECT_ID" >/dev/null 2>&1; then
   gcloud secrets add-iam-policy-binding "$SECRET" --project="$PROJECT_ID" --member="serviceAccount:${FUNGSI}" \
     --role=roles/secretmanager.secretAccessor --condition=None --format=none && echo "pos-fungsi may read $SECRET"
 fi
 ```
 
-*You should see:* `ANTHROPIC_API_KEY created` (or `already exists`; or `Nothing was typed`, in which case nothing was created and you paste the block again), then `pos-fungsi may read ANTHROPIC_API_KEY`. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect at the next release (deploy), because the deploy pins the secret's latest version at that moment.
+*You should see:* after the first half `ANTHROPIC_API_KEY created` (or `already exists`; or `Nothing was typed`, in which case nothing was created and you paste the first half again), after the second half `pos-fungsi may read ANTHROPIC_API_KEY`. If the first half did not stop to ask, tell me before you go on. Do not send me the key; I never need it. To switch the assistant on or off later, add a new version (`printf '%s' kosong | gcloud secrets versions add ANTHROPIC_API_KEY --data-file=- --project="$PROJECT_ID"`, or the real key instead of `kosong`); it takes effect at the next release (deploy), because the deploy pins the secret's latest version at that moment.
 
 **Block 5. The private bucket for the opening files.** (Added 24 Dec.) The opening load (Part 6) reads your files from a private Google folder, a bucket, and writes its reports there. This block makes it, lets the release robot use it, and sets Google to delete its files after 30 days. Paste it **once in EACH of the two projects**. To switch project, do step 3 with the other project ID, then step 4, then this block. If you closed Cloud Shell since you did Part 1, do steps 3 and 4 first.
 
