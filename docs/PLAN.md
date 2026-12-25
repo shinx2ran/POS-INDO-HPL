@@ -734,19 +734,20 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
       - *Method.* A clock library loaded into Node, the test browser and the PostgreSQL server, so that only the time
         of day moves and waits keep their real length; a fresh emulator database for every date.
       - *Results on the final code* (work branch, commit f00f6b8; every line is a full pass unless it says otherwise).
-        Screen tests (3,710 in 174 files): their fixed clock; with the machine's clock on 15 Jul 2027 and on
-        1 Jan 2028 too (3,704 each, before the last additions), so the machine's date no longer matters to them.
-        Arithmetic (235) and search (222): 1 Jan 2027 00:10, across midnight of 31 Dec, 15 Jul 2027, 29 Feb 2028. Database and functions tests (4,753 in 96 files): 02:00 WIB on each day
-        31 Dec to 10 Jan (11 runs) and 19:00 on each day 25 Dec to 12 Jan (19 runs, those up to 7 Jan before the last
-        test changes). The test files changed after a run went through its days again by themselves: the four
-        changed files at 19:00 on 25 Dec to 7 Jan (14 runs), `utang` and `simpan-nota` in their final form on every
-        day and hour above up to 10 Jan (25 runs). Tool tests (807): 19:00 on their 20 literal dates from 28 Dec 2026 to 31 Dec 2027, 02:00 on 1 and
-        3 Jan. Emulator suite with the real browser (598 in 35 files): today, 1 Jan 00:10 and 19:00, 3 Jan, 5 Jan,
-        20 Jan, 1 Feb, 3 Feb, 28 Feb, 15 Jul and 31 Dec 2027, 1 Jan 2028; on 31 Dec 2035 one test fails on a literal
-        date of its own (filed). Template checks (366) and health-check tests (157): 1 Jan, 3 Jan, 1 Feb and
-        1 Mar 2027, 1 Jan 2028.
-        The normal run of every check on the real clock, and GitHub's test job on both PostgreSQL versions
-        (run 51726665926): green.
+        Screen tests (3,710 in 174 files): their fixed clock; with the machine's clock on 15 Jul 2027 and on 1 Jan 2028
+        too (3,704 each, before the last additions), so the machine's date no longer matters to them. Arithmetic (235)
+        and search (222): 1 Jan 2027 00:10, across midnight of 31 Dec, 15 Jul 2027, 29 Feb 2028. Database and functions
+        tests (4,753 in 96 files): 02:00 WIB on each day 31 Dec to 10 Jan (11 runs); 19:00 on each day 25 Dec to 31 Jan
+        and on 26 later dates up to 1 Mar 2028, among them the days written into the tests, as far as the sweep found
+        them, and both sides of 29 Feb 2028 (64 runs, those up to 7 Jan before the last test changes). The test files
+        changed after a run went through its days again by themselves: the four changed files at 19:00 on 25 Dec to 7
+        Jan (14 runs), `utang` and `simpan-nota` in their final form on every day and hour above up to 10 Jan (25 runs).
+        Tool tests (807): 19:00 on their 20 literal dates from 28 Dec 2026 to 31 Dec 2027, 02:00 on 1 and 3 Jan.
+        Emulator suite with the real browser (598 in 35 files): today, 1 Jan 00:10 and 19:00, 3 Jan, 5 Jan, 20 Jan, 1
+        Feb, 3 Feb, 28 Feb, 15 Jul and 31 Dec 2027, 1 Jan 2028; on 31 Dec 2035 one test fails on a literal date of its
+        own (filed). Template checks (366) and health-check tests (157): 1 Jan, 3 Jan, 1 Feb and 1 Mar 2027, 1 Jan 2028.
+        The normal run of every check on the real clock, and GitHub's test job on both PostgreSQL versions (run
+        51726665926): green.
       - *The browser smoke test* (`npm run uji:web`, 35 steps; not part of GitHub's test job) failed on five clocks
         out of five when first run this way, today's clock included. Two timing faults of the test itself: it asked
         the browser to report the file chooser too late on a busy machine, and it typed a report's dates while the
@@ -754,10 +755,10 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
         today's clock, 1 Jan 2027 00:10, 3 Jan, 1 Feb 2027 and 1 Jan 2028, and 5 runs of 5 with four busy cores.
       - *Not covered.* A run that crosses midnight WIB (ten places, `docs/backlog-after-opening.md`, "Tests and the
         calendar"): **no release is started between 23:40 and 00:10 WIB, and red tests in a run that crossed midnight
-        mean start again.** The screen tests' fixed clock says nothing about the screens on other dates; for that
-        there are the emulator suite's browser test and the smoke test on moved clocks, which walk a few paths, not
-        every screen. Google's side of a release. The database tests at 19:00 on 13 to 31 Jan and on 26 later dates up to
-        1 Mar 2028 were still running when this was written.
+        mean start again.** The screen tests' fixed clock says nothing about the screens on other dates; for that there
+        are the emulator suite's browser test and the smoke test on moved clocks, which walk a few paths, not every
+        screen. Google's side of a release. Dates between the ones tried after 31 Jan 2027, and any date after 1 Mar
+        2028.
       - **These fixes must be on the default branch before 1 Jan 2027** (the owner's word is needed for that push).
     - **What a red step means tonight** (a repeat is always a new Run workflow, never Re-run, never the emergency
       switch): tests, practice, sign-in or "One-time setup in place" = production untouched, fix and start again;
