@@ -770,13 +770,34 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
       switch): tests, practice, sign-in or "One-time setup in place" = production untouched, fix and start again;
       "Database instance" with "run the release again later" = wait and start again; with "and pos-instance does not
       exist" = read the error first; with "waiting will not change that" = stop, Google could not make the database or
-      it is switched off; "STOPPED, the database safety settings" = see above; "Database tables" with "is being created"
-      or a text about SQL permissions = start again after 15 minutes; with "interactive mode" or "Brownfield" = stop,
-      the owner's Cloud Shell command; the setup step or the rules = a new run is safe (the setup step makes only what
+      it is switched off; "STOPPED, the database safety settings" = see above; "Database tables": look FIRST for
+      "interactive mode" or "Brownfield" anywhere in the red text (firebase-tools prints "interactive mode" inside
+      "Cannot setup Postgres SQL permissions") = stop, the owner's Cloud Shell command; without those two, "is being
+      created", a text about SQL permissions or "Could not validate the Cloud SQL instance" = start again after 15
+      minutes; the setup step or the rules = a new run is safe (the setup step makes only what
       is missing, the rules go in as one transaction; every practice release repeats both); "Deploy" with "there is no
       Hosting site" = nothing was deployed, make the site (see Hosting above) and start again; "Deploy" red twice = the
       tables and rules are in and the app page is not, a new run is safe unless the text says "Explicit acknowledgement
       required"; smoke test = read it first.
+    - **Independent re-check of the release tool (25 Dec, 16:30 WIB), before it becomes the default branch.** An Opus
+      breaker ran the old tool (26d58ba) and the new one side by side under the fake Google tools in 57 scenarios, with
+      the real default waits on a simulated clock; an Opus reviewer read the change against the workflow, the guide and
+      the health check. Both: safe to make the default branch. On an instance that exists and is healthy the two tools
+      issue the same commands in the same order with the same exit codes (practice, and production with every setting
+      on or every setting to switch on). The creating deploy never ran twice; `--force` never appeared; a missing
+      backup setting, a wrong region, a vanished instance and a refused migrate all still end red.
+      *One gap, fixed the same hour, test first:* the 10-minute wait was skipped when the creating deploy ended with an
+      error AFTER it had handed the tables to Google (the schema goes first, the connectors after it; a 503 there still
+      ends with exit 1). The wait now follows the instance's state, not the way the deploy ended. On the known
+      practice error this costs 10 more minutes.
+      *Filed, not fixed (all low):* a FAILED or SUSPENDED state that would have passed by itself now stops the release
+      (safe; a new start passes); after a list command that wrongly answered "no instance" for an existing one, the
+      summary says "created by the first SQL Connect deploy"; the "going on" lines describe any deploy error as the
+      practice one; neither tool has a total cap under the job's 120 minutes when all three setting stages are busy
+      (new: 108 minutes of waiting in the extreme case, old: 98); the health check never proved the one-time setup
+      (its rows about `pos-fungsi`, the build account and the secrets are notes; the release's own first step is the
+      proof). *Not proven by anyone:* what Google does when a restart meets its own table work, and any real Google
+      answer; the fakes cannot show either.
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
   run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
 - [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.

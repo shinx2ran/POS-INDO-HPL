@@ -56,6 +56,7 @@ function langkah(args, aturan, env = {}) {
     FAKE_LOG: log,
     GITHUB_ACTIONS: "",
     GITHUB_STEP_SUMMARY: "",
+    POS_TUNGGU_SKEMA_DETIK: "0",
     ...env,
   });
   const panggilan = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -495,12 +496,45 @@ describe("pastikan-instance and migrasi", () => {
     assert.match(h.keluar, /backups and the other safety settings are on/);
   });
 
-  it("after a deploy error there is no wait for Google's own work: none was handed over", () => {
+  // [re-check 25 Dec] A deploy can end with an error AFTER it handed the tables to Google: while the instance is being
+  // created firebase-tools stores the schema for Google to build and goes on to the connectors, where a 503 or a
+  // timeout still ends it with exit 1. So the wait follows the instance's state, not the way the deploy ended.
+  it("after a deploy error the wait for Google's own work still comes when the instance was not ready yet", () => {
     const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
       g("^sql instances list", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
       f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "0" });
+    assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /RUNNABLE in asia-southeast2[^]*waiting 0 minutes before anything else touches pos-instance/);
+  });
+
+  it("first run on production, the deploy ended with an error while the instance was being created: the wait comes before the settings are touched", () => {
+    const awal = Date.now();
+    const berkas = path.join(kerja, `ringkasan-${nomorSkenario + 1}.md`);
+    fs.writeFileSync(berkas, "");
+    const h = langkah(["pastikan-instance", "--lingkungan", "produksi"], [
+      g("^sql instances list --project=kasir-toko-ih --filter=name=pos-instance", { keluar: "[]" }, daftar("PENDING_CREATE"), daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project produksi --non-interactive$", TAK_SAH),
+      g("^sql instances describe pos-instance --project=kasir-toko-ih", setelan(LENGKAP)),
+    ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "2", GITHUB_STEP_SUMMARY: berkas });
+    assert.equal(h.status, 0, h.semua);
+    assert.ok(Date.now() - awal >= 2000, "the wait is real");
+    const tunggu = h.keluar.indexOf("before anything else touches pos-instance");
+    assert.ok(tunggu >= 0, h.keluar);
+    assert.ok(tunggu < h.keluar.indexOf("sql instances describe pos-instance"), h.keluar);
+    assert.deepEqual(h.panggilan.filter((p) => p.startsWith("firebase")), ["firebase\tdeploy --only dataconnect --project produksi --non-interactive"], "the deploy is not repeated");
+    const ringkas = fs.readFileSync(berkas, "utf8");
+    assert.match(ringkas, /ended with its error while pos-instance was still being created\. It may have handed the tables to Google before that, so the step waited/);
+    assert.doesNotMatch(ringkas, /deploy passed while/);
+  });
+
+  it("after a deploy error with the instance RUNNABLE at the first look: no wait", () => {
+    const h = langkah(["pastikan-instance", "--lingkungan", "latihan"], [
+      g("^sql instances list", { keluar: "[]" }, daftar("RUNNABLE")),
+      f("^deploy --only dataconnect --project latihan --non-interactive$", TAK_SAH),
     ], { POS_TUNGGU_JEDA_DETIK: "0", POS_TUNGGU_SKEMA_DETIK: "900" });
     assert.equal(h.status, 0, h.semua);
+    assert.match(h.keluar, /but pos-instance exists \(RUNNABLE\): going on/);
     assert.doesNotMatch(h.keluar, /before anything else touches/);
   });
 

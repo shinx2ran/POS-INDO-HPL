@@ -41,7 +41,7 @@ The earlier evening is the better one: these release steps have never run on pro
 8. Done on 25 Dec: the work is on the repository's default branch (the one GitHub shows when you open the repository).
 9. Nothing to do. The merge started nothing: no release, and no tests either (they run as the first step of every release and stop it when one fails).
 10. On GitHub, open **Actions**. You should now see **Siapkan produksi**, **Kosongkan produksi**, **Muat saldo awal** and **Periksa siap jual**.
-11. From 18:00 WIB (or before 06:00), make the first production release: release guide Part 3, with **Where to** on `latihan-lalu-produksi`. The first one can take up to an hour. From this release Google charges for the production database (about Rp 250,000 a month).
+11. From 18:00 WIB (or before 06:00), make the first production release: release guide Part 3, with **Where to** on `latihan-lalu-produksi`. The first one can take up to an hour and a half. From this release Google charges for the production database (about Rp 250,000 a month).
 12. Send the builder the result: a green tick, or a screenshot of the red step. A red **One-time setup in place** means a block of release guide Part 1 is missing: the summary names it.
 
 ## C. Sun 27 Dec: check production and set it up for the rehearsal
