@@ -768,7 +768,10 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
       - **These fixes must be on the default branch before 1 Jan 2027** (the owner's word is needed for that push).
     - **What a red step means tonight** (a repeat is always a new Run workflow, never Re-run, never the emergency
       switch): tests, practice, sign-in or "One-time setup in place" = production untouched, fix and start again;
-      "Database instance" with "run the release again later" = wait and start again; with "and pos-instance does not
+      "Database instance" with "run the release again later" = wait and start again (on a project's first release,
+      with either tool: start again only once the read-only health check shows pos-instance RUNNABLE; the tests and
+      the practice part then give Google's own work on the tables 20 more minutes before production's step touches
+      the instance, because a second run does not wait by itself); with "and pos-instance does not
       exist" = read the error first; with "waiting will not change that" = stop, Google could not make the database or
       it is switched off; "STOPPED, the database safety settings" = see above; "Database tables": look FIRST for
       "interactive mode" or "Brownfield" anywhere in the red text (firebase-tools prints "interactive mode" inside
@@ -800,6 +803,13 @@ After opening: a copy outside Google, a lock file for the functions, a second fa
       (its rows about `pos-fungsi`, the build account and the secrets are notes; the release's own first step is the
       proof). *Not proven by anyone:* what Google does when a restart meets its own table work, and any real Google
       answer; the fakes cannot show either.
+      *Re-check of the fix (17:00 WIB, one more Opus breaker):* the fix holds. 180 first-run cases (18 instance
+      histories, both projects, the deploy ending with exit 0, 1, 137 or killed by a signal) with the real default
+      waits on a simulated clock: every run that went on had one deploy and then the 600-second wait directly after
+      the look that showed RUNNABLE and before the first settings call; the others ended with exit 1 and no settings
+      call. 28 cases of the tool before the fix against the tool after it for an instance that exists before the
+      step: no difference. Four mutants of the fix each failed 2 to 6 tests. Two test gaps and one path outside the
+      rule (a second run after an interrupted first run does not wait) are filed in the backlog under "Release tool".
 - [ ] Still unseen by the builder: a real Toqoo Laporan Penjualan. The replay tool and the opening load read it by its headings;
   run both on the real file as soon as the owner uploads it (scratchpad only, never committed).
 - [ ] The nine go-live checks, in the runbook's order. No start is recommended if check 2, 3 or 4 has failed.
