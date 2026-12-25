@@ -55,6 +55,39 @@ describe("the clock of the web tests", () => {
     vi.useRealTimers();
     expect(jamUjiTerpasang()).toBe(true);
     expect(dekatAwal(Date.now())).toBe(true);
+
+    vi.useFakeTimers({ now: new Date("2027-05-01T00:00:00Z") });   // all timers, and Date.now of that clock
+    expect(new Date(Date.now()).toISOString()).toBe("2027-05-01T00:00:00.000Z");
+    vi.useRealTimers();
+    expect(dekatAwal(Date.now())).toBe(true);                // not the clock the fake timers stopped at
+    expect(dekatAwal(new Date().getTime())).toBe(true);
+  });
+
+  it("a Date.now put in place by hand is used, reads this clock, and can be taken back (as koreksi.test.tsx does)", () => {
+    const simpan = Date.now;
+    expect(Date.now).toBe(simpan);                           // one function, not a new one at every look
+    Date.now = () => simpan() + 5 * JAM;
+    expect(dekatAwal(Date.now() - 5 * JAM)).toBe(true);
+    expect(dekatAwal(new Date().getTime())).toBe(true);      // new Date() never reads Date.now, as on the machine's clock
+    Date.now = () => simpan() + 7 * JAM;                     // a second one replaces the first, it is not stacked on it
+    expect(dekatAwal(Date.now() - 7 * JAM)).toBe(true);
+    Date.now = simpan;
+    expect(Date.now).toBe(simpan);
+    expect(dekatAwal(Date.now())).toBe(true);
+    expect(jamUjiTerpasang()).toBe(true);
+  });
+
+  it("vi.spyOn(Date, 'now') works on this clock and leaves cleanly", () => {
+    const tetap = vi.spyOn(Date, "now").mockReturnValue(123);
+    expect(Date.now()).toBe(123);
+    tetap.mockRestore();
+    expect(dekatAwal(Date.now())).toBe(true);
+    const lihat = vi.spyOn(Date, "now");                     // a spy that only watches passes this clock through
+    expect(dekatAwal(Date.now())).toBe(true);
+    expect(lihat).toHaveBeenCalledTimes(1);
+    lihat.mockRestore();
+    expect(dekatAwal(Date.now())).toBe(true);
+    expect(jamUjiTerpasang()).toBe(true);
   });
 
   it("fake timers started without a moment start on this clock, not on the machine's", () => {
